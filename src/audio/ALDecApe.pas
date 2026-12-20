@@ -157,7 +157,6 @@ type
 { The loops of the filters in SSE2 assembler (the default where there is
   one) or in Pascal: the same samples, to compare the two. }
 procedure SetApeSimd(AOn: Boolean);
-function ApeSimdInUse: Boolean;
 
 implementation
 
@@ -221,11 +220,6 @@ var
 procedure SetApeSimd(AOn: Boolean);
 begin
   UseSimd := AOn {$IFNDEF APE_SSE2}and False{$ENDIF};
-end;
-
-function ApeSimdInUse: Boolean;
-begin
-  Result := UseSimd;
 end;
 
 {$IFDEF APE_SSE2}

@@ -96,7 +96,7 @@ var
   L: TAuLabel;
   IV: TMsgIcon;
   B: TAuButton;
-  TH, H, X, I: Integer;
+  TH, H, X, I, J, K: Integer;
   Owner: TComponent;
 begin
   Owner := Screen.ActiveCustomForm;
@@ -117,9 +117,20 @@ begin
     L.Height := S(H - 90);
     L.WordWrap := True;
     L.VAlign := 0;
+    { the default button at the right end, the others left of it in their
+      order }
     X := 476;
-    for I := High(Btns) downto 0 do
+    for J := High(Btns) + 1 downto 0 do
     begin
+      if J = High(Btns) + 1 then
+      begin
+        I := -1;
+        for K := 0 to High(Btns) do
+          if Btns[K].Btn = DefaultButton then I := K;
+        if I < 0 then Continue;
+      end
+      else if Btns[J].Btn = DefaultButton then Continue
+      else I := J;
       if Btns[I].Btn = DefaultButton then B := F.AddButton(F, Btns[I].Caption, 0, 0, 100, bkPrimary)
       else B := F.AddButton(F, Btns[I].Caption, 0, 0, 100);
       B.ModalResult := Btns[I].Result;

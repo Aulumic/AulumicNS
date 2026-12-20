@@ -494,6 +494,9 @@ begin
   FInsMemo := TAuMemo.Create(Self);
   FInsMemo.Parent := FPageInspector;
   FInsMemo.ReadOnly := True;
+  FInsMemo.SetHeadings([INS_HDR_AUDIO_CHAR, INS_HDR_FILE_INFO, INS_HDR_USER_STATS, INS_HDR_RAW_META,
+    INS_HDR_SELECTION, INS_HDR_TAGS]);
+  FInsMemo.DimLabels := True;
   FInsMemo.Hint := 'Select text and press Ctrl+C to copy it.';
   FInsMemo.ShowHint := True;
 
@@ -583,6 +586,8 @@ begin
   PW := Wd - PX - 24;
   PH := Ht - 58 - 72;
   Place(FList, 24, 50, LIST_W, Ht - 50 - 72);
+  { the tabs' line as wide as the pages under it }
+  Place(FTabs, PX, 10, PW, 38);
   Place(FPageTags, PX, 58, PW, PH);
   Place(FPageInspector, PX, 58, PW, PH);
   FInsTitle.SetBounds(0, 0, S(PW), FInsTitle.Height);

@@ -50,6 +50,7 @@ type
   TTestOpusInProgram = class(TTestCase)
   published
     procedure AnOpusFileIsAMusicFile;
+    procedure TheFileKindIsReadFromTheExtensionInAnyCase;
     procedure TheContentDecidesNotTheName;
     procedure TheTagsSayLengthRateAndBitRate;
   end;
@@ -710,6 +711,40 @@ begin
   AssertEquals('OGG', FormatNameOf('a.ogg'));
   AssertTrue('the scanner lists it', Pos('.opus,', FILE_VALID_EXTS) > 0);
   AssertTrue('the file dialog shows it', Pos('*.opus;', DIALOG_FILTER_AUDIO_FILES) > 0);
+end;
+
+{ every extension the program plays, in small letters, capitals and mixed,
+  with a path, as a cue track's path, and not as the middle of a name }
+procedure TTestOpusInProgram.TheFileKindIsReadFromTheExtensionInAnyCase;
+const
+  EXTS: array[0..14] of string = ('.flac', '.dsf', '.dff', '.wav', '.aiff', '.aif', '.aifc',
+    '.m4a', '.ape', '.mp3', '.ogg', '.oga', '.opus', '.wma', '.aac');
+  NAMES: array[0..14] of string = ('FLAC', 'DSF', 'DFF', 'WAV', 'AIFF', 'AIFF', 'AIFF',
+    'M4A', 'APE', 'MP3', 'OGG', 'OGG', 'OPUS', 'WMA', 'AAC');
+var
+  I: Integer;
+  Mixed: string;
+begin
+  for I := 0 to High(EXTS) do
+  begin
+    Mixed := EXTS[I];
+    Mixed[2] := UpCase(Mixed[2]);
+    AssertTrue(EXTS[I], IsValidMusicFile('C:\Music\a' + EXTS[I]));
+    AssertTrue(EXTS[I] + ' in capitals', IsValidMusicFile('C:\MUSIC\A' + UpperCase(EXTS[I])));
+    AssertTrue(EXTS[I] + ' mixed', IsValidMusicFile('a' + Mixed));
+    AssertTrue(EXTS[I] + ' alone', IsValidMusicFile(EXTS[I]));
+    AssertTrue(EXTS[I] + ' as a cue track', IsValidMusicFile('C:\Music\Album|03' + EXTS[I]));
+    AssertFalse(EXTS[I] + ' in the middle', IsValidMusicFile('a' + EXTS[I] + '.txt'));
+    AssertFalse(EXTS[I] + ' without its dot', IsValidMusicFile('a' + Copy(EXTS[I], 2, 10)));
+    AssertFalse(EXTS[I] + ' cut', IsValidMusicFile(Copy(EXTS[I], 2, 10)));
+    AssertEquals(EXTS[I] + ': its name', NAMES[I], FormatNameOf('C:\Music\a' + UpperCase(EXTS[I])));
+    AssertEquals(EXTS[I] + ': DSD', (I = 1) or (I = 2), IsDSDFile('a' + Mixed));
+    AssertEquals(EXTS[I] + ': lossy', I in [9, 10, 11, 12, 14], IsLossyFile('a' + Mixed));
+  end;
+  AssertFalse('no name', IsValidMusicFile(''));
+  AssertFalse('another kind', IsValidMusicFile('a.txt'));
+  AssertTrue('a virtual folder', IsAulLinkFile('Box.AulLink'));
+  AssertFalse('a letter that is no ASCII letter', IsValidMusicFile('a.fl' + #$C3#$A4 + 'c'));
 end;
 
 procedure TTestOpusInProgram.TheContentDecidesNotTheName;

@@ -124,6 +124,9 @@ type
   TPlaylistPane = class(TAuPanel)
   private
     FTop: TAuPanel;
+    { the row being drawn is under the pointer or selected: its empty stars
+      are drawn clearly, elsewhere faintly (set by DrawRow) }
+    FStarsNear: Boolean;
     FEntries: array of TPlEntry;
     FCount: Integer;
     FWorkHeadings: Boolean;
@@ -2663,6 +2666,11 @@ begin
   Result := 5 * Round(List.ItemHeight * 0.52) + 4 * S(2);
 end;
 
+const
+  { an empty star away from the pointer: faint, so the stars that are set
+    stand out and a playlist without ratings is no grid of outlines }
+  EMPTY_STAR_ALPHA = 70;
+
 procedure TPlaylistPane.DrawStars(G: TGfx; X, CY, Sz: Single; Rating: Integer; C: TARGB);
 var
   K: Integer;
@@ -2670,7 +2678,8 @@ begin
   for K := 1 to 5 do
   begin
     if K <= Rating then DrawIcon(G, icStarFill, X + Sz / 2, CY, Sz, C)
-    else DrawIcon(G, icStar, X + Sz / 2, CY, Sz, WithAlpha(clTextFaint, 200));
+    else if FStarsNear then DrawIcon(G, icStar, X + Sz / 2, CY, Sz, WithAlpha(clTextFaint, 200))
+    else DrawIcon(G, icStar, X + Sz / 2, CY, Sz, WithAlpha(clTextFaint, EMPTY_STAR_ALPHA));
     X := X + Sz + S(2);
   end;
 end;
@@ -2678,8 +2687,10 @@ end;
 { the left edge of the stars in the row, from the content's left }
 function TPlaylistPane.StarsLeft(IsHeader: Boolean): Single;
 begin
-  if IsHeader then Result := FRowW - StarsWidth - S(4)
-  else if FGroupMode = gmFlat then Result := FFlatStarsX
+  if FGroupMode = gmFlat then
+  begin
+    if IsHeader then Result := FRowW - StarsWidth - S(4) else Result := FFlatStarsX;
+  end
   else Result := FRowW - S(64) - StarsWidth - S(8);
 end;
 
@@ -2764,7 +2775,7 @@ var
   E, Hd: Integer;
   D: TPlEntry;
   F, BF, HF, IFnt: TGfxFont;
-  Th, TX, NumW, DurW, StW, StSz, TW, RightW, InfoW, Avail, TitleW: Single;
+  Th, TX, NumW, DurW, StW, StSz, TW, RightW, InfoW, Avail, TitleW, StX: Single;
   Fg, Dim: TARGB;
   L1, L2: string;
   Playing: Boolean;
@@ -2772,6 +2783,7 @@ var
   Thumb: TGfxBitmap;
 begin
   FRowW := W;
+  FStarsNear := (rsHover in State) or (rsSelected in State);
   F := UIFont(List.TextSize);
   BF := UIFont(List.TextSize, True);
   StSz := Round(List.ItemHeight * 0.52);
@@ -2796,19 +2808,22 @@ begin
     end;
     { at the right: the stars and, where there is room for it, the group's
       track count and time under them; the header text keeps the rest }
-    RightW := StW;
+    { the stars in the column of the tracks' stars, the count and time
+      under them ending where the tracks' times end }
+    StX := X + StarsLeft(True);
+    RightW := X + W - StX;
     IFnt := UIFont(List.TextSize - 1.5);
     InfoW := 0;
     if Hdr.Info <> '' then InfoW := Ceil(TextWidth(Hdr.Info, IFnt));
-    if (InfoW > 0) and (X + W - Math.Max(StW, InfoW) - S(16) - TX >= S(HEADER_TEXT_MIN_W)) then
+    if (InfoW > 0) and (X + W - Math.Max(RightW, InfoW + S(4)) - S(16) - TX >= S(HEADER_TEXT_MIN_W)) then
     begin
-      RightW := Math.Max(StW, InfoW);
-      DrawStars(G, X + W - StW - S(4), Y + H / 2 - IFnt.LineHeight * 0.55, StSz, Hdr.Rating, clAccentText);
+      RightW := Math.Max(RightW, InfoW + S(4));
+      DrawStars(G, StX, Y + H / 2 - IFnt.LineHeight * 0.55, StSz, Hdr.Rating, clAccentText);
       G.Text(Hdr.Info, X + W - S(4) - InfoW - S(2), Y + H / 2 + StSz * 0.25, InfoW + S(4), IFnt.LineHeight + S(2),
         IFnt, clTextDim, 2, 0);
     end
     else
-      DrawStars(G, X + W - StW - S(4), Y + H / 2, StSz, Hdr.Rating, clAccentText);
+      DrawStars(G, StX, Y + H / 2, StSz, Hdr.Rating, clAccentText);
     TW := X + W - RightW - S(16) - TX;
     { the header text: one line in the larger font when it fits,
       else two lines (split at a ' • ') in the smaller one }

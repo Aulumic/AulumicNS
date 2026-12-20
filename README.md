@@ -31,13 +31,13 @@ Aulumic is one program file, `AulumicNS.exe` (NS stands for Native Sound). It ne
 - For classical music: the movements of a work under a heading of their own, and browsing by composer.
 - Album tiles: the albums of any part of the library as covers, next to the tree.
 - Playlists and auto-playlists with a query builder, M3U import and export, ratings and favourites.
-- A tag editor, a check of the tags for things that don't agree, a cover viewer, a booklet viewer for PDF booklets and artist information.
+- A tag editor, a check of the tags for things that don't agree, a check of the files for damage, a cover viewer, a booklet viewer for PDF booklets and artist information.
 
 **Converter**
 - Aulumic Converter, a second program in the same download, converts music files into FLAC, WAV, AIFF, DSF or APE (Monkey's Audio). FLAC and APE compress without losing anything: a converted file plays back every sample of the original, bit for bit, at every compression level. It reads everything Aulumic plays: FLAC, WAV, AIFF, Apple Lossless, AAC, MP3, Ogg Vorbis, Opus, Monkey's Audio, WMA Lossless and DSD (DSF and DFF). It can change the sample rate or bit depth, convert PCM to DSD and back, and copies the tags and covers along. Your original files are never touched. It starts from Aulumic's menus, or on its own.
 
 **Look and feel**
-- Dark and light theme (or follow Windows), six accent colours, touch scrolling.
+- Dark and light theme (or follow Windows), an accent colour of choice (one of six, the one of Windows, or any colour), touch scrolling.
 - A complete help inside the program (F1).
 
 ![The library as album tiles](help/shots/11-library-tiles.png)

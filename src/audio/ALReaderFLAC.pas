@@ -55,6 +55,11 @@ type
     property BitsPerSample: word read FBitsPerSample;
     { frames that were damaged and given as silence so far }
     function DamagedFrames: Integer;
+    { The MD5 of the whole sound as the file names it (False: it names none),
+      with what is needed to count it from the samples ReadData hands out:
+      the bit depth of the stream and how far each sample was shifted up
+      into its container }
+    function StreamMd5(out AMd5: TFlacMd5; out AFileBits, AShift: Integer): Boolean;
     property DataSize: int64 read FDataSize;
   end;
 
@@ -127,6 +132,13 @@ end;
 function TFlacReader.DamagedFrames: Integer;
 begin
   if FDecoder <> nil then Result := FDecoder.DamagedFrames else Result := 0;
+end;
+
+function TFlacReader.StreamMd5(out AMd5: TFlacMd5; out AFileBits, AShift: Integer): Boolean;
+begin
+  AFileBits := FSourceBitsPerSample;
+  AShift := FBitShift;
+  Result := (FDecoder <> nil) and FDecoder.StreamMd5(AMd5);
 end;
 
 destructor TFlacReader.Destroy;

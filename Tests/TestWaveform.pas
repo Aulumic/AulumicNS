@@ -45,6 +45,10 @@ type
     procedure AFileWantedElsewhereIsNotOpened;
     procedure TheServiceKeepsThePlayingAndTheNextTrack;
     procedure AReadThatSteppedAsideIsDoneAgain;
+    procedure OneFileIsReadAtATime;
+    procedure AStopAndAPlayAtOnceKeepTheShapes;
+    procedure AFailedReadIsDoneOnceMore;
+    procedure TheCueWindowFreesItsSourceWhenItsMakingFails;
   end;
 
   TTestWaveSeek = class(TTestCase)
@@ -56,7 +60,7 @@ type
 implementation
 
 uses
-  TestHelpers, AuAudioTypes, ALCueSheet, AuGfx, AuTheme, AuControls, AuTransport;
+  TestHelpers, AuAudioTypes, ALCueSheet, AuGfx, AuTheme, AuControls, AuTransport, ALReaders;
 
 var
   BusyName: string = '';     // the file the made-up tag writer wants
@@ -67,6 +71,54 @@ function MadeUpBusy(const AFile: string): Boolean;
 begin
   Inc(BusyAsked);
   Result := (BusyName <> '') and SameText(AFile, BusyName) and (BusyAsked > BusyFrom);
+end;
+
+var
+  SlowName: string = '';     // every question about this file takes a while
+  ClockNow: QWord = 1000000; // the made-up clock of the service
+
+function SlowBusy(const AFile: string): Boolean;
+begin
+  if (SlowName <> '') and SameText(AFile, SlowName) then Sleep(150);
+  Result := False;
+end;
+
+function MadeUpClock: QWord;
+begin
+  Result := ClockNow;
+end;
+
+type
+  // a source whose first seek fails; it counts how often it was freed
+  TFailingSource = class(TAudioSource)
+  public
+    class var Freed: Integer;
+    destructor Destroy; override;
+    function GetSampleRate: cardinal; override;
+    function GetChannels: word; override;
+    function GetBitsPerSample: word; override;
+    function GetProgress: double; override;
+    function GetDuration: double; override;
+    function ReadData(Buffer: Pointer; BytesToRead: integer): integer; override;
+    procedure Seek(Percent: double); override;
+  end;
+
+destructor TFailingSource.Destroy;
+begin
+  Inc(Freed);
+  inherited Destroy;
+end;
+
+function TFailingSource.GetSampleRate: cardinal; begin Result := 44100; end;
+function TFailingSource.GetChannels: word; begin Result := 2; end;
+function TFailingSource.GetBitsPerSample: word; begin Result := 16; end;
+function TFailingSource.GetProgress: double; begin Result := 0; end;
+function TFailingSource.GetDuration: double; begin Result := 10; end;
+function TFailingSource.ReadData(Buffer: Pointer; BytesToRead: integer): integer; begin Result := 0; end;
+
+procedure TFailingSource.Seek(Percent: double);
+begin
+  raise Exception.Create('The made-up source cannot seek');
 end;
 
 // the level of column ACol of a file of ACols steps
@@ -91,6 +143,7 @@ end;
 procedure TTestWaveform.TearDown;
 begin
   WaveformFileBusy := nil;
+  WaveformClock := nil;
   ForgetCueSheets;
   RemoveTestDir(FDir);
 end;
@@ -466,6 +519,157 @@ begin
   finally
     S.Free;
   end;
+end;
+
+{ A read that was told to stop is still reading until its block ends: the
+  next file waits for it, so two files are never read at the same time }
+procedure TTestWaveform.OneFileIsReadAtATime;
+var
+  S: TWaveformService;
+  A, B: string;
+  W: TWaveform;
+  Until_: QWord;
+begin
+  A := FDir + 'a.wav';
+  B := FDir + 'b.wav';
+  WriteSteps(A, 10, 20000, 16, 2);
+  WriteSteps(B, 10, 2000, 16, 2);
+  WaveformFileBusy := @SlowBusy;
+  SlowName := A;
+  S := TWaveformService.Create(10);
+  try
+    S.Want(A, '');
+    Until_ := GetTickCount64 + 5000;
+    while (S.Reading = 0) and (GetTickCount64 < Until_) do Sleep(2);
+    AssertEquals('The first file is being read', 1, S.Reading);
+    // skipped on: the first read is told to stop, but is inside its block
+    S.Want(B, '');
+    AssertEquals('Still the one read', 1, S.Reading);
+    AssertTrue('The next file waits for it', S.Find(B) = nil);
+    Until_ := GetTickCount64 + 10000;
+    repeat
+      AssertTrue('Never two at a time', S.Reading <= 1);
+      W := S.Find(B);
+      Sleep(3);
+    until ((W <> nil) and (W.State = wsDone)) or (GetTickCount64 > Until_);
+    AssertTrue('Then the next file is read', (W <> nil) and (W.State = wsDone));
+    AssertEquals(2, S.ReadsStarted);
+  finally
+    SlowName := '';
+    S.Free;
+  end;
+end;
+
+{ Nothing wanted for a moment - the tick between a stop and the play that
+  follows - keeps what was read; only after a while it goes }
+procedure TTestWaveform.AStopAndAPlayAtOnceKeepTheShapes;
+var
+  S: TWaveformService;
+  A, B: string;
+  W: TWaveform;
+begin
+  A := FDir + 'a.wav';
+  B := FDir + 'b.wav';
+  WriteSteps(A, 10, 2000, 16, 2);
+  WriteSteps(B, 10, 2000, 16, 2);
+  WaveformClock := @MadeUpClock;
+  S := TWaveformService.Create(10);
+  try
+    S.Want(A, B);
+    AssertTrue(WaitDone(S, A, 10000).State = wsDone);
+    AssertTrue(WaitDone(S, B, 10000).State = wsDone);
+    AssertEquals(2, S.ReadsStarted);
+    S.Want('', '');
+    AssertTrue('Nothing is shown while nothing is wanted', S.Find(A) = nil);
+    Inc(ClockNow, WAVE_KEEP_MS - 1);
+    S.Tick;
+    S.Want(A, B);
+    W := S.Find(B);
+    AssertTrue('The next track''s shape is there at once', (W <> nil) and (W.State = wsDone));
+    W := S.Find(A);
+    AssertTrue((W <> nil) and (W.State = wsDone));
+    AssertEquals('No file was read again', 2, S.ReadsStarted);
+    // a real stop: after a while the shapes go
+    S.Want('', '');
+    Inc(ClockNow, WAVE_KEEP_MS + 1);
+    S.Tick;
+    S.Want(A, B);
+    AssertTrue(WaitDone(S, A, 10000).State = wsDone);
+    AssertTrue(WaitDone(S, B, 10000).State = wsDone);
+    AssertEquals('Read anew', 4, S.ReadsStarted);
+  finally
+    S.Free;
+  end;
+end;
+
+{ a file that could not be read (held by another program for a moment) is
+  tried once more a while later - once, not for ever }
+procedure TTestWaveform.AFailedReadIsDoneOnceMore;
+var
+  S: TWaveformService;
+  A: string;
+  W: TWaveform;
+  I: Integer;
+begin
+  A := FDir + 'later.wav';
+  WaveformClock := @MadeUpClock;
+  S := TWaveformService.Create(10);
+  try
+    S.Want(A, '');
+    W := WaitDone(S, A, 10000);
+    AssertTrue('No file: failed', (W <> nil) and (W.State = wsFailed));
+    for I := 1 to 5 do S.Tick;
+    AssertEquals('Not tried again at once', 1, S.ReadsStarted);
+    Inc(ClockNow, WAVE_RETRY_MS - 1);
+    S.Tick;
+    AssertEquals(1, S.ReadsStarted);
+    // the file is there now
+    WriteSteps(A, 10, 2000, 16, 2);
+    Inc(ClockNow, 2);
+    W := WaitDone(S, A, 10000);
+    AssertTrue('Read at the second try', (W <> nil) and (W.State = wsDone));
+    AssertEquals(2, S.ReadsStarted);
+
+    // a file that stays away is tried twice in all
+    S.Want(FDir + 'never.wav', '');
+    Inc(ClockNow, WAVE_KEEP_MS + 1);
+    W := WaitDone(S, FDir + 'never.wav', 10000);
+    AssertTrue((W <> nil) and (W.State = wsFailed));
+    S.Tick;
+    Inc(ClockNow, WAVE_RETRY_MS + 1);
+    S.Tick;
+    W := WaitDone(S, FDir + 'never.wav', 10000);
+    AssertTrue((W <> nil) and (W.State = wsFailed));
+    AssertEquals(4, S.ReadsStarted);
+    for I := 1 to 3 do
+    begin
+      Inc(ClockNow, WAVE_RETRY_MS + 1);
+      S.Tick;
+      Sleep(20);
+    end;
+    AssertEquals('And no third time', 4, S.ReadsStarted);
+  finally
+    S.Free;
+  end;
+end;
+
+{ the window of a cue track owns the file's source from its first statement
+  on: when its own making fails, it frees the source - once }
+procedure TTestWaveform.TheCueWindowFreesItsSourceWhenItsMakingFails;
+var
+  Src: TFailingSource;
+  Raised: Boolean;
+begin
+  TFailingSource.Freed := 0;
+  Src := TFailingSource.Create;
+  Raised := False;
+  try
+    TCueWindowSource.Create(Src, 0, -1).Free;
+  except
+    Raised := True;
+  end;
+  AssertTrue('The making failed', Raised);
+  AssertEquals('The source was freed by the window, once', 1, TFailingSource.Freed);
 end;
 
 { TTestWaveSeek }

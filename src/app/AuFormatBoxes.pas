@@ -189,6 +189,7 @@ begin
     begin
       FCombos[I] := AForm.AddCombo(AParent, X + I * (BW + BOX_GAP), Y, BW, [FMT_FIELD_NAMES[ffNone]], 0);
       for J := 0 to High(FChoices) do FCombos[I].Items.Add(FMT_FIELD_NAMES[FChoices[J]]);
+      FCombos[I].EmptyIndex := 0;
       FCombos[I].OnChange := @ComboChange;
     end;
   finally

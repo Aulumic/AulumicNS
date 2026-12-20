@@ -5,7 +5,8 @@
     2. writes the made-up demo library (--make-demo-library) into help\work;
        it is shown as a drive letter of its own (subst, removed at the end),
        so the paths in the screenshots are short and name nothing of this PC
-    3. runs --shots at 150 % (--shot-dpi=144) with that library
+    3. runs --shots at 150 % (--shot-dpi=144) with that library, and the
+       converter's --shot with the first album of it (61-converter.png)
     4. copies the screenshots the help text uses (![caption](name) lines of
        help\AulumicNS_help.md, with or without {markers} behind them) into
        help\shots and shrinks them, and with them anchors.txt: where the
@@ -30,6 +31,9 @@ if (-not $NoBuild) {
   $b = & C:\Lazarus\lazbuild.exe --build-mode=Debug (Join-Path $proj 'AulumicNS.lpi') 2>&1
   $b | Select-String 'Error:|Fatal:' | ForEach-Object { $_.Line }
   if ($LASTEXITCODE -ne 0) { 'the debug build failed'; exit 100 }
+  $b = & C:\Lazarus\lazbuild.exe --build-mode=Debug (Join-Path $proj 'AulumicConverter\AulumicConverter.lpi') 2>&1
+  $b | Select-String 'Error:|Fatal:' | ForEach-Object { $_.Line }
+  if ($LASTEXITCODE -ne 0) { 'the debug build of the converter failed'; exit 100 }
 }
 
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
@@ -59,6 +63,16 @@ try {
     else {
       $h = Join-Path "$work\run" 'heaptrc.log'
       if (Test-Path $h) { Get-Content $h | Select-String 'unfreed memory blocks' | ForEach-Object { $_.Line } }
+      # the converter's window with the first album of the demo library in its list
+      $conv = Join-Path $proj 'AulumicConverter\bin\Debug\AulumicConverter.exe'
+      $album = Get-ChildItem $lib -Recurse -Filter *.flac | Sort-Object FullName | Select-Object -First 1 | ForEach-Object { $_.DirectoryName }
+      if ((Test-Path $conv) -and $album) {
+        New-Item -ItemType Directory -Force "$work\conv" | Out-Null
+        Copy-Item $conv "$work\conv\"
+        $cargs = @("`"$album`"", "`"--shot=$work\shots\61-converter.png`"", '--shot-dpi=144', '--shot-select=1')
+        $p = Start-Process "$work\conv\AulumicConverter.exe" -ArgumentList $cargs -PassThru -WorkingDirectory "$work\conv"
+        if (-not $p.WaitForExit(60000)) { 'the converter''s screenshot timed out' }
+      } else { 'no converter or no album: 61-converter.png is missing' }
     }
   }
 }

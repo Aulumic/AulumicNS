@@ -78,6 +78,17 @@ type
 procedure WriteChannelFlac(const APath: string; AFrames, AChannels: Integer;
   ASample: TChannelSampleFunc; ASampleRate: Integer = 44100; ABits: Integer = 16;
   ABlockSize: Integer = 4096);
+// The checksum of a FLAC frame header
+function FlacCrc8(const AData: TBytes; ACount: Integer): Byte;
+// A stereo 16-bit FLAC file whose samples are Rice coded: every subframe is
+// the fixed predictor of order 0, so a residual is the sample itself. A frame
+// has 2^APartOrder partitions (the last, shorter frame has one), each coded
+// with the Rice parameter AParam - with parameters of five bits when
+// AFiveBit - and every AEscapeEvery-th partition (0 = none) as plain 16-bit
+// numbers, the format's escape.
+procedure WriteRiceFlac(const APath: string; AFrames: Integer;
+  ASample: TChannelSampleFunc; ABlockSize, APartOrder, AParam: Integer;
+  AFiveBit: Boolean = False; AEscapeEvery: Integer = 0);
 
 type
   // The DSD bytes of a test DSF file
@@ -400,6 +411,7 @@ type
   public
     procedure Put(AValue: QWord; ACount: Integer);
     procedure PutBytes(const ABytes: TBytes);
+    procedure AlignByte;       // zero bits up to the next whole byte
     procedure Clear;
     function  Bytes: TBytes;   // the whole bytes so far (a copy)
     property  Len: Integer read FLen;
@@ -436,6 +448,11 @@ var
 begin
   for I := 0 to High(ABytes) do
     Put(ABytes[I], 8);
+end;
+
+procedure TBitWriter.AlignByte;
+begin
+  while FNBits <> 0 do Put(0, 1);
 end;
 
 procedure TBitWriter.Clear;
@@ -649,10 +666,14 @@ begin
       W.Put(7, 4);                     // block size: 16 bits (size - 1) at the end
       W.Put(0, 4);                     // sample rate: from STREAMINFO
       W.Put(AChannels - 1, 4);         // independent channels
-      if ABits = 24 then
-        W.Put(6, 3)                    // 24 bits per sample
+      case ABits of                    // bits per sample
+        24: W.Put(6, 3);
+        20: W.Put(5, 3);
+        12: W.Put(2, 3);
+        8: W.Put(1, 3);
       else
-        W.Put(4, 3);                   // 16 bits per sample
+        W.Put(4, 3);                   // 16
+      end;
       W.Put(0, 1);                     // reserved
       PutFlacNumber(W, FrameNo);
       W.Put(Count - 1, 16);
@@ -670,6 +691,121 @@ begin
       end;
 
       // Byte aligned already (8-bit subframe headers, 16 / 24-bit samples)
+      Frame := W.Bytes;
+      W.Put(FlacCrc16(Frame, Length(Frame)), 16);
+      Frame := W.Bytes;
+      FS.WriteBuffer(Frame[0], Length(Frame));
+
+      Inc(FrameNo);
+      Inc(First, Count);
+    end;
+  finally
+    W.Free;
+    FS.Free;
+  end;
+end;
+
+procedure WriteRiceFlac(const APath: string; AFrames: Integer;
+  ASample: TChannelSampleFunc; ABlockSize, APartOrder, AParam: Integer;
+  AFiveBit: Boolean; AEscapeEvery: Integer);
+const
+  BITS = 16;
+var
+  FS: TFileStream;
+  W: TBitWriter;
+  Frame: TBytes;
+  FrameNo, First, Count, I, Ch, PartOrder, Parts, P, PerPart, PartNo, V: Integer;
+  U, Q: Cardinal;
+begin
+  ForceDirectories(ExtractFileDir(APath));
+  FS := TFileStream.Create(APath, fmCreate);
+  W  := TBitWriter.Create;
+  try
+    W.Put(Ord('f'), 8); W.Put(Ord('L'), 8); W.Put(Ord('a'), 8); W.Put(Ord('C'), 8);
+    W.Put(1, 1);                       // last metadata block
+    W.Put(0, 7);                       // STREAMINFO
+    W.Put(34, 24);                     // its length
+    W.Put(ABlockSize, 16);             // min block size
+    W.Put(ABlockSize, 16);             // max block size
+    W.Put(0, 24);                      // min frame size: unknown
+    W.Put(0, 24);                      // max frame size: unknown
+    W.Put(44100, 20);
+    W.Put(2 - 1, 3);                   // channels - 1
+    W.Put(BITS - 1, 5);                // bits per sample - 1
+    W.Put(AFrames, 36);                // total samples (per channel)
+    for I := 1 to 16 do
+      W.Put(0, 8);                     // MD5: zero = not known
+    Frame := W.Bytes;
+    FS.WriteBuffer(Frame[0], Length(Frame));
+
+    FrameNo := 0;
+    First   := 0;
+    PartNo  := 0;
+    while First < AFrames do
+    begin
+      Count := ABlockSize;
+      PartOrder := APartOrder;
+      if First + Count > AFrames then
+      begin
+        Count := AFrames - First;
+        PartOrder := 0;                // a shorter frame: one partition
+      end;
+      Parts := 1 shl PartOrder;
+      PerPart := Count shr PartOrder;
+
+      W.Clear;
+      W.Put($3FFE, 14);                // sync
+      W.Put(0, 1);                     // reserved
+      W.Put(0, 1);                     // fixed block size
+      W.Put(7, 4);                     // block size: 16 bits (size - 1) at the end
+      W.Put(0, 4);                     // sample rate: from STREAMINFO
+      W.Put(1, 4);                     // two independent channels
+      W.Put(4, 3);                     // 16 bits per sample
+      W.Put(0, 1);                     // reserved
+      PutFlacNumber(W, FrameNo);
+      W.Put(Count - 1, 16);
+      Frame := W.Bytes;
+      W.Put(FlacCrc8(Frame, Length(Frame)), 8);
+
+      for Ch := 0 to 1 do
+      begin
+        W.Put(0, 1);                   // zero bit
+        W.Put(8, 6);                   // the fixed predictor of order 0
+        W.Put(0, 1);                   // no wasted bits
+        if AFiveBit then W.Put(1, 2) else W.Put(0, 2);
+        W.Put(PartOrder, 4);
+        for P := 0 to Parts - 1 do
+        begin
+          Inc(PartNo);
+          if (AEscapeEvery > 0) and (PartNo mod AEscapeEvery = 0) then
+          begin
+            if AFiveBit then W.Put(31, 5) else W.Put(15, 4);
+            W.Put(BITS, 5);
+            for I := 0 to PerPart - 1 do
+              W.Put(QWord(Int64(ASample(First + P * PerPart + I, Ch, BITS))) and $FFFF, BITS);
+          end
+          else
+          begin
+            if AFiveBit then W.Put(AParam, 5) else W.Put(AParam, 4);
+            for I := 0 to PerPart - 1 do
+            begin
+              V := ASample(First + P * PerPart + I, Ch, BITS);
+              if V >= 0 then U := Cardinal(V) shl 1
+              else U := (Cardinal(-(V + 1)) shl 1) or 1;
+              Q := U shr AParam;
+              while Q >= 32 do
+              begin
+                W.Put(0, 32);
+                Dec(Q, 32);
+              end;
+              W.Put(1, Q + 1);         // Q zero bits, then a one
+              if AParam > 0 then
+                W.Put(U and ((Cardinal(1) shl AParam) - 1), AParam);
+            end;
+          end;
+        end;
+      end;
+      W.AlignByte;
       Frame := W.Bytes;
       W.Put(FlacCrc16(Frame, Length(Frame)), 16);
       Frame := W.Bytes;

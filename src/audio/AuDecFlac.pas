@@ -18,7 +18,6 @@ unit AuDecFlac;
   =============================================================================}
 
 {$mode objfpc}{$H+}
-{$R-}{$Q-}
 
 interface
 
@@ -56,6 +55,12 @@ type
     FBlockFirst: Int64;         // sample number of the first sample in FBlock
     FDamagedFrames: Integer;    // frames given as silence (checksum or content wrong)
     FDamagedRun: Integer;       // of them, those in a row up to now
+    { the sample number the next frame should begin with when the stream is
+      read straight on (-1: not known - the file's first frame, after a seek),
+      and the samples of silence that stand for frames lost in front of the
+      frame in FBlock }
+    FExpect: Int64;
+    FGap: Int64;
     procedure Refill(Need: Integer);
     function ByteAt: Byte; inline;
     function FilePos: Int64; inline;
@@ -69,6 +74,9 @@ type
     function DecodeFrame: Boolean;
     procedure DecodeSubframe(Ch, BlockSize, Bps: Integer);
     procedure DecodeResidual(BlockSize, Order: Integer; Dest: PInt64);
+    procedure RicePartition(N, Param: Integer; Dest: PInt64);
+    procedure ResumeAfterBadFrame(StartPos: Int64);
+    procedure StoreBlock(CA, BlockSize, NCh: Integer);
     function FindNextFrame(out FirstSample: Int64): Boolean;
     procedure ReadMetadata;
     procedure FindLength;
@@ -80,9 +88,36 @@ type
     { frames whose checksum or content was wrong: each was given as silence
       of its length, and the stream went on at the next frame }
     property DamagedFrames: Integer read FDamagedFrames;
+    { the MD5 of the whole sound as the file names it; False when the file
+      names none (sixteen zero bytes) }
+    function StreamMd5(out AMd5: TFlacMd5): Boolean;
   end;
 
+  TLpcCoefs = array[0..31] of Int64;
+
+{ Makes the samples of a subframe from its residual (see the implementation);
+  in the interface for the tests }
+{ Coefs[Order ..] must be 0 up to index 11: the sums are written out for 4, 8
+  or 12 coefficients }
+procedure LpcRestore(S: PInt64; const Coefs: TLpcCoefs; Order, Shift, BlockSize: Integer);
+
+{ The checksum at the end of a frame (CRC-16, polynomial x^16 + x^15 + x^2 + 1,
+  begun at 0, highest bit first) of Count bytes; in the interface for the tests }
+function FlacCrc16(P: PByte; Count: Integer): Word;
+
 implementation
+
+function TAuFlacDecoder.StreamMd5(out AMd5: TFlacMd5): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to 15 do
+  begin
+    AMd5[I] := FMd5[I];
+    if FMd5[I] <> 0 then Result := True;
+  end;
+end;
 
 const
   { damaged frames in a row that are given as silence; one more and the
@@ -90,15 +125,30 @@ const
     not played as silence from end to end) }
   MAX_DAMAGED_RUN = 16;
   WindowSize = 4 * 1024 * 1024;
-  MinAhead = 2 * 1024 * 1024 + 64;    // a frame never needs more
+  { how much of the file is in the window when a frame begins. The largest
+    frame the format allows - 8 channels of 65,535 samples, Rice coded at
+    35 bits a sample - is 2.3 MB }
+  MinAhead = 3 * 1024 * 1024;
+  { the most zero bits in a row that are counted; more is no FLAC data }
+  MAX_ZERO_RUN = Cardinal($40000000);
+  GUARD_SUB   = Int64(AU_GUARD);
+  GUARD_BLOCK = Int32(AU_GUARD and $7FFFFFFF);
 
 var
   Crc8Table: array[0..255] of Byte;
-  Crc16Table: array[0..255] of Word;
+  { row 0: the checksum of one byte; row K: of that byte with K zero bytes
+    behind it, so eight bytes can be taken in one step }
+  Crc16Table: array[0..7, 0..255] of Word;
 
+{ The checksum tables and the frame checksum shift bits out of bytes and
+  words, the sample arithmetic of the format wraps at 64 bits: those routines
+  run without range and overflow checks. Everything else of the unit - what
+  reads the file's numbers and indexes the window with them - is checked in a
+  build that has the checks on. }
+{$push}{$R-}{$Q-}
 procedure InitCrc8;
 var
-  I, J: Integer;
+  I, J, K: Integer;
   C: Byte;
   W: Word;
 begin
@@ -115,9 +165,41 @@ begin
     W := Word(I shl 8);
     for J := 0 to 7 do
       if W and $8000 <> 0 then W := Word((W shl 1) xor $8005) else W := Word(W shl 1);
-    Crc16Table[I] := W;
+    Crc16Table[0, I] := W;
   end;
+  for K := 1 to 7 do
+    for I := 0 to 255 do
+    begin
+      W := Crc16Table[K - 1, I];
+      Crc16Table[K, I] := Word((W shl 8) xor Crc16Table[0, W shr 8]);
+    end;
 end;
+
+function FlacCrc16(P: PByte; Count: Integer): Word;
+var
+  C: Cardinal;
+begin
+  C := 0;
+  while Count >= 8 do
+  begin
+    C := C xor ((Cardinal(P[0]) shl 8) or P[1]);
+    C := Crc16Table[7, C shr 8] xor Crc16Table[6, C and $FF] xor
+         Crc16Table[5, P[2]] xor Crc16Table[4, P[3]] xor
+         Crc16Table[3, P[4]] xor Crc16Table[2, P[5]] xor
+         Crc16Table[1, P[6]] xor Crc16Table[0, P[7]];
+    Inc(P, 8);
+    Dec(Count, 8);
+  end;
+  while Count > 0 do
+  begin
+    C := ((C shl 8) and $FFFF) xor Crc16Table[0, (C shr 8) xor P^];
+    Inc(P);
+    Dec(Count);
+  end;
+  Result := Word(C);
+end;
+
+{$pop}
 
 { ---- input window and bit reader ---- }
 
@@ -192,6 +274,7 @@ function TAuFlacDecoder.ReadBits(N: Integer): QWord;
 begin
   if N = 0 then Exit(0);
   if N < 0 then raise EAuAudio.CreateKind(aekFormat, 'FLAC: a negative bit count');
+  if N > 64 then raise EAuAudio.CreateKind(aekFormat, 'FLAC: more than 64 bits at once');
   if N > 56 then
   begin
     Result := ReadBits(N - 32) shl 32;
@@ -232,6 +315,7 @@ begin
         if FData[FIdx] <> 0 then Break;
         Inc(FIdx);
         Inc(Result, 8);
+        if Result >= MAX_ZERO_RUN then raise EAuAudio.CreateKind(aekFormat, 'FLAC: too many zero bits');
       end;
       FBits := FData[FIdx];
       Inc(FIdx);
@@ -280,7 +364,8 @@ end;
 procedure TAuFlacDecoder.ReadMetadata;
 var
   Last: Boolean;
-  BType, Len, I, N, Count: Integer;
+  BType, Len, I, N, K: Integer;
+  U, CountU: Cardinal;
   Hdr: Byte;
   Start: Int64;
   SR: Cardinal;
@@ -330,27 +415,31 @@ begin
       3:  { SEEKTABLE }
         begin
           N := Len div 18;
-          SetLength(FSeek, 0);
+          { no more points than the file has bytes for }
+          if Int64(N) * 18 > FFileSize - Start then N := 0;
+          SetLength(FSeek, N);
+          K := 0;
           for I := 0 to N - 1 do
           begin
-            SetLength(FSeek, Length(FSeek) + 1);
-            FSeek[High(FSeek)].Sample := ReadBits(64);
-            FSeek[High(FSeek)].Offset := ReadBits(64);
+            FSeek[K].Sample := ReadBits(64);
+            FSeek[K].Offset := ReadBits(64);
             ReadBits(16);
-            if FSeek[High(FSeek)].Sample = High(QWord) then SetLength(FSeek, Length(FSeek) - 1);
+            if FSeek[K].Sample <> High(QWord) then Inc(K);   // a placeholder point is left out
           end;
+          SetLength(FSeek, K);
         end;
       4:  { VORBIS_COMMENT (little endian lengths) }
         begin
-          N := U32LE;
-          if N > Len then raise EAuAudio.CreateKind(aekFormat, 'FLAC: invalid Vorbis comment');
-          ReadStr(N);
-          Count := U32LE;
-          for I := 1 to Count do
+          U := U32LE;
+          if U > Cardinal(Len) then raise EAuAudio.CreateKind(aekFormat, 'FLAC: invalid Vorbis comment');
+          ReadStr(U);
+          CountU := U32LE;
+          while CountU > 0 do
           begin
-            N := U32LE;
-            if (N < 0) or (FilePos + N > Start + Len) then Break;
-            S := ReadStr(N);
+            Dec(CountU);
+            U := U32LE;
+            if Int64(U) > Start + Len - FilePos then Break;
+            S := ReadStr(U);
             ApplyVorbisComment(S, FRg, FTags);
           end;
         end;
@@ -399,6 +488,8 @@ begin
   FPos := 0;
   FDamagedFrames := 0;
   FDamagedRun := 0;
+  FExpect := -1;
+  FGap := 0;
 end;
 
 { STREAMINFO gives no length (an encoder writing into a pipe, a stream
@@ -418,6 +509,8 @@ begin
     FBlockFrames := 0;
     FBlockPos := 0;
     FDamagedRun := 0;
+    FExpect := -1;
+    FGap := 0;
     try
       while True do
       begin
@@ -437,7 +530,8 @@ end;
 { ---- frames ---- }
 
 { parses a frame header at the current (byte aligned) position; False when it
-  is not a valid header (wrong sync, reserved values or CRC-8 mismatch) }
+  is not a valid header of this stream (wrong sync, reserved values, CRC-8
+  mismatch, another bit depth or channel count, the file ends inside it) }
 function TAuFlacDecoder.ParseHeader(out BlockSize, Bps, ChanAssign: Integer; out FirstSample: Int64): Boolean;
 var
   StartIdx, I: Integer;
@@ -451,56 +545,57 @@ begin
   Refill(MinAhead);
   if FLen - FIdx < 6 then Exit;
   StartIdx := FIdx;
-  Sync := ReadBits(15);
-  if Sync <> $7FFC then Exit;
-  Variable := ReadBits(1) = 1;
-  BsCode := ReadBits(4);
-  SrCode := ReadBits(4);
-  ChanAssign := ReadBits(4);
-  SsCode := ReadBits(3);
-  if ReadBits(1) <> 0 then Exit;
-  if (BsCode = 0) or (SrCode = 15) or (ChanAssign > 10) or (SsCode = 3) then Exit;
   try
+    Sync := ReadBits(15);
+    if Sync <> $7FFC then Exit;
+    Variable := ReadBits(1) = 1;
+    BsCode := ReadBits(4);
+    SrCode := ReadBits(4);
+    ChanAssign := ReadBits(4);
+    SsCode := ReadBits(3);
+    if ReadBits(1) <> 0 then Exit;
+    if (BsCode = 0) or (SrCode = 15) or (ChanAssign > 10) or (SsCode = 3) then Exit;
     Num := ReadUtf8Number;
+    case BsCode of
+      1: BlockSize := 192;
+      2..5: BlockSize := 576 shl (BsCode - 2);
+      6: BlockSize := ReadBits(8) + 1;
+      7: BlockSize := ReadBits(16) + 1;
+    else
+      BlockSize := 256 shl (BsCode - 8);
+    end;
+    case SrCode of
+      12: ReadBits(8);
+      13, 14: ReadBits(16);
+    end;
+    case SsCode of
+      0: Bps := FInfo.BitsPerSample;
+      1: Bps := 8;
+      2: Bps := 12;
+      4: Bps := 16;
+      5: Bps := 20;
+      6: Bps := 24;
+      7: Bps := 32;
+    end;
+    { CRC-8 over the header bytes }
+    Crc := 0;
+    for I := StartIdx to FIdx - 1 - FBitCount div 8 do Crc := Crc8Table[Crc xor FData[I]];
+    if ReadBits(8) <> Crc then Exit;
+    if Variable then FirstSample := Num
+    else FirstSample := Int64(Num) * FMinBlock;
   except
-    Exit;
+    on EAuAudio do Exit;       // the file ends inside the header
   end;
-  case BsCode of
-    1: BlockSize := 192;
-    2..5: BlockSize := 576 shl (BsCode - 2);
-    6: BlockSize := ReadBits(8) + 1;
-    7: BlockSize := ReadBits(16) + 1;
-  else
-    BlockSize := 256 shl (BsCode - 8);
-  end;
-  case SrCode of
-    12: ReadBits(8);
-    13, 14: ReadBits(16);
-  end;
-  case SsCode of
-    0: Bps := FInfo.BitsPerSample;
-    1: Bps := 8;
-    2: Bps := 12;
-    4: Bps := 16;
-    5: Bps := 20;
-    6: Bps := 24;
-    7: Bps := 32;
-  end;
-  { CRC-8 over the header bytes }
-  Crc := 0;
-  for I := StartIdx to FIdx - 1 - FBitCount div 8 do Crc := Crc8Table[Crc xor FData[I]];
-  if ReadBits(8) <> Crc then Exit;
-  if Variable then FirstSample := Num
-  else FirstSample := Int64(Num) * FMinBlock;
   if (Bps <> FInfo.BitsPerSample) or (BlockSize > 65535) then Exit;
+  { a frame of another channel count is no frame of this stream }
+  if ChanAssign <= 7 then I := ChanAssign + 1 else I := 2;
+  if I <> FInfo.Channels then Exit;
   Result := True;
 end;
 
 procedure TAuFlacDecoder.DecodeResidual(BlockSize, Order: Integer; Dest: PInt64);
 var
   Method, PartOrder, Parts, P, ParamBits, Esc, Param, N, I, RawBits: Integer;
-  U: QWord;
-  Q: Cardinal;
 begin
   Method := ReadBits(2);
   if Method > 1 then raise EAuAudio.CreateKind(aekFormat, 'FLAC: reserved residual coding');
@@ -524,12 +619,134 @@ begin
       end;
     end
     else
-      for I := 0 to N - 1 do
+    begin
+      RicePartition(N, Param, Dest);
+      Inc(Dest, N);
+    end;
+  end;
+end;
+
+{$push}{$R-}{$Q-}
+{ N residuals of one partition, each a count of zero bits up to a one bit and
+  then Param bits.
+
+  The bit reader's state is taken into local variables and filled four bytes
+  at a time while at least eight bytes of the window lie ahead - enough for
+  both fills a residual can need (Param is at most 30, so one fill of 32 bits
+  is enough for it). A residual whose one bit is not among the bits held -
+  that takes more than 32 zero bits - and every residual near the end of the
+  window is
+  read by ReadUnary and ReadBits, which fill the window and say when the file
+  ends. The state is put back before either is called and when the partition
+  is done: FBits holds the unread bits in its low FBitCount bits (up to 64),
+  FIdx is the next byte, as everywhere else. }
+procedure TAuFlacDecoder.RicePartition(N, Param: Integer; Dest: PInt64);
+var
+  Bits, V, U, Mask: QWord;
+  Cnt, Idx, Top, I: Integer;
+  Data: PByte;
+  Q: Cardinal;
+begin
+  Mask := (QWord(1) shl Param) - 1;
+  I := 0;
+  while I < N do
+  begin
+    Bits := FBits;
+    Cnt := FBitCount;
+    Idx := FIdx;
+    Data := @FData[0];
+    while (I < N) and (Idx + 8 <= FLen) do
+    begin
+      if Cnt <= 32 then
       begin
-        Q := ReadUnary;
-        U := (QWord(Q) shl Param) or ReadBits(Param);
-        Dest^ := Int64(U shr 1) xor -Int64(U and 1);
-        Inc(Dest);
+        Bits := (Bits shl 32) or BEtoN(PCardinal(Data + Idx)^);
+        Inc(Idx, 4);
+        Inc(Cnt, 32);
+      end;
+      if Cnt = 64 then V := Bits else V := Bits and ((QWord(1) shl Cnt) - 1);
+      if V = 0 then Break;
+      Top := BsrQWord(V);
+      Q := Cnt - 1 - Top;
+      Cnt := Top;
+      if Cnt < Param then
+      begin
+        Bits := (Bits shl 32) or BEtoN(PCardinal(Data + Idx)^);
+        Inc(Idx, 4);
+        Inc(Cnt, 32);
+      end;
+      Dec(Cnt, Param);
+      U := (QWord(Q) shl Param) or ((Bits shr Cnt) and Mask);
+      Dest^ := Int64(U shr 1) xor -Int64(U and 1);
+      Inc(Dest);
+      Inc(I);
+    end;
+    FBits := Bits;
+    FBitCount := Cnt;
+    FIdx := Idx;
+    if I >= N then Exit;
+    Q := ReadUnary;
+    U := (QWord(Q) shl Param) or ReadBits(Param);
+    Dest^ := Int64(U shr 1) xor -Int64(U and 1);
+    Inc(Dest);
+    Inc(I);
+  end;
+end;
+
+{ Makes the samples of a subframe from its residual: S[0 .. Order - 1] are the
+  warm-up samples, S[Order ..] holds the residual and gets the samples. Each
+  sample is its residual plus the sum of the Order samples before it, each
+  times its coefficient, shifted right.
+
+  Orders up to 12 (what encoders write) run with the sum written out for 4, 8
+  or 12 coefficients; the coefficients above the order are 0, so the sum is
+  the same number. Such a sum reads up to 12 samples back, so the first
+  samples - those with fewer than that many in front of them - and every
+  order above 12 take the loop over the coefficients. }
+procedure LpcRestore(S: PInt64; const Coefs: TLpcCoefs; Order, Shift, BlockSize: Integer);
+var
+  I, J, Width, First: Integer;
+  Sum: Int64;
+  P: PInt64;
+  C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11: Int64;
+begin
+  if Order <= 4 then Width := 4
+  else if Order <= 8 then Width := 8
+  else if Order <= 12 then Width := 12
+  else Width := BlockSize;
+  First := Width;
+  if First > BlockSize then First := BlockSize;
+  for I := Order to First - 1 do
+  begin
+    Sum := 0;
+    for J := 0 to Order - 1 do Sum := Sum + Coefs[J] * S[I - 1 - J];
+    S[I] := S[I] + SarInt64(Sum, Shift);
+  end;
+  if First >= BlockSize then Exit;
+  C0 := Coefs[0]; C1 := Coefs[1]; C2 := Coefs[2]; C3 := Coefs[3];
+  C4 := Coefs[4]; C5 := Coefs[5]; C6 := Coefs[6]; C7 := Coefs[7];
+  C8 := Coefs[8]; C9 := Coefs[9]; C10 := Coefs[10]; C11 := Coefs[11];
+  P := @S[First];
+  case Width of
+    4:
+      for I := First to BlockSize - 1 do
+      begin
+        P^ := P^ + SarInt64(C0 * P[-1] + C1 * P[-2] + C2 * P[-3] + C3 * P[-4], Shift);
+        Inc(P);
+      end;
+    8:
+      for I := First to BlockSize - 1 do
+      begin
+        P^ := P^ + SarInt64(C0 * P[-1] + C1 * P[-2] + C2 * P[-3] + C3 * P[-4] +
+                            C4 * P[-5] + C5 * P[-6] + C6 * P[-7] + C7 * P[-8], Shift);
+        Inc(P);
+      end;
+    12:
+      for I := First to BlockSize - 1 do
+      begin
+        P^ := P^ + SarInt64(C0 * P[-1] + C1 * P[-2] + C2 * P[-3] + C3 * P[-4] +
+                            C4 * P[-5] + C5 * P[-6] + C6 * P[-7] + C7 * P[-8] +
+                            C8 * P[-9] + C9 * P[-10] + C10 * P[-11] + C11 * P[-12], Shift);
+        Inc(P);
       end;
   end;
 end;
@@ -537,9 +754,9 @@ end;
 procedure TAuFlacDecoder.DecodeSubframe(Ch, BlockSize, Bps: Integer);
 var
   SType, Wasted, Order, I, J, Prec, Shift: Integer;
+  Zeros: Cardinal;
   S: PInt64;
-  Coefs: array[0..31] of Int64;
-  Sum: Int64;
+  Coefs: TLpcCoefs;
   V: Int64;
 begin
   if ReadBits(1) <> 0 then raise EAuAudio.CreateKind(aekFormat, 'FLAC: subframe padding bit set');
@@ -547,13 +764,15 @@ begin
   Wasted := 0;
   if ReadBits(1) = 1 then
   begin
-    Wasted := ReadUnary + 1;
+    Zeros := ReadUnary;
     { a sample keeps at least one bit; a negative size would read nothing and
       step the reader back in front of the frame }
-    if Wasted >= Bps then raise EAuAudio.CreateKind(aekFormat, 'FLAC: more wasted bits than the sample has');
+    if Zeros >= Cardinal(Bps - 1) then raise EAuAudio.CreateKind(aekFormat, 'FLAC: more wasted bits than the sample has');
+    Wasted := Integer(Zeros) + 1;
     Dec(Bps, Wasted);
   end;
-  if Length(FSub[Ch]) < BlockSize then SetLength(FSub[Ch], BlockSize);
+  if Length(FSub[Ch]) < BlockSize + 1 then SetLength(FSub[Ch], BlockSize + 1);
+  FSub[Ch][BlockSize] := GUARD_SUB;
   S := @FSub[Ch][0];
   if SType = 0 then
   begin
@@ -589,12 +808,7 @@ begin
     FillChar(Coefs, SizeOf(Coefs), 0);
     for J := 0 to Order - 1 do Coefs[J] := ReadSigned(Prec);
     DecodeResidual(BlockSize, Order, @S[Order]);
-    for I := Order to BlockSize - 1 do
-    begin
-      Sum := 0;
-      for J := 0 to Order - 1 do Sum := Sum + Coefs[J] * S[I - 1 - J];
-      S[I] := S[I] + SarInt64(Sum, Shift);
-    end;
+    LpcRestore(S, Coefs, Order, Shift, BlockSize);
   end
   else
     raise EAuAudio.CreateKind(aekFormat, 'FLAC: reserved subframe type');
@@ -602,16 +816,84 @@ begin
     for I := 0 to BlockSize - 1 do S[I] := S[I] shl Wasted;
 end;
 
+{ The channels as they are stored (left and side, side and right, mid and
+  side) become left and right, and the frame's samples go into FBlock, one
+  frame of all channels after the other. The buffers have a guard value
+  behind the frame's samples; one that changed raises EAuGuard. }
+procedure TAuFlacDecoder.StoreBlock(CA, BlockSize, NCh: Integer);
+var
+  Ch, I: Integer;
+  A, B, M: Int64;
+  L, R: PInt64;
+  O: PInt32;
+begin
+  if CA >= 8 then
+  begin
+    L := @FSub[0][0];
+    R := @FSub[1][0];
+    case CA of
+      8: for I := 0 to BlockSize - 1 do R[I] := L[I] - R[I];              // left / side
+      9: for I := 0 to BlockSize - 1 do L[I] := L[I] + R[I];              // side / right
+      10: for I := 0 to BlockSize - 1 do                                  // mid / side
+          begin
+            M := (L[I] shl 1) or (R[I] and 1);
+            A := M + R[I];
+            B := M - R[I];
+            L[I] := SarInt64(A, 1);
+            R[I] := SarInt64(B, 1);
+          end;
+    end;
+  end;
+  if Length(FBlock) < BlockSize * NCh + 1 then SetLength(FBlock, BlockSize * NCh + 1);
+  FBlock[BlockSize * NCh] := GUARD_BLOCK;
+  O := @FBlock[0];
+  if NCh = 2 then
+  begin
+    L := @FSub[0][0];
+    R := @FSub[1][0];
+    for I := 0 to BlockSize - 1 do
+    begin
+      O[2 * I] := Int32(L[I]);
+      O[2 * I + 1] := Int32(R[I]);
+    end;
+  end
+  else
+    for Ch := 0 to NCh - 1 do
+    begin
+      L := @FSub[Ch][0];
+      for I := 0 to BlockSize - 1 do O[I * NCh + Ch] := Int32(L[I]);
+    end;
+  for Ch := 0 to NCh - 1 do
+    if FSub[Ch][BlockSize] <> GUARD_SUB then
+      raise EAuGuard.Create('FLAC decoder: a channel buffer was written past its end');
+  if FBlock[BlockSize * NCh] <> GUARD_BLOCK then
+    raise EAuGuard.Create('FLAC decoder: the frame buffer was written past its end');
+end;
+{$pop}
+
+{ Where the reader goes on after a frame whose checksum was wrong. When a
+  frame header follows right here, the frame had its length and only its
+  content was damaged: the stream goes on here. Otherwise the damage made the
+  frame read too much or too little, and the next frame is looked for from
+  behind this frame's sync code - a frame that was read into is found again. }
+procedure TAuFlacDecoder.ResumeAfterBadFrame(StartPos: Int64);
+var
+  Here, First: Int64;
+  BS, Bps, CA: Integer;
+begin
+  Here := FilePos;
+  if Here >= FFileSize then Exit;
+  if ParseHeader(BS, Bps, CA, First) then SeekFile(Here)
+  else SeekFile(StartPos + 2);
+end;
+
 function TAuFlacDecoder.DecodeFrame: Boolean;
 var
-  BlockSize, Bps, CA, Ch, I, NCh: Integer;
+  BlockSize, Bps, CA, Ch, NCh: Integer;
   StartPos, Start: Int64;
   Crc: Word;
   Bad: Boolean;
   First: Int64;
-  A, B, M: Int64;
-  L, R: PInt64;
-  O: PInt32;
 begin
   Result := False;
   ByteAlign;
@@ -623,7 +905,9 @@ begin
   StartPos := FilePos;
   if not ParseHeader(BlockSize, Bps, CA, First) then
   begin
-    { lost sync (damaged file): search the next frame }
+    { lost sync (damaged file): search the next frame, from the byte after
+      the place a header was expected }
+    SeekFile(StartPos + 1);
     if not FindNextFrame(First) then Exit;
     StartPos := FilePos;
     if not ParseHeader(BlockSize, Bps, CA, First) then Exit;
@@ -648,12 +932,15 @@ begin
     Start := StartPos - FWinStart;
     if (Start >= 0) and (FIdx >= Start) and (FIdx <= FLen) then
     begin
-      for I := Integer(Start) to FIdx - 1 do
-        Crc := Word((Crc shl 8) xor Crc16Table[(Crc shr 8) xor FData[I]]);
+      Crc := FlacCrc16(@FData[Start], FIdx - Integer(Start));
       Bad := ReadBits(16) <> Crc;
+      if Bad then ResumeAfterBadFrame(StartPos);
     end
     else
-      Bad := True;         // the window moved: the frame was not what it said
+    begin
+      Bad := True;       // the window moved: the frame was not what it said
+      SeekFile(StartPos + 2);
+    end;
   except
     on EAuAudio do
     begin
@@ -668,48 +955,26 @@ begin
     if FDamagedRun > MAX_DAMAGED_RUN then
       raise EAuAudio.CreateKind(aekFormat, 'FLAC: too many damaged frames in a row');
     Inc(FDamagedFrames);
-    if Length(FBlock) < BlockSize * NCh then SetLength(FBlock, BlockSize * NCh);
+    if Length(FBlock) < BlockSize * NCh + 1 then SetLength(FBlock, BlockSize * NCh + 1);
     FillChar(FBlock[0], BlockSize * NCh * SizeOf(Int32), 0);
     FBlockFrames := BlockSize;
     FBlockPos := 0;
     FBlockFirst := First;
+    if FExpect >= 0 then Inc(FExpect, BlockSize);
     Exit(True);
   end;
-  if CA >= 8 then
+  StoreBlock(CA, BlockSize, NCh);
+  { A good frame that begins later than the stream expects: the frames in
+    between were lost (their headers were not found). Silence of that length
+    stands for them, so the track keeps its length. The frame's own checksum
+    was right and its place lies inside the track - a false header with a
+    wild number does not get that far. }
+  if (FExpect >= 0) and (First > FExpect) and (FInfo.TotalFrames > 0) and (First < FInfo.TotalFrames) then
   begin
-    L := @FSub[0][0];
-    R := @FSub[1][0];
-    case CA of
-      8: for I := 0 to BlockSize - 1 do R[I] := L[I] - R[I];              // left / side
-      9: for I := 0 to BlockSize - 1 do L[I] := L[I] + R[I];              // side / right
-      10: for I := 0 to BlockSize - 1 do                                  // mid / side
-          begin
-            M := (L[I] shl 1) or (R[I] and 1);
-            A := M + R[I];
-            B := M - R[I];
-            L[I] := SarInt64(A, 1);
-            R[I] := SarInt64(B, 1);
-          end;
-    end;
+    FGap := First - FExpect;
+    Inc(FDamagedFrames);
   end;
-  if Length(FBlock) < BlockSize * NCh then SetLength(FBlock, BlockSize * NCh);
-  O := @FBlock[0];
-  if NCh = 2 then
-  begin
-    L := @FSub[0][0];
-    R := @FSub[1][0];
-    for I := 0 to BlockSize - 1 do
-    begin
-      O[2 * I] := Int32(L[I]);
-      O[2 * I + 1] := Int32(R[I]);
-    end;
-  end
-  else
-    for Ch := 0 to NCh - 1 do
-    begin
-      L := @FSub[Ch][0];
-      for I := 0 to BlockSize - 1 do O[I * NCh + Ch] := Int32(L[I]);
-    end;
+  FExpect := First + BlockSize;
   FBlockFrames := BlockSize;
   FBlockPos := 0;
   FBlockFirst := First;
@@ -752,10 +1017,23 @@ begin
   Ch := FInfo.Channels;
   while Result < MaxFrames do
   begin
-    if FBlockPos >= FBlockFrames then
+    if (FGap = 0) and (FBlockPos >= FBlockFrames) then
     begin
       if (FInfo.TotalFrames >= 0) and (FPos >= FInfo.TotalFrames) then Break;
       if not DecodeFrame then Break;
+    end;
+    if FGap > 0 then
+    begin
+      { the silence of lost frames comes before the frame that follows them }
+      N := MaxFrames - Result;
+      if FGap < N then N := Integer(FGap);
+      if (FInfo.TotalFrames >= 0) and (FPos + N > FInfo.TotalFrames) then N := FInfo.TotalFrames - FPos;
+      if N <= 0 then Break;
+      FillChar(Dest[Result * Ch], N * Ch * SizeOf(Int32), 0);
+      Dec(FGap, N);
+      Inc(Result, N);
+      Inc(FPos, N);
+      Continue;
     end;
     N := FBlockFrames - FBlockPos;
     if N > MaxFrames - Result then N := MaxFrames - Result;
@@ -777,6 +1055,8 @@ var
   Found: Boolean;
 begin
   if Frame < 0 then Frame := 0;
+  FExpect := -1;
+  FGap := 0;
   if (FInfo.TotalFrames >= 0) and (Frame >= FInfo.TotalFrames) then
   begin
     FPos := FInfo.TotalFrames;
@@ -847,6 +1127,7 @@ begin
     if FBlockFirst <= First then Break;
   end;
   FBlockPos := Integer(Math.Max(0, Math.Min(Frame - FBlockFirst, FBlockFrames)));
+  FGap := 0;
   FPos := FBlockFirst + FBlockPos;
 end;
 

@@ -295,7 +295,7 @@ begin
     buttons }
   FTabs := TAuTabs.Create(Self);
   FTabs.Parent := Body;
-  FTabs.SetBounds(S(MARGIN), S(TABS_TOP), S(260), S(TABS_H));
+  FTabs.SetBounds(S(MARGIN), S(TABS_TOP), S(ABOUT_W - 2 * MARGIN), S(TABS_H));
   FTabs.AddTab('About');
   FTabs.AddTab('Licences');
   FTabs.OnChange := @TabChange;

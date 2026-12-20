@@ -150,6 +150,15 @@ begin
     ConverterCommandLine('C:\Temp folder\AulumicConvert_1.txt', Ord(tmLight), 3));
   AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=2 --accent=0',
     ConverterCommandLine('', Ord(tmSystem), 0));
+  { the custom accent brings its hue, the others none }
+  AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=7 --accent-hue=212',
+    ConverterCommandLine('', Ord(tmDark), ACCENT_CUSTOM, 212));
+  AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=6',
+    ConverterCommandLine('', Ord(tmDark), ACCENT_WINDOWS, 212));
+  AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=7',
+    ConverterCommandLine('', Ord(tmDark), ACCENT_CUSTOM, -1));
+  AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=7',
+    ConverterCommandLine('', Ord(tmDark), ACCENT_CUSTOM, 360));
 end;
 
 procedure TTestConverterLink.StartingWithoutTheConverterSaysWhy;

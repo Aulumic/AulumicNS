@@ -123,6 +123,7 @@ type
     FActive: Boolean;
     FOnPaintBack: TAuPaintBackEvent;
     FRestBands: Integer;
+    FRestMarks: Boolean;
     FBarFill: Single;
     { one bar at its full height in its colours: a paint copies the lower part }
     FColumn: TGfxBitmap;
@@ -132,6 +133,7 @@ type
     procedure Geometry(N: Integer; out APitch, ABarW, AOff: Integer);
   protected
     procedure DoPaint(G: TGfx); override;
+    procedure VisibleChanged; override;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -146,6 +148,8 @@ type
     property Active: Boolean read FActive write SetActive;
     // the resting marks while not Active (and before the first SetBands)
     property RestBands: Integer read FRestBands write FRestBands;
+    // False: nothing at all while not Active (True by default)
+    property RestMarks: Boolean read FRestMarks write FRestMarks;
     // the part of a bar's room the bar fills (0.72; thinner bars look finer)
     property BarFill: Single read FBarFill write FBarFill;
     property OnPaintBack: TAuPaintBackEvent read FOnPaintBack write FOnPaintBack;
@@ -165,6 +169,7 @@ begin
   Height := S(120);
   FocusOnClick := False;
   FRestBands := 31;
+  FRestMarks := True;
   FBarFill := 0.72;
 end;
 
@@ -180,6 +185,14 @@ begin
   FActive := V;
   if not V then Reset;
   Invalidate;
+end;
+
+{ hidden or shown again: the bars it showed are of another moment, so it
+  starts empty (else they flash up until the next values come) }
+procedure TAuSpectrumBars.VisibleChanged;
+begin
+  inherited VisibleChanged;
+  Reset;
 end;
 
 function TAuSpectrumBars.BandCount: Integer;
@@ -277,7 +290,7 @@ begin
   begin
     { nothing to show: the bars at rest, short and dim }
     N := FRestBands;
-    if N < 1 then Exit;
+    if (N < 1) or not FRestMarks then Exit;
     Geometry(N, Pitch, BW, Off);
     for I := 0 to N - 1 do
       G.FillRect(Off + I * Pitch, Height - S(2), BW, S(2), clThumbHi);

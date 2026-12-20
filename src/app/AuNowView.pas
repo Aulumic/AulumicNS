@@ -536,6 +536,8 @@ begin
   { the fine spectrum: sixths of an octave, thin bars as the waveform's }
   Spectrum.RestBands := 61;
   Spectrum.BarFill := 0.55;
+  { nothing while nothing plays, as in the banner }
+  Spectrum.RestMarks := False;
   { the seek bar and the buttons stand on the view's background too }
   Seek.OnBackPaint := @MeterBack;
   BtnPrev.OnBackPaint := @MeterBack;
@@ -686,9 +688,11 @@ begin
   Gap := P(28);
   BtnTop := H - P(56) - PW;
   SeekH := Math.Max(P(40), S(26));
-  SeekTop := BtnTop - P(30) - SeekH;
-  TimeW := P(130);
-  Seek.SetBounds(M + TimeW, SeekTop, W - 2 * (M + TimeW), SeekH);
+  { the seek bar from the cover's left edge to the meter's right edge, the
+    two times under its ends }
+  TimeW := P(34);
+  SeekTop := BtnTop - P(20) - TimeW - SeekH;
+  Seek.SetBounds(M, SeekTop, W - 2 * M, SeekH);
   Seek.BarPitch := Math.Max(SF(3), P(4));
   X := (W - (2 * BW + PW + 2 * Gap)) div 2;
   BtnPrev.SetBounds(X, BtnTop + (PW - BW) div 2, BW, BW);
@@ -755,10 +759,10 @@ begin
     G.DrawBitmapCover(FCover, FCoverRect.Left, FCoverRect.Top, CoverSide, CoverSide, Rad)
   else
     DrawAppLogo(G, FCoverRect.Left, FCoverRect.Top, CoverSide, True);
-  { the times at both ends of the seek bar }
+  { the times under the ends of the seek bar }
   FS := Px(26);
-  G.Text(FPosText, Seek.Left - P(150), Seek.Top, P(130), Seek.Height, FS, clTextDim, 2, 1);
-  G.Text(FTotalText, Seek.Left + Seek.Width + P(20), Seek.Top, P(130), Seek.Height, FS, clTextDim, 0, 1);
+  G.Text(FPosText, Seek.Left, Seek.Top + Seek.Height, P(240), P(34), FS, clTextDim, 0, 1);
+  G.Text(FTotalText, Seek.Left + Seek.Width - P(240), Seek.Top + Seek.Height, P(240), P(34), FS, clTextDim, 2, 1);
   { the text: title, artist, album, what the file is, the next track }
   X := FTextRect.Left;
   W := FTextRect.Right - FTextRect.Left;

@@ -176,6 +176,7 @@ begin
   F := TFullAccess.CreateView(nil);
   try
     F.KeepControls;
+    AssertFalse('No resting marks in the spectrum while nothing plays', F.Spectrum.RestMarks);
     F.OnAction := @ViewAction;
     F.OnKey := @ViewKey;
     F.BtnPrev.Click;

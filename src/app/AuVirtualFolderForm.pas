@@ -372,7 +372,7 @@ begin
   if (Row < 0) or (Row >= FPaths.Count) then Exit;
   Handled := True;
   DrawIcon(G, icFolder, X + S(14), Y + H / 2, S(16), clTextDim);
-  G.Text(FPaths[Row], X + S(30), Y, W - S(34), H, UIFont(12.5), clText, 0, 1);
+  G.Text(FitPath(FPaths[Row], UIFont(12.5), W - S(34)), X + S(30), Y, W - S(34), H, UIFont(12.5), clText, 0, 1);
 end;
 
 { what typing the first letters is matched against: the folder's last part }

@@ -234,6 +234,76 @@ end;
 
 { ---- Aulumic Converter (a program of its own beside this one) ---- }
 
+{ ---- Check files ---- }
+
+{ these files read to their end in the Check files window, on workers that
+  keep out of the way (AuFileCheck); a file the tag writer wants is let go }
+procedure TMainForm.CheckFiles(APaths: TStrings);
+begin
+  if (APaths = nil) or (APaths.Count = 0) then Exit;
+  FileCheckBusy := @WaveFileBusy;
+  ShowFileCheck(Self, APaths, AppSettings.Data.RGScanThreads);
+end;
+
+{ the library's menus and the tiles': the files of the selection }
+procedure TMainForm.MnCheckFiles(Sender: TObject);
+var
+  SL: TStringList;
+begin
+  if FLibrary = nil then Exit;
+  SL := TStringList.Create;
+  try
+    BeginBusy;
+    try
+      LibraryPaths(FLib.ActionNodes, SL);
+    finally
+      EndBusy;
+    end;
+    CheckFiles(SL);
+  finally
+    SL.Free;
+  end;
+end;
+
+{ Main menu > Tools: every file of the library }
+procedure TMainForm.MnCheckFilesAll(Sender: TObject);
+var
+  L: TTrackList;
+  SL: TStringList;
+  I: Integer;
+begin
+  if FLibrary = nil then Exit;
+  L := TTrackList.Create;
+  SL := TStringList.Create;
+  try
+    BeginBusy;
+    try
+      FLibrary.GetAllTracks(L);
+      for I := 0 to L.Count - 1 do SL.Add(L[I]^.FilePath);
+    finally
+      EndBusy;
+    end;
+    CheckFiles(SL);
+  finally
+    SL.Free;
+    L.Free;
+  end;
+end;
+
+{ the playlist's menu: the selected tracks }
+procedure TMainForm.MnPlCheckFiles(Sender: TObject);
+var
+  SL: TStringList;
+begin
+  SL := TStringList.Create;
+  try
+    PlaylistPaths(SL);
+    CheckFiles(SL);
+  finally
+    SL.Free;
+  end;
+end;
+
 { the converter with these files in its list (none: with an empty list) }
 procedure TMainForm.ConvertPaths(APaths: TStrings);
 var

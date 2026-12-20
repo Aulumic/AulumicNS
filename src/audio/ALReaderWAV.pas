@@ -66,6 +66,10 @@ type
 // reaches as many times 4 GB further as the file has room for (what lies
 // behind it - tags - is shorter than that). Never beyond the end of the file.
 function WavDataBytes(AClaimed: Cardinal; ADataStart, AFileSize, ADs64Data: Int64): Int64;
+// How many bytes of sound the header names beyond the end of the file (0:
+// none, or a size that says nothing - left open, or wrapped around in a
+// file of more than 4 GB)
+function WavMissingBytes(AClaimed: Cardinal; ADataStart, AFileSize, ADs64Data: Int64): Int64;
 
 implementation
 
@@ -75,6 +79,25 @@ const
   WAV_FORMAT_PCM        = $0001;
   WAV_FORMAT_IEEE_FLOAT = $0003;
   WAV_FORMAT_EXTENSIBLE = $FFFE;
+
+function WavMissingBytes(AClaimed: Cardinal; ADataStart, AFileSize, ADs64Data: Int64): Int64;
+var
+  Left, Want: Int64;
+begin
+  Left := AFileSize - ADataStart;
+  if Left < 0 then
+    Left := 0;
+  if (ADs64Data > 0) and (AClaimed = $FFFFFFFF) then
+    Want := ADs64Data
+  else if (AFileSize > $FFFFFFFF) or (AClaimed = $FFFFFFFF) or (AClaimed = 0) then
+    Want := 0
+  else
+    Want := AClaimed;
+  if Want > Left then
+    Result := Want - Left
+  else
+    Result := 0;
+end;
 
 function WavDataBytes(AClaimed: Cardinal; ADataStart, AFileSize, ADs64Data: Int64): Int64;
 const
@@ -234,6 +257,7 @@ begin
       FDataStart := FFileStream.Position;
       // the size as it really is, and never beyond the end of the file
       FDataSize  := WavDataBytes(ChunkSize, FDataStart, FileSizeCached, Ds64Data);
+      AuNoteCutShort(WavMissingBytes(ChunkSize, FDataStart, FileSizeCached, Ds64Data));
       Break;
     end
     else

@@ -21,14 +21,8 @@ uses
 
 function GetAppVersion: string;
 function GetAppBuildDate: string;
-function GetProductVersion: string;
 
-function GetAppCompanyName  : string;
 function GetAppCopyright    : string;
-function GetAppDescription  : string;
-function GetAppComments     : string;
-
-function GetAllVersionInfo: string;
 
 // For example 'Lazarus 4.8, Free Pascal 3.2.2, x86_64-win64'
 function GetCompilerInfo: string;
@@ -43,12 +37,7 @@ uses
 // =========================================================================
 var
   FCachedAppVersion     : string  = '';
-  FCachedProductVersion : string  = '';
-  FCachedCompanyName    : string  = '';
   FCachedCopyright      : string  = '';
-  FCachedDescription    : string  = '';
-  FCachedComments       : string  = '';
-  FCachedAllInfo        : string  = '';
   FIsCached             : Boolean = False;
 
 // =========================================================================
@@ -57,7 +46,6 @@ var
 procedure CacheVersionInfo;
 var
   FileVerInfo: TFileVersionInfo;
-  I: Integer;
 begin
   if FIsCached then Exit;
 
@@ -69,23 +57,10 @@ begin
 
       // Extract everything into memory at once
       FCachedAppVersion     := FileVerInfo.VersionStrings.Values['FileVersion'];
-      FCachedProductVersion := FileVerInfo.VersionStrings.Values['ProductVersion'];
-      FCachedCompanyName    := FileVerInfo.VersionStrings.Values['CompanyName'];
       FCachedCopyright      := FileVerInfo.VersionStrings.Values['LegalCopyright'];
-      FCachedDescription    := FileVerInfo.VersionStrings.Values['FileDescription'];
-      FCachedComments       := FileVerInfo.VersionStrings.Values['Comments'];
-
-      // Dump everything for GetAllVersionInfo
-      for I := 0 to FileVerInfo.VersionStrings.Count - 1 do
-      begin
-        FCachedAllInfo := FCachedAllInfo + FileVerInfo.VersionStrings[I] + sLineBreak;
-      end;
-
     except
       //Just to be sure:
       FCachedAppVersion     := '';
-      FCachedProductVersion := '';
-      FCachedAllInfo        := '';
     end;
   finally
     FileVerInfo.Free;
@@ -95,12 +70,6 @@ begin
   // number)
   if FCachedAppVersion = '' then
     FCachedAppVersion := 'unknown';
-
-  if FCachedProductVersion = '' then
-    FCachedProductVersion := FCachedAppVersion;
-
-  if FCachedAllInfo = '' then
-    FCachedAllInfo := 'No version information found.';
 
   // Lock the cache so the file is never opened again
   FIsCached := True;
@@ -115,12 +84,6 @@ begin
   Result := FCachedAppVersion;
 end;
 
-function GetProductVersion: string;
-begin
-  if not FIsCached then CacheVersionInfo;
-  Result := FCachedProductVersion;
-end;
-
 function GetAppBuildDate: string;
 var
   Age: TDateTime;
@@ -132,34 +95,10 @@ begin
     Result := 'unknown';
 end;
 
-function GetAppCompanyName: string;
-begin
-  if not FIsCached then CacheVersionInfo;
-  Result := FCachedCompanyName;
-end;
-
 function GetAppCopyright: string;
 begin
   if not FIsCached then CacheVersionInfo;
   Result := FCachedCopyright;
-end;
-
-function GetAppDescription: string;
-begin
-  if not FIsCached then CacheVersionInfo;
-  Result := FCachedDescription;
-end;
-
-function GetAppComments: string;
-begin
-  if not FIsCached then CacheVersionInfo;
-  Result := FCachedComments;
-end;
-
-function GetAllVersionInfo: string;
-begin
-  if not FIsCached then CacheVersionInfo;
-  Result := FCachedAllInfo;
 end;
 
 function GetCompilerInfo: string;

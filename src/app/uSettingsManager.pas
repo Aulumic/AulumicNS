@@ -157,7 +157,8 @@ type
 
     // --- APPEARANCE, OUTPUT & OTHER STATE ---
     ThemeMode           : integer;   // 0 dark, 1 light, 2 follow Windows (DarkMode follows it)
-    Accent              : integer;   // 0 .. AccentCount - 1
+    Accent              : integer;   // 0 .. 5 the six accents, 6 the accent of Windows, 7 custom
+    AccentHue           : integer;   // the custom accent's hue, 0 .. 359; -1 = none picked yet
     UIFontSize          : integer;   // the whole UI text, percent (90 .. 130)
     Animations          : boolean;   // short fades and gliding movements (AuAnim)
     GpuPaint            : boolean;   // large controls drawn by the graphics card (AuControls.GpuPaintAllowed)
@@ -420,6 +421,8 @@ const
 
   KEY_THEME_MODE         = 'ThemeMode';
   KEY_ACCENT              = 'Accent';
+  KEY_ACCENT_HUE          = 'AccentHue';
+  ACCENT_LAST             = 7;     // AuTheme.AccentKinds - 1
   KEY_UI_FONT_SIZE        = 'UIFontSize';
   KEY_ANIMATIONS          = 'Animations';
   KEY_GPU_PAINT           = 'GpuPaint';
@@ -1132,7 +1135,8 @@ begin
 
   Data.ThemeMode   := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_THEME_MODE, 0), 0, 2);
   Data.DarkMode     := Data.ThemeMode <> 1;
-  Data.Accent       := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_ACCENT, 0), 0, 5);
+  Data.Accent       := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_ACCENT, 0), 0, ACCENT_LAST);
+  Data.AccentHue    := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_ACCENT_HUE, -1), -1, 359);
   Data.UIFontSize   := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_UI_FONT_SIZE, 100), 80, 130);
   Data.Animations   := FIniFile.ReadBool(SEC_UI, KEY_ANIMATIONS, True);
   Data.GpuPaint     := FIniFile.ReadBool(SEC_UI, KEY_GPU_PAINT, True);
@@ -1312,7 +1316,8 @@ begin
   Data.LibraryFontSize  := SettingsAdjust(Data.LibraryFontSize,  FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   Data.PlayListFontSize := SettingsAdjust(Data.PlayListFontSize, FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   Data.ThemeMode  := SettingsAdjust(Data.ThemeMode, 0, 2);
-  Data.Accent     := SettingsAdjust(Data.Accent, 0, 5);
+  Data.Accent     := SettingsAdjust(Data.Accent, 0, ACCENT_LAST);
+  Data.AccentHue  := SettingsAdjust(Data.AccentHue, -1, 359);
   Data.UIFontSize := SettingsAdjust(Data.UIFontSize, 80, 130);
   Data.PrefsPage := SettingsAdjust(Data.PrefsPage, 0, PREFS_PAGE_LAST);
 
@@ -1609,6 +1614,7 @@ begin
 
   AIni.WriteInteger(SEC_UI, KEY_THEME_MODE,    Data.ThemeMode);
   AIni.WriteInteger(SEC_UI, KEY_ACCENT,         Data.Accent);
+  AIni.WriteInteger(SEC_UI, KEY_ACCENT_HUE,     Data.AccentHue);
   AIni.WriteInteger(SEC_UI, KEY_UI_FONT_SIZE,   Data.UIFontSize);
   AIni.WriteBool(SEC_UI, KEY_ANIMATIONS,        Data.Animations);
   AIni.WriteBool(SEC_UI, KEY_GPU_PAINT,         Data.GpuPaint);

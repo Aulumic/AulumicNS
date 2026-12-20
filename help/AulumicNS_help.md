@@ -2,7 +2,10 @@
 ===============================================================================
   AULUMICNS HELP - MARKDOWN (rendered by AuHelp)
 ===============================================================================
-  # Topic / ## Sub topic   -> in the topic list on the left
+  # Topic / ## Section     -> in the topic list on the left: a topic under
+                              its group, its sections while it is read
+  a comment "group: Name"  -> alone on its line: the group of the topics
+                              that follow, up to the next such line
   ### Minor heading
   - item / "  - item"      -> bullets (two levels);  1. item -> numbered
   > text                   -> note box
@@ -13,6 +16,8 @@
   HTML comments            -> ignored (like this block)
 ===============================================================================
 -->
+
+<!-- group: Start -->
 
 # Aulumic overview
 
@@ -56,12 +61,12 @@ Both skip the Windows mixer, so neither changes the audio.
 - **Volume:** Leave the volume to the DAC for bit-perfect playback, or use the built-in volume control.
 - **Library:** Browse by folder, artist, album, genre or composer, in a tree or as album tiles. Search, edit tags and covers, and combine folders with Virtual Folders. New and changed files show up by themselves.
 - **Classical music:** The movements of a work are grouped under the name of the work, and the library can be browsed by composer.
-- **Tools:** A ReplayGain scanner (EBU R128), a check of the tags for things that don't agree, a booklet viewer, a cover viewer, artist biographies and pictures, and an EQ: a 5-band EQ and a parametric EQ that reads headphone and room correction profiles, with crossfeed for headphones.
+- **Tools:** A ReplayGain scanner (EBU R128), a check of the tags for things that don't agree, a check of the files for damage, a booklet viewer, a cover viewer, artist biographies and pictures, and an EQ: a 5-band EQ and a parametric EQ that reads headphone and room correction profiles, with crossfeed for headphones.
 - **Converter:** Aulumic Converter, a separate program that comes with Aulumic, converts music files into FLAC, WAV, AIFF, DSF or APE.
 - **Resampling:** Optional, with linear, intermediate or minimum phase filters. With Headroom set to Automatic, an album whose peaks wouldn't fit after resampling is lowered just far enough.
 - **PCM to DSD:** Optional. PCM files, and DSD files converted to PCM, can go to the DAC as DSD64 to DSD512.
 - **Playback priority:** Windows is asked to give the audio priority, so dropouts are less likely when the PC is busy.
-- **Look and feel:** Dark and light theme (or follow Windows), six accent colours, icons that stay sharp at every screen scaling, and one text size for all windows.
+- **Look and feel:** Dark and light theme (or follow Windows), an accent colour (one of six, the accent colour of Windows, or a colour picked freely), icons that stay sharp at every screen scaling, and one text size for all windows.
 - **Waveform:** The seek bar shows the loud and quiet parts of the playing track.
 - **Spectrum:** A spectrum of the playing music in place of the peak meter, in the banner and in full screen.
 - **Full screen and mini player:** Now Playing over the whole screen, for a TV across the room, and a small player that stays on top of other programs.
@@ -95,6 +100,27 @@ Aulumic plays music files from local and network drives; there's no internet rad
 - **More than two channels:** FLAC, WAV, AIFF, Apple Lossless, WMA Lossless, Ogg Vorbis and Opus files with more channels (5.1, for example) are mixed to stereo; the Signal path badge is then amber. A DSD file with more than two channels is converted to PCM for this, also when Play DSD natively is on.
 - **Low sample rates:** A file below 44.1 kHz (some MP3, AAC and Vorbis files) that the DAC doesn't take is resampled to 44.1 or 48 kHz; the Signal path badge is then amber.
 
+# System requirements
+
+![Aulumic in the light theme](04-light-small-banner)
+
+### Minimum requirements
+
+- **Operating system:** Windows 10 or Windows 11 (64-bit).
+- **Graphics:** Any graphics card with a Windows 10 driver.
+- **Processor (CPU):** Any 64-bit (x86-64) dual-core processor. Resampling at the highest quality, DSD-to-PCM conversion at high rates and PCM to DSD at DSD512 need more processing power.
+- **Memory (RAM):** 4 GB.
+- **Screen resolution:** 1280 x 720.
+
+### Recommended specifications
+
+- **Processor (CPU):** Intel Core i5 / AMD Ryzen 5 or better.
+- **Memory (RAM):** 8 GB or more, for large libraries and playlists.
+- **Screen resolution:** 1920 x 1080 or higher. 4K displays and every Windows scaling are supported.
+- **Audio hardware:** A DAC or sound card with a Windows driver (WASAPI Exclusive Mode) or an ASIO driver.
+
+<!-- group: Using Aulumic -->
+
 # The main interface
 
 ![The main window](02-dark-playing){1=mainmenu 2=preferences 3=banner 4=search 5=libview 6=selector 7=sortdir 8=view 9=manager 10=tree 11=playlist 12=transport}
@@ -109,13 +135,13 @@ From top to bottom; the numbers are those in the picture:
 - **Library:** Search, refresh, rescan and the library folders.
 - **Playlist:** New playlist, the Playlist Manager, import and export, expand or collapse all albums, remove dead items and clear the playlist.
 - **View:** The switches that are changed now and then, without opening Preferences: dark or light mode and the accent colour under Theme, Compact rows, Meter (off, the peak meter or the spectrum), Waveform in the seek bar, Keep album headers in view, Cursor follows playback and Library as tiles. Below them: Full screen and Mini player.
-- **Tools:** Properties, Calculate ReplayGain for the library, Check tag consistency of the library, the log and the Debug Play Queue. The two library tools work on the whole library; for a selection they're in the right-click menus. Convert audio files opens Aulumic Converter with an empty list. To convert an album, some tracks or a whole folder, right-click them in the library or the playlist and choose Tools > Convert to another format. The converter has its own help (F1).
+- **Tools:** Properties, Calculate ReplayGain for the library, Check tag consistency of the library, Check the files of the library, the log and the Debug Play Queue. The three library tools work on the whole library; for a selection they're in the right-click menus. Convert audio files opens Aulumic Converter with an empty list. To convert an album, some tracks or a whole folder, right-click them in the library or the playlist and choose Tools > Convert to another format. The converter has its own help (F1).
 - **Below these:** Preferences, Help, About and Quit.
 - **About:** Check for updates asks GitHub for the latest version and, when there's a newer one, offers to open its download page.
 
 {2} **Preferences:** The gear at the right of the title bar opens Preferences (also with Ctrl+P), where all settings are.
 
-{3} **Now Playing banner:** Shows the cover, title, album, genre, the credited artists, performers and composers, and the audio format of the playing track, with the meter at the right. Right-click it for Open folder and the choice of meter.
+{3} **Now Playing banner:** Shows the cover, title, album, genre, the credited artists, performers and composers, and the audio format of the playing track, with the peak meter at the right or the spectrum in its bottom row. Right-click it for Open folder and the choice of meter.
 
 - **Cover & album title:** Click the cover or the album title to open the Cover Art Viewer.
 - **Artists, performers & composers:** Click a name to open Artist Info.
@@ -126,7 +152,7 @@ From top to bottom; the numbers are those in the picture:
 
 {4} **Search bar:** Filters the library on title, artist, album artist, composer, performer, album, genre and folder. Accents are ignored (searching for *Dvorak* also finds *Dvořák*), and so are full stops and commas (*op 27* finds *Op. 27*, *js bach* finds *J.S. Bach*).
 
-{5} **Tree or tiles:** The two buttons next to the search bar switch the library pane between the tree and album tiles. Ctrl+G and Main menu > View > Library as tiles do the same.
+{5} **Tree or tiles:** The switch next to the search bar shows the library pane as a tree or as album tiles; in a narrow pane it is one button that switches between them. Ctrl+G and Main menu > View > Library as tiles do the same.
 
 **Rescan button:** The round arrow at the right of this row checks the library folders for new, changed and removed files (Ctrl+F5).
 
@@ -206,7 +232,7 @@ Two other views of what plays: one for a screen across the room, one that takes 
 - **Opening and leaving:** F11, Main menu > View > Full screen or the button with the four corners in the title bar. Escape, F11 or the button with the four corners at the top right go back to the main window.
 - **Meter:** The peak meter at the right, or the spectrum under the text, as chosen under Main menu > View > Meter.
 - **Controls:** The seek bar and the buttons for previous, play / pause and next. The buttons and the pointer go after three seconds without the mouse and come back when it moves.
-- **Right-click menu:** The same anywhere on the screen: Stop after current track, Waveform in the seek bar, Show remaining time, Cover colours in the background and the choice of meter.
+- **Right-click menu:** The same anywhere on the screen: Back to the main window, Stop after current track, Waveform in the seek bar, Show remaining time, Cover colours in the background and the choice of meter.
 - **Keys:** The playback keys work as in the main window: Space, Ctrl with the arrow keys, Ctrl+M and the media keys.
 - **Closing Aulumic:** The power button in the top right corner, Ctrl+Q or Alt+F4. Closed in full screen, Aulumic starts in full screen.
 
@@ -216,12 +242,13 @@ Two other views of what plays: one for a screen across the room, one that takes 
 
 - **Opening and leaving:** F12, Main menu > View > Mini player or the button with the small window in the title bar. Escape, F12, the button with the four corners or a double click on the cover bring it back.
 - **On top:** The mini player stays above other programs. Drag it by its surface; it opens where it was the last time.
-- **Controls:** The seek bar, the buttons for previous, play / pause and next, and the volume. Right-click the seek bar for the same menu as in the main window.
+- **Controls:** The seek bar, the buttons for previous, play / pause and next, and the volume.
+- **Right-click menu:** The same anywhere on the mini player: Back to the main window, Stop after current track, Waveform in the seek bar and Show remaining time.
 - **Closing:** The cross closes Aulumic.
 
 # Remote control
 
-![Preferences: the remote control](24-prefs-10){1=85,15 2=57,27.8 3=49.5,30 4=70,38.8 5=59,63 6=70,74.8}
+![Preferences: the remote control](24-prefs-10){1=85,15 2=57,27.8 3=65.5,36 4=70,40 5=59,63 6=70,74.8}
 
 A phone, a tablet or another computer on the home network controls Aulumic in its web browser; nothing is installed on it.
 
@@ -257,25 +284,13 @@ A phone, a tablet or another computer on the home network controls Aulumic in it
 - **While a window is open:** Changes to playlists and to the sound settings wait until the open window in Aulumic is closed.
 - **A new address:** When the router gives the PC another address, Preferences and the QR code show the new one, and the phone or tablet needs it once.
 
-# Signal Path
-
-Click the Signal path badge in the banner to see every stage between the file and the DAC. A stage that changes the signal is amber and has a dot at its icon.
-
-![The signal path of a processed DSD stream](44-signal-path)
-
-- **Green:** The stage passes the signal on unchanged (for example "Resampler: Bypassed").
-- **Amber:** The stage changes the signal (for example ReplayGain, the EQ, the resampler or a volume below 100 %).
-- **Grey:** The source file and the output device.
-
-The stages are the source file, the decoder or the DSD transport (DoP, native DSD or DSD to PCM), the downmix of a file with more than two channels, ReplayGain, the 5-band EQ, the parametric EQ, the resampler, the conversion of PCM to DSD, the volume, dither or the bit depth, warnings such as clipping or dropouts, and the output format the device accepted. When the summary at the top says **Bit-perfect**, the DAC gets the file's samples unchanged.
-
 # Keyboard shortcuts
 
 ![Preferences: Shortcuts lists them all](24-prefs-11)
 
 All shortcuts are also listed in Preferences > Shortcuts.
 
-## Playback & navigation
+## Playback and navigation
 
 - **Play / pause:** `Space` or `Media Play/Pause`
 - **Stop:** `Media Stop`
@@ -312,18 +327,20 @@ All shortcuts are also listed in Preferences > Shortcuts.
 - **Help:** `F1` (in a dialog: the help of that dialog, as the question mark in its title bar)
 - **Quit:** `Ctrl + Q` / `Alt + F4`
 
-## Shortcuts in dialogs
+## In other windows
+
+### Dialogs
 
 - **OK / Save:** `Enter`
 - **Cancel / Close:** `Esc`
 
-## Shortcuts in text fields
+### Text fields
 
 - **Cut / copy / paste:** `Ctrl + X` / `Ctrl + C` / `Ctrl + V`
 - **Select all:** `Ctrl + A`
 - **Menu:** Right-click, `Shift + F10` or the menu key: Cut, Copy, Paste, Delete and Select all
 
-## Shortcuts in the Playlist Manager
+### Playlist Manager
 
 - **New playlist:** `Ctrl + N`
 - **Edit selected playlist:** `F2`
@@ -331,7 +348,7 @@ All shortcuts are also listed in Preferences > Shortcuts.
 - **Show selected playlist:** `Enter` (or double-click)
 - **Close:** `Esc`
 
-## Shortcuts in Artist Info
+### Artist Info
 
 - **Edit biography / finish editing:** `F2` (`Esc` also finishes editing)
 - **Reload from online sources:** `F5` (not while editing; a chosen picture and an edited biography are kept)
@@ -341,7 +358,7 @@ All shortcuts are also listed in Preferences > Shortcuts.
 - **Remove artist picture:** `Del` (asks first; not while editing)
 - **Close:** `Esc` (changes are saved automatically)
 
-## Shortcuts in the Booklet Viewer
+### Booklet Viewer
 
 - **Next / previous page:** `Arrow Right` / `Arrow Left`, `Page Down` / `Page Up`, `Space`, or the mouse wheel
 - **First / last page:** `Home` / `End`
@@ -350,16 +367,431 @@ All shortcuts are also listed in Preferences > Shortcuts.
 - **Single pages / spreads:** `S`
 - **Close:** `Esc`
 
-## Shortcuts in the help
+### The help
 
 - **Larger / smaller text:** `Ctrl + Plus` / `Ctrl + Minus`, or `Ctrl + Mouse Wheel`
 - **Standard text size:** `Ctrl + 0`
 - **Search:** `Ctrl + F`; `F3` goes to the next place found
 - **Close:** `Esc`
 
+<!-- group: Sound -->
+
+# Signal Path
+
+Click the Signal path badge in the banner to see every stage between the file and the DAC. A stage that changes the signal is amber and has a dot at its icon.
+
+![The signal path of a processed DSD stream](44-signal-path)
+
+- **Green:** The stage passes the signal on unchanged (for example "Resampler: Bypassed").
+- **Amber:** The stage changes the signal (for example ReplayGain, the EQ, the resampler or a volume below 100 %).
+- **Grey:** The source file and the output device.
+
+The stages are the source file, the decoder or the DSD transport (DoP, native DSD or DSD to PCM), the downmix of a file with more than two channels, ReplayGain, the 5-band EQ, the parametric EQ, the resampler, the conversion of PCM to DSD, the volume, dither or the bit depth, warnings such as clipping or dropouts, and the output format the device accepted. When the summary at the top says **Bit-perfect**, the DAC gets the file's samples unchanged.
+
+# Configuring bit-perfect playback
+
+![Preferences: Output](24-prefs-4)
+
+Out of the box the output is bit-perfect as long as the volume is at 100 %. To make sure it stays that way:
+
+- **Lock the volume:** In Preferences > Volume, turn on Lock volume to 100%, so it can't be turned down by accident.
+- **ReplayGain off:** Keep ReplayGain turned off, so the level of the tracks is not changed.
+- **Resampling off:** Keep PCM resampling turned off.
+- **EQ off:** Keep the EQ at Off (Ctrl+T), so neither the 5-band EQ nor the parametric EQ is in the signal path.
+- **DSD natively:** Keep Play DSD natively turned on, so DSF and DFF files reach the DAC as DSD.
+- **Two channels:** A file with more than two channels is mixed to stereo, so it is never bit-perfect.
+
+> The Signal path badge in the banner is green when the DAC receives the samples unchanged. Click it to see which stage changes the signal when it's amber.
+
+# EQ
+
+The EQ window changes the sound with the 5-band EQ or the parametric EQ. Open it with Ctrl+T or the sliders icon next to the speaker icon.
+
+![The EQ window with the 5-band EQ](46-tone-control){1=6,10.1 2=36,17 3=71.3,36.7 4=78,46.5 5=2,55.3 6=80,60.3 7=6,80}
+
+- {1} **What plays:** Off, 5-band EQ or Parametric EQ; only one of the two works at a time. Off takes both out of the signal path, so playback stays bit-perfect, and the window then shows the last choice greyed. The choice belongs to the output device named at the right and comes back whenever that device is chosen.
+- {2} **Presets:** Shows the 5-band EQ's preset in use: its name, "Flat" when all bands are at 0 dB, or "Custom" for a setting that isn't saved. Click it to choose a preset or Flat, or to save, rename or delete a preset.
+- {3} **The curve:** Shows what the five bands do together, from 20 Hz to 20 kHz, with a numbered point for each band (see Points on the curve).
+- {4} **Level line:** A boost raises the peaks of the music. With Headroom set to Automatic (Preferences > Volume), the level is lowered just enough to keep them from clipping, and this line says by how much: "Level lowered by 1.4 dB to avoid clipping".
+- {5} **Frequency:** The centre frequency of each band.
+- {6} **Width:** How wide a middle band works around its frequency; click the word under the frequency to change it: Narrow (about one octave), Normal (about two) or Wide (about three). Bass and treble have no width.
+- {7} **Gain:** Up to ±10.0 dB per band; 0 dB leaves a band out. Scroll the mouse wheel over a slider, or use the arrow keys when it has the focus.
+
+The 5-band EQ has five bands (bass, low mid, mid, high mid and treble), each with its own frequency and gain. Bass and treble raise or lower everything below or above their frequency; the three middle bands work around theirs.
+
+When a DSD file goes out as DSD, the EQ and the volume control don't apply. They do apply to music converted to DSD (Preferences > Resampler).
+
+## Parametric EQ
+
+![The parametric EQ](58-equalizer){1=36,17 2=68.5,17 3=95,17 4=71.3,36.7 5=26.5,60.4 6=29.5,88.7 7=95.5,88.7}
+
+The parametric EQ has up to 20 filters for each channel, for example to correct a pair of headphones or a room. It reads the profile files of Equalizer APO, AutoEq, Room EQ Wizard (REW) and the tools that write the same form (see Profile files).
+
+- {1} **Profile:** The profile in use. Click it to choose another one, or to import, export, make, duplicate, rename or delete a profile. A profile file can also be dropped on the window. Restore imported version puts an imported profile back as it was in its file.
+- {2} **Crossfeed:** For headphones: a little of each channel goes to the other, softer and without the highest frequencies, as it does from a pair of speakers. Recordings with instruments far to the left or right then sound less extreme. Off, Light, Medium or Strong. It belongs to the profile, so it plays only while that profile plays, and the arrow next to the sliders icon names it, for example "EQ: Sundara, crossfeed medium".
+- {3} **Preamp:** Lowers the level before the filters, to make room for a boost.
+- {4} **The curve:** What the filters do together. With left and right apart, the right channel is a second, thinner line, and each line is marked L or R.
+- {5} **Filters:** One row per filter: on or off, the type (peak, low shelf, high shelf, low-pass, high-pass or notch), the frequency, the gain and the Q, which says how narrow the filter is (a higher Q is narrower). Type a value, or step it with the arrow keys or the mouse wheel; Ctrl gives larger steps for the gain and finer ones for the frequency and the Q. The bin deletes a filter.
+- {6} **Add filter:** Adds a peak at 1 kHz and 0 dB, which does nothing until its gain is set.
+- {7} **Left and right separately:** Gives each channel its own filters; Left and Right beside it choose the channel the table shows. The profile menu then has Import for the left channel and Import for the right channel, for a room correction that comes as one file for each speaker; the lower of the two preamps is used for both. When it's turned off again, both channels take the left channel's filters.
+
+Every change is saved to the profile at once and heard straight away.
+
+## Profile files
+
+A profile is a plain text file in the form Equalizer APO reads: one line for the preamp and one for each filter, such as
+
+`Preamp: -6.2 dB`
+
+`Filter 1: ON PK Fc 105 Hz Gain 6.5 dB Q 0.70`
+
+`Filter 2: ON HSC Fc 10000 Hz Gain -2.5 dB Q 0.70`
+
+- **Where to find one:** AutoEq (autoeq.app, or the AutoEq project on GitHub) has profiles for thousands of headphones and in-ears; take the parametric file for Equalizer APO, the one whose name ends in ParametricEQ. The graph sites built on squig.link export the same text from their equalizer panel. Room EQ Wizard (REW) exports its filters as such a text file: Export filter settings as text, with the equaliser set to Generic. Settings published only as a list of values, as oratory1990's are, can be typed into the table.
+- **Filter types:** PK (peak; also PEQ, Modal and PA), LSC and HSC (low and high shelf), LS and HS (shelves set by their corner frequency), LP or LPQ (low-pass), HP or HPQ (high-pass) and NO (notch). A shelf may give a slope in dB instead of a Q, and a peak a width in octaves (BW Oct) or in sixtieths of an octave (BW/60); these become a Q, as in Equalizer APO.
+- **Left and right:** A line `Channel: L` or `Channel: R` gives the filters after it to that channel alone, `Channel: all` to both.
+- **Numbers:** A frequency in Hz or kHz, a gain in dB. A decimal comma is read as a point, so files from PCs set to another language work too.
+- **Crossfeed:** Saved as the comment line `# Aulumic crossfeed: medium`. Other programs pass it over as they pass over any comment, so the file still works there.
+- **Passed over:** Comments (lines that start with #), empty lines, Device lines, the header lines of a room correction's export and its unused filters (the type None). A filter marked OFF is kept, switched off.
+- **Not applied:** All-pass filters (AP) and Delay lines change the phase or the timing, not the level. The rest of the file is imported, and a message names the lines that were left out.
+- **Refused:** A filter type that isn't in the list (a band-pass, a first-order filter, raw coefficients), more than 20 filters for a channel, and what the parametric EQ can't hold: GraphicEQ, Convolution, Include, Copy, Stage, If and Eval. Files that aren't such a text are refused too: coefficient lists for a DSP box, REW's own .req files, impulse responses. A message names the line and the reason. AutoEq's GraphicEQ files are refused for this reason; its ParametricEQ file of the same headphone works.
+- **Name:** An imported profile takes the file's name, without the ending ParametricEQ. The file itself is kept as it was, so Restore imported version can put the profile back.
+- **Export:** Writes the profile in the same form, with a decimal point in every number, so Equalizer APO and other programs read it as it is. A profile with left and right apart gets its two Channel lines.
+
+## Points on the curve
+
+Each band of the 5-band EQ and each filter of the parametric EQ that is switched on has a numbered point on the curve: the bands are numbered from the left, the filters as their rows in the table.
+
+- **Drag:** Left and right change the frequency, up and down the gain. A band moves to the nearest of its frequencies and in steps of 0.5 dB (Ctrl: 0.1 dB). Hold Shift to change only the gain.
+- **Mouse wheel:** Over a point, the wheel makes a filter narrower (up) or wider (down), Ctrl in smaller steps, and steps a middle band through Narrow, Normal and Wide.
+- **Double-click:** Puts the point back to 0 dB.
+- **Values:** The point under the pointer shows its values beside it.
+
+A low-pass, high-pass or notch filter has no gain: its point sits on the curve and moves only left and right. The points can be dragged with a finger too; the sliders and the table do the same with the keyboard.
+
+## Quick choice
+
+In the main window, the arrow next to the sliders icon, a right-click on the sliders icon and Main menu > Playback > EQ all show the same menu: Off, 5-band EQ, the parametric EQ's profiles and Compare with off.
+
+- **Compare with off:** Switches the 5-band EQ or the parametric EQ off, so the difference can be heard. Ctrl+Shift+T, or the same entry, switches it on again; choosing anything else from the menu ends the comparison.
+
+# Audio concepts
+
+![The Signal Path shows what happens to the audio](44-signal-path)
+
+## Playback and formats
+
+- **Bit-perfect:** The audio reaches the DAC exactly as it is stored in the file, without any change.
+- **PCM (pulse code modulation):** The basis of almost all digital audio, including CD, WAV and FLAC. PCM stores the sound wave as a series of measurements (samples). The sample rate is how many samples are taken per second (for example 44.1 kHz); the bit depth is how precise each sample is (for example 16 or 24 bits).
+- **FLAC, Apple Lossless (ALAC), Monkey's Audio (APE) and WMA Lossless:** All four make files smaller without losing anything: when played, every sample is exactly the original, bit for bit, whatever compression level the file was made with. WAV and AIFF store the same audio uncompressed.
+- **MP3, AAC, Ogg Vorbis and Opus (lossy):** A lossy format makes files much smaller by leaving out sound that is hard to hear; it can't be brought back. Such a file has no bit depth of its own: it's decoded to 24 bit, and what the decoder gives reaches the DAC unchanged. The Signal Path names it as a lossy source.
+- **DSD (Direct Stream Digital):** A 1-bit format, used for SACD (DSF and DFF files). DSD can be sent unchanged to a DAC that supports it; volume control and processing such as ReplayGain are then not applied. If the DAC doesn't support DSD, turn off Play DSD natively; DSD is then converted to PCM during playback.
+- **DoP (DSD over PCM):** DoP packs the unchanged DSD data into 24-bit PCM frames, so connections that only handle PCM can carry it. The DAC unpacks it and plays it as native DSD, without any loss.
+- **Native DSD (ASIO):** Over ASIO, a driver that supports DSD receives the DSD data directly, without DoP packing.
+
+## Processing and resampling
+
+- **Resampling:** Upsampling (for example from 44.1 kHz to 176.4 kHz) moves most of the filtering from the DAC to the PC: the DAC still filters, but at a higher rate, where its filter has less to do. Whether that sounds better depends on the DAC. Downsampling is needed when a file has a higher rate than the DAC supports.
+- **Filter phase:** Resampling needs a digital filter, and this filter affects the timing of the frequencies.
+  - **Linear phase:** All frequencies stay exactly in time, but a very short "pre-ringing" can occur just before a sharp sound.
+  - **Minimum phase:** No pre-ringing; the ringing moves to just after the sound, where it is usually considered less audible.
+  - **Intermediate phase:** Halfway between the two.
+- **Downmix:** A file with more than two channels is mixed to stereo: the front channels at full level, the centre and the surround channels 3 dB lower into their side, and the subwoofer channel left out.
+- **Crossfeed:** Through speakers, each ear hears both channels: its own, and the other one a little softer and without the highest frequencies. Through headphones, each ear hears only its own channel. Crossfeed gives each channel a share of the other, so headphones sound more like speakers. Sound in the middle is left unchanged. The three strengths follow widely used headphone settings: 650 Hz with the other channel 9.5 dB lower (Light), and 700 Hz with 6 dB (Medium) or 4.5 dB (Strong).
+- **PCM to DSD:** DSD has one bit per sample at a very high rate. The converter (a delta-sigma modulator) moves the error of that one bit out of the audible range to the frequencies above it, where the DAC filters it away; a higher DSD rate leaves more room for that. The stream holds the same music as the PCM it was made from: nothing is added, and the output is never bit-perfect.
+
+## Volume and dynamics
+
+- **64-bit floating-point volume:** Volume and all other PCM processing are calculated in 64-bit floating point and dithered at the end, so the calculation itself adds no audible error. A digital volume control still uses fewer of the DAC's bits the further it is turned down; for the last bit of resolution, lock the volume and use the DAC or amplifier.
+- **ReplayGain and clipping:** Albums are mastered at very different levels. ReplayGain adjusts the playback level, so the volume doesn't have to be changed all the time. Raising a quiet track can push peaks above 0 dBFS, which causes clipping; the peak stored with the ReplayGain values and the Headroom setting prevent this.
+- **Inter-sample peaks and headroom:** Digital audio stores samples, but what is heard is the smooth wave through them, and between two samples that wave can be higher than both. After resampling such peaks may not fit into the output and would be clipped. Headroom set to Automatic lowers the level of such an album by exactly the missing amount, usually a fraction of a dB.
+
+## System performance
+
+- **MMCSS (Multimedia Class Scheduler Service):** A Windows service that gives registered audio threads priority. The audio thread is registered as a "Pro Audio" task (Preferences > System), also while the window is minimized.
+- **Power throttling:** Windows slows down programs whose window is minimized or hidden. With the High-resolution kernel timer option on, the player asks to be left out of that.
+
+## What the processing adds
+
+- **Decoding:** FLAC, Apple Lossless, Monkey's Audio, WMA Lossless, WAV and AIFF give exactly the samples that were stored. The MP3 and AAC decoders agree with a widely used one to -114 dB or better. The Vorbis decoder gives the samples of the reference decoder to within the last of 24 bits, and the Opus decoder passes the official test files of the format.
+- **Rounding:** Once, at the end, with dither, and only when a stage changed the samples.
+- **Resampler:** Measured with test tones, images and aliasing stay below -154 dB with the default quality (High). With Ultra high they stay below -203 dB for what the player does, a conversion up within a rate family; between the rate families, intermediate and minimum phase come to -188 and -198 dB. The level in the pass band is right to within 0.0012 dB.
+- **DSD to PCM:** What the conversion folds back into the audible range lies below -165 dBFS, measured on recordings.
+- **PCM to DSD:** The converter's noise between 20 Hz and 20 kHz lies at -118 dB for DSD64, at -168 dB for DSD128 and below -200 dB for DSD256 and DSD512, relative to PCM at full scale. For comparison, 16-bit audio has its noise at -98 dB and 24-bit audio at -146 dB. No harmonics and no idle tones rise above that noise.
+- **5-band EQ:** The error of its filters lies below -230 dBFS. For comparison, the last bit of a 32-bit DAC is at -186 dBFS.
+- **Automatic headroom:** Lowers the level; never clips and never limits.
+
+<!-- group: Library and playlists -->
+
+# Playlist Manager
+
+The Playlist Manager creates, edits, imports and exports playlists. Open it from the main menu, with the pencil next to the playlist selector, from the playlist's right-click menu, or with Alt+P.
+
+![The Playlist Manager](32-playlist-manager)
+
+### Managing playlists
+
+The list shows all playlists: the Default playlist, the ordinary playlists and the auto-playlists. Select a playlist and use the buttons:
+
+- **New playlist...:** Creates an ordinary playlist, to be filled by hand. (Ctrl+N)
+- **New auto-playlist...:** Creates an auto-playlist that fills itself from rules.
+- **Edit...:** Changes the name, display settings and, for an auto-playlist, the rules. (F2)
+- **Remove:** Deletes the selected playlists. (Del)
+- **Import...:** Imports an .m3u or .m3u8 file as a new playlist; its lines can be paths or file:// addresses.
+- **Export...:** Saves the selected playlist as an .m3u8 file, to back it up or use it in another player. An auto-playlist is exported with the tracks it contains at that moment.
+
+Double-click a playlist (or press Enter) to show it.
+
+# Playlist Editor
+
+The Playlist Editor opens when a playlist is created or edited.
+
+![The Playlist Editor of a standard playlist](33-playlist-editor){1=84,15.9 2=84,25.8 3=90,43.6 4=90,65.2}
+
+## General settings
+
+- {1} **Playlist name:** The name of the playlist. "Default" is reserved.
+- {2} **Grouping:** By album, By folder or Flat list. The choice Use global preferences follows the setting in Preferences > Playlists.
+- {3} **Album header format:** The fields of the album headers, up to four, in the order of the line (only when grouped By album). With every box set to (nothing), the playlist uses the format from Preferences.
+- {4} **Track format:** The fields of the track lines, chosen the same way.
+
+## Auto-playlist rules
+
+![The Playlist Editor of an auto-playlist](34-autoplaylist-editor){1=84,10.3 2=84,16.8 3=90,28.4 4=90,42.5 5=84,55.6 6=75,62.1 7=84,71.2 8=63.5,83.6}
+
+An auto-playlist has the general settings of every playlist ({1}, {2}, {3} and {4}, see above) and is built from one or more rules; each rule checks one tag.
+
+- {5} **Rules:** A ready-made set of rules, or Custom to set them by hand.
+- {6} **Query builder:** Pick the tag, the operator and the value, then click Add.
+- {7} **The rules:** The rules of this playlist. Click one to load it into the boxes above it.
+- {8} **Remove:** Takes the selected rule out of the list.
+- **Rules button:** Opens this help topic.
+
+### Combining rules (AND / OR)
+
+- **AND:** A track must match every rule in the list.
+- **OR:** To accept several values for one tag, type `OR` (in capitals) in the value. For example, Genre `Rock OR Jazz` includes tracks of either genre.
+
+### Operators
+
+- **Text:** `IS` (exact match), `<>` (is not), `HAS` (contains), `NOT HAS` (does not contain), `STARTSWITH`.
+- **Numbers:** `=`, `<>`, `>`, `<`, `>=`, `<=`.
+- **Dates:** `IN LAST`, followed by a number and a unit: `d` (days), `w` (weeks), `m` (months) or `y` (years). For example, `6m` means the last six months.
+
+## Available query tags
+
+### Text tags
+
+- **Title, Artist, Album artist, Album, Genre, Composer, Performer, Comment:** The tags of the track.
+- **Codec:** The file format: FLAC, WAV, AIFF, M4A, APE, WMA, AAC, MP3, OGG, OPUS, DSF or DFF.
+- **Resolution:** The audio quality as shown in the program, for example "24-bit / 96 kHz".
+- **Date:** The release date as stored in the file, usually YYYY or YYYY-MM-DD.
+- **File name / File path:** The name of the file and the folder where it is stored. Useful to include or exclude certain drives or folders, for example File path `HAS` "\High-Res Audio\".
+
+### Numeric tags
+
+- **Year:** The release year, for example 1994.
+- **Track number:** The position of the track on the album.
+- **Rating:** The rating, from 1 to 5.
+- **Favourite:** 1 for a favourite, 0 otherwise.
+- **Play count:** How often the track was played.
+- **Bit depth:** For example 16, 24 or 32.
+- **Sample rate:** In Hertz, for example 44100, 96000 or 352800.
+
+### Date tags
+
+- **Date added:** When the track was added to the library. Use it with `IN LAST`, for example `7d`, `2w`, `6m` or `1y`.
+- **Last played:** When the track was last played. It works the same way.
+
+# Virtual Folders
+
+Sometimes an album belongs in more than one place: under the composer and under the orchestra, for example. A Virtual Folder lets albums appear in another library folder without copying or moving any files.
+
+![The Virtual Folder editor](39-virtual-folder)
+
+## What is a Virtual Folder?
+
+A Virtual Folder is a small link file (`.aullink`) inside a library folder that shows the contents of one or more other folders. It opens right inside the library tree, as if the music were stored there.
+
+## Creating and managing Virtual Folders
+
+Right-click a folder in the library and choose Create Virtual Folder, or right-click a Virtual Folder and choose Edit Virtual Folder or Remove Virtual Folder.
+
+- **Name:** The name in the library tree.
+- **Auto-find term:** The name or word to search for; press Enter to run Auto-find at once. Several searches in a row combine several artists or composers. If left empty, Auto-find uses the name.
+- **Search in:** Artist / performer, Composer, Album / title, Comment / genre and Folder name.
+- **Auto-find:** Searches the library for folders whose tracks match every word; accents are ignored. Tracks in disc sub folders (such as `CD1`) are added as their album folder.
+- **Add folder...:** Choose a folder by hand, or drag folders from Windows Explorer into the list.
+- **Open folder:** Shows the selected folder in Explorer.
+- **Remove:** Removes the selected folders from the list (Del). The folders themselves are not changed.
+
+## Common use cases
+
+- **Composer and performer:** For an orchestra folder, run Auto-find with the orchestra's name: every album where the orchestra is credited (as Artist, Album artist or Performer) is linked into it.
+- **Own collections:** For a collection such as "Late Night Favourites", create a Virtual Folder and link the albums with Auto-find or by dragging folders. The albums stay where they are and also appear in the collection.
+
+A folder counts with the Virtual Folders inside it: playing or adding that folder takes the linked albums along, and its album tiles show them.
+
+# Properties
+
+Properties edits the tags and cover of music files, and shows their technical details and play statistics. Open it from the main menu (Tools), by right-clicking tracks in the library or the playlist, or with Alt+Enter.
+
+![Properties: the Tags tab](35-properties){1=20,60 2=46,9.1 3=69.3,18.9 4=95,15 5=70.5,94}
+
+## File list
+
+{1} The selected tracks. Click a track to edit it, or select several (Shift, Ctrl or Ctrl+A) to edit them together. A dot marks a track with unsaved changes; a track whose tag cannot be read is marked with an exclamation mark and is never changed.
+
+## 1. Tags tab
+
+The tabs {2} switch between the tags and the Inspector.
+
+- {3} **Fields:** Title, Artist, Album artist, Album, Genre, Composer, Year, Track, Disc, Work, Performer and Comment (several lines).
+- **Track and Disc:** A number, or the number and the total as *5/12*.
+- **Work:** The large piece a track is a part of, such as the symphony whose movement it is. Give all its tracks the same text here (select them together); the playlist then shows them under a heading with that name.
+- **Several names:** For Artist, Album artist, Genre, Composer and Performer, separate several entries with a semicolon (;). For a performer, the instrument or role can be put in brackets after the name, such as *Ida Feld (double bass)*; the banner shows it next to the name.
+- **Several tracks:** Fields that differ between the selected tracks show Varies; Title and Track show Unique and are edited one track at a time. A value typed in a shared field is applied to all selected tracks. Only the changed fields are written.
+- {4} **Cover:** The Load button chooses an image file, Search the web looks for the cover online, and Remove takes the cover out of the selected files. An image file can also be dropped on the window or pasted with Ctrl+V.
+- {5} **Save:** Writes the changes in the background, so the music plays on. Cancel (or Esc) drops them.
+- **Open folder:** Shows the selected file in Explorer; also in the right-click menu of the file list.
+- **Damaged tag:** A WAV, MP3, DSF or DFF file whose tag is damaged isn't saved, because everything after the damage would be lost. A Repair tag button next to Cancel shows what can be recovered and asks first; Save then writes the repaired tag. A copy of the old tag is kept in the folder `TagBackups` of the data folder.
+- **Undo repair:** For a single file whose tag was repaired, an Undo repair button takes its place. Save then puts the old tag back exactly as it was; tag changes made since the repair are lost.
+
+## 2. Inspector tab
+
+![Properties: the Inspector tab](36-properties-inspector)
+
+The Inspector shows the technical details of the files.
+
+- **One track:** The audio format, the file (size, location, date added), the play statistics and every tag exactly as it is stored in the file.
+- **Several tracks:** A summary: the number of tracks, their total time and size, the formats, the folders, album artist, album, year and genre, how many have ReplayGain, and the play statistics. Where the tracks differ, the most frequent values are listed with their counts.
+
+<!-- group: Tools -->
+
+# ReplayGain scanner
+
+The ReplayGain scanner measures the loudness of music files with the built-in EBU R128 meter, so tracks and albums play at a similar level. Open it from the main menu (Tools > Calculate ReplayGain for the library), or right-click items in the library or the playlist and choose Tools > Calculate ReplayGain.
+
+## The scanning process
+
+![The ReplayGain scanner at work](37-replaygain-scan){1=34.4,36.3 2=34.4,53.2 3=42,63.3 4=64.4,81 5=85.9,81}
+
+Before it starts, the scanner asks whether to scan only the files without ReplayGain values, or all of them. The scan reads all the audio, so a large library or DSD albums can take a while; Tracks at the same time in Preferences > Volume lets it measure several tracks of an album at the same time. A file with more than two channels is measured as the stereo mix that is played.
+
+While it runs, the window shows the album being scanned and how far it is {1}, the track being measured {2} and the place in the whole job {3}.
+
+- {4} **Hide:** Hides the window while the scan continues. The status line shows the progress; click it to show the window again.
+- {5} **Stop:** Stops the scan after the current track.
+
+What counts as an album:
+
+- **Albums:** Always scanned complete, so the album gain is right. An album is the tracks of one folder with the same album and album artist; tracks without an album artist tag go by folder and album alone.
+- **Tracks without an album tag:** These don't count as an album: each is measured on its own and gets a track gain only. In Album mode such a track plays with its track gain.
+
+## Scan results
+
+![The results of a scan](38-replaygain-results)
+
+Each file is listed with its track gain and peak, its album gain and peak (empty for a track without an album tag), or the reason it could not be measured (for example a disconnected drive, a moved file or a damaged file). Click Save all to write the results to the files, in the background; until then nothing changes. Cancel drops the results. Right-click a row for Open folder.
+
+# Tag consistency
+
+Tag consistency lists what may need a look in the tags of a part of the library.
+
+![Tag consistency](49-tag-consistency)
+
+Open it for a selection with Tools > Check tag consistency in the right-click menu of the library, the tiles or the playlist, or for everything with Main menu > Tools > Check tag consistency of the library.
+
+- **The basics:** Tracks without an album, an artist, a title (only the file name) or a track number.
+- **An album that disagrees with itself:** Several album names in one folder; several album artists or years in one album; a track number twice; a gap in the track numbers.
+- **Composer:** An album where no track has a composer, or only some of them.
+- **Names:** Composers with the same surname that are written in more than one way, side by side with the number of tracks of each: *Johann Sebastian Bach (311) | J. S. Bach (48)*. For artists and genres: names that are the same once capitals, accents, spaces and punctuation are left out, such as *Dvorak* and *Dvořák*.
+- **Not every line is a mistake:** A gap can be an album of which only some tracks are there, and two composers can share a surname.
+- **Filter:** The box at the top right shows the findings of one kind, with the number of each.
+- **Order:** Click a column heading to sort by it, and again to reverse; Sort by in the right-click menu does the same.
+- **Open in Properties:** Double-click a line (or press Enter) to open its files in Properties, where they are changed and saved as usual. Several lines can be selected with Ctrl or Shift and opened together.
+- **Open folder:** Shows the folder of the selected line in Explorer; also in the right-click menu.
+- **Check again:** Reads the same part of the library anew.
+
+# Check files
+
+Check files finds damaged music files: it reads each file from beginning to end and lists the ones with damaged parts, the ones that stop too early and the ones that can't be read at all.
+
+![Check files at work](59-check-files)
+
+To check an album, a folder or some tracks, right-click them in the library, the tiles or the playlist and choose Tools > Check files. To check the whole library, choose Main menu > Tools > Check the files of the library. The files themselves are never changed.
+
+- **While it checks:** The folder and the file being read, how many files are done, how many need a look and the time left. Aulumic can be used meanwhile.
+- **Stop:** Ends the check and lists what was found so far. Closing the window stops it too.
+
+![The files that need a look](60-check-files-list)
+
+- **The list:** Only the files that need a look. The files that are fine are counted above it.
+- **Damaged:** Frames that could not be decoded and play as silence, with the place of the first one.
+- **Shorter than it says:** The file ends before the length its header names, usually a copy or a download that was cut off.
+- **The sound differs from what was stored (MD5):** A FLAC file carries a fingerprint of its sound. Every frame decoded, but the sound as a whole isn't what was stored.
+- **Cannot be played, cannot be read:** Not a file Aulumic plays, or the drive gave an error.
+- **How sure:** FLAC, Monkey's Audio, Ogg Vorbis and Opus files carry checksums that find any damage. In other formats, damage shows only where it stops the decoder.
+- **Order:** Click a column heading to sort by it, and again to reverse; Sort by in the right-click menu does the same.
+- **Open folder:** Double-click a line (or press Enter) to show the file in its folder in Explorer; also in the right-click menu.
+- **Copy list:** Copies each finding with its file as a line of text.
+- **A damaged file:** Make it again from its source, such as the CD or the download; Aulumic does not repair files.
+
+# Aulumic Converter
+
+![Aulumic Converter with an album in its list](61-converter)
+
+Aulumic Converter, a separate program that comes with Aulumic, converts music files into FLAC, WAV, AIFF, DSF or APE without changing the originals.
+
+- **Where it must be:** AulumicConverter.exe has to be in the same folder as AulumicNS.exe, as it is in the download. Without it, the converter's entries don't appear in Aulumic's menus.
+- **Convert an album, some tracks or a folder:** Right-click them in the library, the tiles or the playlist and choose Tools > Convert to another format. The converter opens with them in its list.
+- **Start with an empty list:** Choose Main menu > Tools > Convert audio files.
+- **Its own help:** Press F1 or click "?" in the converter's window.
+
+<!-- group: Viewers -->
+
+# Cover Art Viewer
+
+The Cover Art Viewer shows an album's cover at full size. To open it, click the cover or the album title in the banner, or the cover in an album header of the playlist. From the keyboard: Now playing in the main menu, or Cover Art Viewer in the playlist's right-click menu.
+
+![The Cover Art Viewer](40-cover-viewer)
+
+The cover is shown as large as the window allows. If the album folder holds more images (a back cover, booklet scans in a *Scans* folder), click, right-click, scroll the mouse wheel or use the arrow keys to step through them; Home and End go to the first and the last. The embedded cover comes first, unless the folder has its own front cover.
+
+# Artist Info
+
+Artist Info shows a biography and a picture of an artist. To open it, click an artist, performer or composer in the banner.
+
+![Artist Info](41-artist-info)
+
+- **Sources:** MusicBrainz and Wikidata find the artist, the text comes from Wikipedia (or Last.fm), the picture from Wikimedia Commons. The artist's name is sent to these services, and for an artist who shares a name, a few of their album titles. What comes back is kept in the Data folder, so it's there at once next time.
+- **Biography:** The introduction of the artist's English Wikipedia article; without one, the article in the second language set in Preferences > Network; without either, a one-line description from Wikidata. With the API key of a Last.fm Pro account the text is Last.fm's. The line under the text names the source; a click on it opens that page.
+- **Picture:** The line under a downloaded picture names who made it and its licence; a click on it opens the picture's page. A picture of one's own has no such line.
+
+- **Edit (F2):** Edit the biography; it is saved automatically.
+- **Picture (Ctrl+O):** Choose a picture, drop an image file on the window, or paste one with Ctrl+V. Remove (Del) deletes it. Right-click the picture for these and for Copy picture (Ctrl+Shift+C), which puts it on the clipboard for other programs.
+- **Search the web:** Opens a web search for the artist (and starts editing, so text can be pasted).
+- **Refresh (F5):** Reloads the information from the online sources. A chosen picture and an edited biography are kept; to get the online version back, remove the picture or empty the biography, then press F5.
+
+![Editing the biography](42-artist-info)
+
+# Booklet Viewer
+
+When the playing album has a PDF booklet (in its folder, in a sub folder such as *Scans* or *Artwork*, or in the album folder above a *CD1* / *Disc 2* folder), the Booklet icon appears in the banner. Click it to read the booklet in the built-in viewer.
+
+![The Booklet Viewer showing two pages side by side](45-booklet)
+
+- **Single / Spread:** One page at a time, or two facing pages like an open booklet (the cover alone first).
+- **Zoom:** The minus, fit and plus buttons, the `+` and `-` keys (also with Ctrl; `0` or `Ctrl + 0` fits the page), Ctrl with the mouse wheel, or a double-click. Drag the page or use the mouse wheel to move around when zoomed in.
+- **Other booklets:** When the album has more than one PDF, the button on the left switches between them.
+- **Open with the PDF program of Windows:** The folder button on the right.
+- **Open folder:** Right-click the page.
+
+<!-- group: Preferences -->
+
 # Preferences
 
-![Preferences: every page is built the same way](24-prefs-1){1=19.5,14.5 2=76,28 3=50,16 4=91,87.5 5=64.5,87.5 6=12,87.5 7=87,2.6}
+![Preferences: every page is built the same way](24-prefs-1){1=19.5,14.5 2=70,56 3=50,16 4=91,87.5 5=64.5,87.5 6=12,87.5 7=87,2.6}
 
 Open Preferences from the main menu, with the gear in the title bar, or with Ctrl+P. Every page is built the same way; the numbers are those in the picture:
 
@@ -403,7 +835,8 @@ Two tabs: General and Pane sizes.
 ### General tab
 
 - **Theme:** Dark, light, or the app setting of Windows.
-- **Accent colour:** Used for the selection, the sliders and the highlights.
+- **Accent colour:** Used for the selection, the sliders and the highlights. Besides the six colours: Windows takes the accent colour set in the Windows settings and follows it when it changes there; Custom takes a colour picked below.
+- **Custom colour:** Shown while Custom is chosen. Drag along the strip to pick the colour; it is shown a little lighter in the dark theme and a little darker in the light theme, so text on it stays readable.
 - **Text size:** The size of the text in all windows.
 - **Compact rows:** Lower rows in the playlist and the library tree, so more of them fit on the screen.
 
@@ -421,7 +854,7 @@ Two tabs: General and Pane sizes.
 - **Double click:** What double-clicking a library node does: play it at once, or only open or close it. For an album tile the second choice shows the album in the tree.
 - **Auto-collapse other nodes (accordion):** Closes the other open folders when one is opened.
 - **Artists, Composers, Albums, Genres in the library:** Shows or hides these groups in the library pane. Composers is off at first.
-- **Meter:** Off, the peak meter or the spectrum, in the banner and in full screen. The peak meter's top block turns red for a moment when a sample was clipped. When the window is too narrow for the spectrum, the peak meter takes its place.
+- **Meter:** Off, the peak meter or the spectrum, in the banner and in full screen. The peak meter's top block turns red for a moment when a sample was clipped. In the banner, the spectrum gets lower with the banner and isn't shown when there's no room for it.
 - **Waveform in the seek bar:** Shows the waveform of the playing track in the seek bar. When it's off, the seek bar is a plain line.
 ## 4. Playlists page
 
@@ -555,363 +988,7 @@ Everything for the remote control: the switch, the address with its QR code, the
 
 All keyboard shortcuts at a glance; see also *Keyboard shortcuts*.
 
-# Playlist Manager
-
-The Playlist Manager creates, edits, imports and exports playlists. Open it from the main menu, with the pencil next to the playlist selector, from the playlist's right-click menu, or with Alt+P.
-
-![The Playlist Manager](32-playlist-manager)
-
-## Managing playlists
-
-The list shows all playlists: the Default playlist, the ordinary playlists and the auto-playlists. Select a playlist and use the buttons:
-
-- **New playlist...:** Creates an ordinary playlist, to be filled by hand. (Ctrl+N)
-- **New auto-playlist...:** Creates an auto-playlist that fills itself from rules.
-- **Edit...:** Changes the name, display settings and, for an auto-playlist, the rules. (F2)
-- **Remove:** Deletes the selected playlists. (Del)
-- **Import...:** Imports an .m3u or .m3u8 file as a new playlist; its lines can be paths or file:// addresses.
-- **Export...:** Saves the selected playlist as an .m3u8 file, to back it up or use it in another player. An auto-playlist is exported with the tracks it contains at that moment.
-
-Double-click a playlist (or press Enter) to show it.
-
-# Playlist Editor
-
-The Playlist Editor opens when a playlist is created or edited.
-
-![The Playlist Editor of a standard playlist](33-playlist-editor){1=84,15.9 2=84,25.8 3=90,43.6 4=90,65.2}
-
-## General settings
-
-- {1} **Playlist name:** The name of the playlist. "Default" is reserved.
-- {2} **Grouping:** By album, By folder or Flat list. The choice Use global preferences follows the setting in Preferences > Playlists.
-- {3} **Album header format:** The fields of the album headers, up to four, in the order of the line (only when grouped By album). With every box set to (nothing), the playlist uses the format from Preferences.
-- {4} **Track format:** The fields of the track lines, chosen the same way.
-
-## Auto-playlist rules
-
-![The Playlist Editor of an auto-playlist](34-autoplaylist-editor){1=84,10.3 2=84,16.8 3=90,28.4 4=90,42.5 5=84,55.6 6=75,62.1 7=84,71.2 8=61.5,80.5}
-
-An auto-playlist has the general settings of every playlist ({1}, {2}, {3} and {4}, see above) and is built from one or more rules; each rule checks one tag.
-
-- {5} **Rules:** A ready-made set of rules, or Custom to set them by hand.
-- {6} **Query builder:** Pick the tag, the operator and the value, then click Add.
-- {7} **The rules:** The rules of this playlist. Click one to load it into the boxes above it.
-- {8} **Remove:** Takes the selected rule out of the list.
-- **Rules button:** Opens this help topic.
-
-### Combining rules (AND / OR)
-
-- **AND:** A track must match every rule in the list.
-- **OR:** To accept several values for one tag, type `OR` (in capitals) in the value. For example, Genre `Rock OR Jazz` includes tracks of either genre.
-
-### Operators
-
-- **Text:** `IS` (exact match), `<>` (is not), `HAS` (contains), `NOT HAS` (does not contain), `STARTSWITH`.
-- **Numbers:** `=`, `<>`, `>`, `<`, `>=`, `<=`.
-- **Dates:** `IN LAST`, followed by a number and a unit: `d` (days), `w` (weeks), `m` (months) or `y` (years). For example, `6m` means the last six months.
-
-## Available query tags
-
-### Text tags
-
-- **Title, Artist, Album artist, Album, Genre, Composer, Performer, Comment:** The tags of the track.
-- **Codec:** The file format: FLAC, WAV, AIFF, M4A, APE, WMA, AAC, MP3, OGG, OPUS, DSF or DFF.
-- **Resolution:** The audio quality as shown in the program, for example "24-bit / 96 kHz".
-- **Date:** The release date as stored in the file, usually YYYY or YYYY-MM-DD.
-- **File name / File path:** The name of the file and the folder where it is stored. Useful to include or exclude certain drives or folders, for example File path `HAS` "\High-Res Audio\".
-
-### Numeric tags
-
-- **Year:** The release year, for example 1994.
-- **Track number:** The position of the track on the album.
-- **Rating:** The rating, from 1 to 5.
-- **Favourite:** 1 for a favourite, 0 otherwise.
-- **Play count:** How often the track was played.
-- **Bit depth:** For example 16, 24 or 32.
-- **Sample rate:** In Hertz, for example 44100, 96000 or 352800.
-
-### Date tags
-
-- **Date added:** When the track was added to the library. Use it with `IN LAST`, for example `7d`, `2w`, `6m` or `1y`.
-- **Last played:** When the track was last played. It works the same way.
-
-# Properties
-
-Properties edits the tags and cover of music files, and shows their technical details and play statistics. Open it from the main menu (Tools), by right-clicking tracks in the library or the playlist, or with Alt+Enter.
-
-![Properties: the Tags tab](35-properties){1=20,60 2=46,9.1 3=69.3,18.9 4=95,15 5=70.5,94}
-
-## File list
-
-{1} The selected tracks. Click a track to edit it, or select several (Shift, Ctrl or Ctrl+A) to edit them together. A dot marks a track with unsaved changes; a track whose tag cannot be read is marked with an exclamation mark and is never changed.
-
-## 1. Tags tab
-
-The tabs {2} switch between the tags and the Inspector.
-
-- {3} **Fields:** Title, Artist, Album artist, Album, Genre, Composer, Year, Track, Disc, Work, Performer and Comment (several lines).
-- **Track and Disc:** A number, or the number and the total as *5/12*.
-- **Work:** The large piece a track is a part of, such as the symphony whose movement it is. Give all its tracks the same text here (select them together); the playlist then shows them under a heading with that name.
-- **Several names:** For Artist, Album artist, Genre, Composer and Performer, separate several entries with a semicolon (;). For a performer, the instrument or role can be put in brackets after the name, such as *Ida Feld (double bass)*; the banner shows it next to the name.
-- **Several tracks:** Fields that differ between the selected tracks show Varies; Title and Track show Unique and are edited one track at a time. A value typed in a shared field is applied to all selected tracks. Only the changed fields are written.
-- {4} **Cover:** The Load button chooses an image file, Search the web looks for the cover online, and Remove takes the cover out of the selected files. An image file can also be dropped on the window or pasted with Ctrl+V.
-- {5} **Save:** Writes the changes in the background, so the music plays on. Cancel (or Esc) drops them.
-- **Open folder:** Shows the selected file in Explorer; also in the right-click menu of the file list.
-- **Damaged tag:** A WAV, MP3, DSF or DFF file whose tag is damaged isn't saved, because everything after the damage would be lost. A Repair tag button next to Cancel shows what can be recovered and asks first; Save then writes the repaired tag. A copy of the old tag is kept in the folder `TagBackups` of the data folder.
-- **Undo repair:** For a single file whose tag was repaired, an Undo repair button takes its place. Save then puts the old tag back exactly as it was; tag changes made since the repair are lost.
-
-## 2. Inspector tab
-
-![Properties: the Inspector tab](36-properties-inspector)
-
-The Inspector shows the technical details of the files.
-
-- **One track:** The audio format, the file (size, location, date added), the play statistics and every tag exactly as it is stored in the file.
-- **Several tracks:** A summary: the number of tracks, their total time and size, the formats, the folders, album artist, album, year and genre, how many have ReplayGain, and the play statistics. Where the tracks differ, the most frequent values are listed with their counts.
-
-# Tag consistency
-
-Tag consistency lists what may need a look in the tags of a part of the library.
-
-![Tag consistency](49-tag-consistency)
-
-Open it for a selection with Tools > Check tag consistency in the right-click menu of the library, the tiles or the playlist, or for everything with Main menu > Tools > Check tag consistency of the library.
-
-- **The basics:** Tracks without an album, an artist, a title (only the file name) or a track number.
-- **An album that disagrees with itself:** Several album names in one folder; several album artists or years in one album; a track number twice; a gap in the track numbers.
-- **Composer:** An album where no track has a composer, or only some of them.
-- **Names:** Composers with the same surname that are written in more than one way, side by side with the number of tracks of each: *Johann Sebastian Bach (311) | J. S. Bach (48)*. For artists and genres: names that are the same once capitals, accents, spaces and punctuation are left out, such as *Dvorak* and *Dvořák*.
-- **Not every line is a mistake:** A gap can be an album of which only some tracks are there, and two composers can share a surname.
-- **Filter:** The box at the top right shows the findings of one kind, with the number of each.
-- **Order:** Click a column heading to sort by it, and again to reverse; Sort by in the right-click menu does the same.
-- **Open in Properties:** Double-click a line (or press Enter) to open its files in Properties, where they are changed and saved as usual. Several lines can be selected with Ctrl or Shift and opened together.
-- **Open folder:** Shows the folder of the selected line in Explorer; also in the right-click menu.
-- **Check again:** Reads the same part of the library anew.
-
-# EQ
-
-The EQ window changes the sound with the 5-band EQ or the parametric EQ. Open it with Ctrl+T or the sliders icon next to the speaker icon.
-
-![The EQ window with the 5-band EQ](46-tone-control){1=6,10.1 2=36,17 3=71.3,36.7 4=78,46.5 5=2,55.3 6=80,60.3 7=6,80}
-
-- {1} **What plays:** Off, 5-band EQ or Parametric EQ; only one of the two works at a time. Off takes both out of the signal path, so playback stays bit-perfect, and the window then shows the last choice greyed. The choice belongs to the output device named at the right and comes back whenever that device is chosen.
-- {2} **Presets:** Shows the 5-band EQ's preset in use: its name, "Flat" when all bands are at 0 dB, or "Custom" for a setting that isn't saved. Click it to choose a preset or Flat, or to save, rename or delete a preset.
-- {3} **The curve:** Shows what the five bands do together, from 20 Hz to 20 kHz, with a numbered point for each band (see Points on the curve).
-- {4} **Level line:** A boost raises the peaks of the music. With Headroom set to Automatic (Preferences > Volume), the level is lowered just enough to keep them from clipping, and this line says by how much: "Level lowered by 1.4 dB to avoid clipping".
-- {5} **Frequency:** The centre frequency of each band.
-- {6} **Width:** How wide a middle band works around its frequency; click the word under the frequency to change it: Narrow (about one octave), Normal (about two) or Wide (about three). Bass and treble have no width.
-- {7} **Gain:** Up to ±10.0 dB per band; 0 dB leaves a band out. Scroll the mouse wheel over a slider, or use the arrow keys when it has the focus.
-
-The 5-band EQ has five bands (bass, low mid, mid, high mid and treble), each with its own frequency and gain. Bass and treble raise or lower everything below or above their frequency; the three middle bands work around theirs.
-
-When a DSD file goes out as DSD, the EQ and the volume control don't apply. They do apply to music converted to DSD (Preferences > Resampler).
-
-## Parametric EQ
-
-![The parametric EQ](58-equalizer){1=36,17 2=68.5,17 3=95,17 4=71.3,36.7 5=26.5,60.4 6=29.5,88.7 7=95.5,88.7}
-
-The parametric EQ has up to 20 filters for each channel, for example to correct a pair of headphones or a room. It reads the profile files of Equalizer APO, AutoEq, Room EQ Wizard (REW) and the tools that write the same form (see Profile files).
-
-- {1} **Profile:** The profile in use. Click it to choose another one, or to import, export, make, duplicate, rename or delete a profile. A profile file can also be dropped on the window. Restore imported version puts an imported profile back as it was in its file.
-- {2} **Crossfeed:** For headphones: a little of each channel goes to the other, softer and without the highest frequencies, as it does from a pair of speakers. Recordings with instruments far to the left or right then sound less extreme. Off, Light, Medium or Strong. It belongs to the profile, so it plays only while that profile plays, and the arrow next to the sliders icon names it, for example "EQ: Sundara, crossfeed medium".
-- {3} **Preamp:** Lowers the level before the filters, to make room for a boost.
-- {4} **The curve:** What the filters do together. With left and right apart, the right channel is a second, thinner line, and each line is marked L or R.
-- {5} **Filters:** One row per filter: on or off, the type (peak, low shelf, high shelf, low-pass, high-pass or notch), the frequency, the gain and the Q, which says how narrow the filter is (a higher Q is narrower). Type a value, or step it with the arrow keys or the mouse wheel; Ctrl gives larger steps for the gain and finer ones for the frequency and the Q. The bin deletes a filter.
-- {6} **Add filter:** Adds a peak at 1 kHz and 0 dB, which does nothing until its gain is set.
-- {7} **Left and right separately:** Gives each channel its own filters; Left and Right beside it choose the channel the table shows. The profile menu then has Import for the left channel and Import for the right channel, for a room correction that comes as one file for each speaker; the lower of the two preamps is used for both. When it's turned off again, both channels take the left channel's filters.
-
-Every change is saved to the profile at once and heard straight away.
-
-## Profile files
-
-A profile is a plain text file in the form Equalizer APO reads: one line for the preamp and one for each filter, such as
-
-`Preamp: -6.2 dB`
-
-`Filter 1: ON PK Fc 105 Hz Gain 6.5 dB Q 0.70`
-
-`Filter 2: ON HSC Fc 10000 Hz Gain -2.5 dB Q 0.70`
-
-- **Where to find one:** AutoEq (autoeq.app, or the AutoEq project on GitHub) has profiles for thousands of headphones and in-ears; take the parametric file for Equalizer APO, the one whose name ends in ParametricEQ. The graph sites built on squig.link export the same text from their equalizer panel. Room EQ Wizard (REW) exports its filters as such a text file: Export filter settings as text, with the equaliser set to Generic. Settings published only as a list of values, as oratory1990's are, can be typed into the table.
-- **Filter types:** PK (peak; also PEQ, Modal and PA), LSC and HSC (low and high shelf), LS and HS (shelves set by their corner frequency), LP or LPQ (low-pass), HP or HPQ (high-pass) and NO (notch). A shelf may give a slope in dB instead of a Q, and a peak a width in octaves (BW Oct) or in sixtieths of an octave (BW/60); these become a Q, as in Equalizer APO.
-- **Left and right:** A line `Channel: L` or `Channel: R` gives the filters after it to that channel alone, `Channel: all` to both.
-- **Numbers:** A frequency in Hz or kHz, a gain in dB. A decimal comma is read as a point, so files from PCs set to another language work too.
-- **Crossfeed:** Saved as the comment line `# Aulumic crossfeed: medium`. Other programs pass it over as they pass over any comment, so the file still works there.
-- **Passed over:** Comments (lines that start with #), empty lines, Device lines, the header lines of a room correction's export and its unused filters (the type None). A filter marked OFF is kept, switched off.
-- **Not applied:** All-pass filters (AP) and Delay lines change the phase or the timing, not the level. The rest of the file is imported, and a message names the lines that were left out.
-- **Refused:** A filter type that isn't in the list (a band-pass, a first-order filter, raw coefficients), more than 20 filters for a channel, and what the parametric EQ can't hold: GraphicEQ, Convolution, Include, Copy, Stage, If and Eval. Files that aren't such a text are refused too: coefficient lists for a DSP box, REW's own .req files, impulse responses. A message names the line and the reason. AutoEq's GraphicEQ files are refused for this reason; its ParametricEQ file of the same headphone works.
-- **Name:** An imported profile takes the file's name, without the ending ParametricEQ. The file itself is kept as it was, so Restore imported version can put the profile back.
-- **Export:** Writes the profile in the same form, with a decimal point in every number, so Equalizer APO and other programs read it as it is. A profile with left and right apart gets its two Channel lines.
-
-## Points on the curve
-
-Each band of the 5-band EQ and each filter of the parametric EQ that is switched on has a numbered point on the curve: the bands are numbered from the left, the filters as their rows in the table.
-
-- **Drag:** Left and right change the frequency, up and down the gain. A band moves to the nearest of its frequencies and in steps of 0.5 dB (Ctrl: 0.1 dB). Hold Shift to change only the gain.
-- **Mouse wheel:** Over a point, the wheel makes a filter narrower (up) or wider (down), Ctrl in smaller steps, and steps a middle band through Narrow, Normal and Wide.
-- **Double-click:** Puts the point back to 0 dB.
-- **Values:** The point under the pointer shows its values beside it.
-
-A low-pass, high-pass or notch filter has no gain: its point sits on the curve and moves only left and right. The points can be dragged with a finger too; the sliders and the table do the same with the keyboard.
-
-## Quick choice
-
-In the main window, the arrow next to the sliders icon, a right-click on the sliders icon and Main menu > Playback > EQ all show the same menu: Off, 5-band EQ, the parametric EQ's profiles and Compare with off.
-
-- **Compare with off:** Switches the 5-band EQ or the parametric EQ off, so the difference can be heard. Ctrl+Shift+T, or the same entry, switches it on again; choosing anything else from the menu ends the comparison.
-
-# ReplayGain scanner
-
-The ReplayGain scanner measures the loudness of music files with the built-in EBU R128 meter, so tracks and albums play at a similar level. Open it from the main menu (Tools > Calculate ReplayGain for the library), or right-click items in the library or the playlist and choose Tools > Calculate ReplayGain.
-
-## The scanning process
-
-![The ReplayGain scanner at work](37-replaygain-scan){1=34.4,36.3 2=34.4,53.2 3=42,63.3 4=64.4,81 5=85.9,81}
-
-Before it starts, the scanner asks whether to scan only the files without ReplayGain values, or all of them. The scan reads all the audio, so a large library or DSD albums can take a while; Tracks at the same time in Preferences > Volume lets it measure several tracks of an album at the same time. A file with more than two channels is measured as the stereo mix that is played.
-
-While it runs, the window shows the album being scanned and how far it is {1}, the track being measured {2} and the place in the whole job {3}.
-
-- {4} **Hide:** Hides the window while the scan continues. The status line shows the progress; click it to show the window again.
-- {5} **Stop:** Stops the scan after the current track.
-
-What counts as an album:
-
-- **Albums:** Always scanned complete, so the album gain is right. An album is the tracks of one folder with the same album and album artist; tracks without an album artist tag go by folder and album alone.
-- **Tracks without an album tag:** These don't count as an album: each is measured on its own and gets a track gain only. In Album mode such a track plays with its track gain.
-
-## Scan results
-
-![The results of a scan](38-replaygain-results)
-
-Each file is listed with its track gain and peak, its album gain and peak (empty for a track without an album tag), or the reason it could not be measured (for example a disconnected drive, a moved file or a damaged file). Click Save all to write the results to the files, in the background; until then nothing changes. Cancel drops the results. Right-click a row for Open folder.
-
-# Virtual Folders
-
-Sometimes an album belongs in more than one place: under the composer and under the orchestra, for example. A Virtual Folder lets albums appear in another library folder without copying or moving any files.
-
-![The Virtual Folder editor](39-virtual-folder)
-
-## What is a Virtual Folder?
-
-A Virtual Folder is a small link file (`.aullink`) inside a library folder that shows the contents of one or more other folders. It opens right inside the library tree, as if the music were stored there.
-
-## Creating and managing Virtual Folders
-
-Right-click a folder in the library and choose Create Virtual Folder, or right-click a Virtual Folder and choose Edit Virtual Folder or Remove Virtual Folder.
-
-- **Name:** The name in the library tree.
-- **Auto-find term:** The name or word to search for; press Enter to run Auto-find at once. Several searches in a row combine several artists or composers. If left empty, Auto-find uses the name.
-- **Search in:** Artist / performer, Composer, Album / title, Comment / genre and Folder name.
-- **Auto-find:** Searches the library for folders whose tracks match every word; accents are ignored. Tracks in disc sub folders (such as `CD1`) are added as their album folder.
-- **Add folder...:** Choose a folder by hand, or drag folders from Windows Explorer into the list.
-- **Open folder:** Shows the selected folder in Explorer.
-- **Remove:** Removes the selected folders from the list (Del). The folders themselves are not changed.
-
-## Common use cases
-
-- **Composer and performer:** For an orchestra folder, run Auto-find with the orchestra's name: every album where the orchestra is credited (as Artist, Album artist or Performer) is linked into it.
-- **Own collections:** For a collection such as "Late Night Favourites", create a Virtual Folder and link the albums with Auto-find or by dragging folders. The albums stay where they are and also appear in the collection.
-
-A folder counts with the Virtual Folders inside it: playing or adding that folder takes the linked albums along, and its album tiles show them.
-
-# Cover Art Viewer
-
-The Cover Art Viewer shows an album's cover at full size. To open it, click the cover or the album title in the banner, or the cover in an album header of the playlist. From the keyboard: Now playing in the main menu, or Cover Art Viewer in the playlist's right-click menu.
-
-![The Cover Art Viewer](40-cover-viewer)
-
-The cover is shown as large as the window allows. If the album folder holds more images (a back cover, booklet scans in a *Scans* folder), click, right-click, scroll the mouse wheel or use the arrow keys to step through them; Home and End go to the first and the last. The embedded cover comes first, unless the folder has its own front cover.
-
-# Artist Info
-
-Artist Info shows a biography and a picture of an artist. To open it, click an artist, performer or composer in the banner.
-
-![Artist Info](41-artist-info)
-
-- **Sources:** MusicBrainz and Wikidata find the artist, the text comes from Wikipedia (or Last.fm), the picture from Wikimedia Commons. The artist's name is sent to these services, and for an artist who shares a name, a few of their album titles. What comes back is kept in the Data folder, so it's there at once next time.
-- **Biography:** The introduction of the artist's English Wikipedia article; without one, the article in the second language set in Preferences > Network; without either, a one-line description from Wikidata. With the API key of a Last.fm Pro account the text is Last.fm's. The line under the text names the source; a click on it opens that page.
-- **Picture:** The line under a downloaded picture names who made it and its licence; a click on it opens the picture's page. A picture of one's own has no such line.
-
-- **Edit (F2):** Edit the biography; it is saved automatically.
-- **Picture (Ctrl+O):** Choose a picture, drop an image file on the window, or paste one with Ctrl+V. Remove (Del) deletes it. Right-click the picture for these and for Copy picture (Ctrl+Shift+C), which puts it on the clipboard for other programs.
-- **Search the web:** Opens a web search for the artist (and starts editing, so text can be pasted).
-- **Refresh (F5):** Reloads the information from the online sources. A chosen picture and an edited biography are kept; to get the online version back, remove the picture or empty the biography, then press F5.
-
-![Editing the biography](42-artist-info)
-
-# Booklet Viewer
-
-When the playing album has a PDF booklet (in its folder, in a sub folder such as *Scans* or *Artwork*, or in the album folder above a *CD1* / *Disc 2* folder), the Booklet icon appears in the banner. Click it to read the booklet in the built-in viewer.
-
-![The Booklet Viewer showing two pages side by side](45-booklet)
-
-- **Single / Spread:** One page at a time, or two facing pages like an open booklet (the cover alone first).
-- **Zoom:** The minus, fit and plus buttons, the `+` and `-` keys (also with Ctrl; `0` or `Ctrl + 0` fits the page), Ctrl with the mouse wheel, or a double-click. Drag the page or use the mouse wheel to move around when zoomed in.
-- **Other booklets:** When the album has more than one PDF, the button on the left switches between them.
-- **Open with the PDF program of Windows:** The folder button on the right.
-- **Open folder:** Right-click the page.
-
-# Audio concepts
-
-![The Signal Path shows what happens to the audio](44-signal-path)
-
-## Playback and formats
-
-- **Bit-perfect:** The audio reaches the DAC exactly as it is stored in the file, without any change.
-- **PCM (pulse code modulation):** The basis of almost all digital audio, including CD, WAV and FLAC. PCM stores the sound wave as a series of measurements (samples). The sample rate is how many samples are taken per second (for example 44.1 kHz); the bit depth is how precise each sample is (for example 16 or 24 bits).
-- **FLAC, Apple Lossless (ALAC), Monkey's Audio (APE) and WMA Lossless:** All four make files smaller without losing anything: when played, every sample is exactly the original, bit for bit, whatever compression level the file was made with. WAV and AIFF store the same audio uncompressed.
-- **MP3, AAC, Ogg Vorbis and Opus (lossy):** A lossy format makes files much smaller by leaving out sound that is hard to hear; it can't be brought back. Such a file has no bit depth of its own: it's decoded to 24 bit, and what the decoder gives reaches the DAC unchanged. The Signal Path names it as a lossy source.
-- **DSD (Direct Stream Digital):** A 1-bit format, used for SACD (DSF and DFF files). DSD can be sent unchanged to a DAC that supports it; volume control and processing such as ReplayGain are then not applied. If the DAC doesn't support DSD, turn off Play DSD natively; DSD is then converted to PCM during playback.
-- **DoP (DSD over PCM):** DoP packs the unchanged DSD data into 24-bit PCM frames, so connections that only handle PCM can carry it. The DAC unpacks it and plays it as native DSD, without any loss.
-- **Native DSD (ASIO):** Over ASIO, a driver that supports DSD receives the DSD data directly, without DoP packing.
-
-## Processing and resampling
-
-- **Resampling:** Upsampling (for example from 44.1 kHz to 176.4 kHz) moves most of the filtering from the DAC to the PC: the DAC still filters, but at a higher rate, where its filter has less to do. Whether that sounds better depends on the DAC. Downsampling is needed when a file has a higher rate than the DAC supports.
-- **Filter phase:** Resampling needs a digital filter, and this filter affects the timing of the frequencies.
-  - **Linear phase:** All frequencies stay exactly in time, but a very short "pre-ringing" can occur just before a sharp sound.
-  - **Minimum phase:** No pre-ringing; the ringing moves to just after the sound, where it is usually considered less audible.
-  - **Intermediate phase:** Halfway between the two.
-- **Downmix:** A file with more than two channels is mixed to stereo: the front channels at full level, the centre and the surround channels 3 dB lower into their side, and the subwoofer channel left out.
-- **Crossfeed:** Through speakers, each ear hears both channels: its own, and the other one a little softer and without the highest frequencies. Through headphones, each ear hears only its own channel. Crossfeed gives each channel a share of the other, so headphones sound more like speakers. Sound in the middle is left unchanged. The three strengths follow widely used headphone settings: 650 Hz with the other channel 9.5 dB lower (Light), and 700 Hz with 6 dB (Medium) or 4.5 dB (Strong).
-- **PCM to DSD:** DSD has one bit per sample at a very high rate. The converter (a delta-sigma modulator) moves the error of that one bit out of the audible range to the frequencies above it, where the DAC filters it away; a higher DSD rate leaves more room for that. The stream holds the same music as the PCM it was made from: nothing is added, and the output is never bit-perfect.
-
-## Volume and dynamics
-
-- **64-bit floating-point volume:** Volume and all other PCM processing are calculated in 64-bit floating point and dithered at the end, so the calculation itself adds no audible error. A digital volume control still uses fewer of the DAC's bits the further it is turned down; for the last bit of resolution, lock the volume and use the DAC or amplifier.
-- **ReplayGain and clipping:** Albums are mastered at very different levels. ReplayGain adjusts the playback level, so the volume doesn't have to be changed all the time. Raising a quiet track can push peaks above 0 dBFS, which causes clipping; the peak stored with the ReplayGain values and the Headroom setting prevent this.
-- **Inter-sample peaks and headroom:** Digital audio stores samples, but what is heard is the smooth wave through them, and between two samples that wave can be higher than both. After resampling such peaks may not fit into the output and would be clipped. Headroom set to Automatic lowers the level of such an album by exactly the missing amount, usually a fraction of a dB.
-
-## System performance
-
-- **MMCSS (Multimedia Class Scheduler Service):** A Windows service that gives registered audio threads priority. The audio thread is registered as a "Pro Audio" task (Preferences > System), also while the window is minimized.
-- **Power throttling:** Windows slows down programs whose window is minimized or hidden. With the High-resolution kernel timer option on, the player asks to be left out of that.
-
-## What the processing adds
-
-- **Decoding:** FLAC, Apple Lossless, Monkey's Audio, WMA Lossless, WAV and AIFF give exactly the samples that were stored. The MP3 and AAC decoders agree with a widely used one to -114 dB or better. The Vorbis decoder gives the samples of the reference decoder to within the last of 24 bits, and the Opus decoder passes the official test files of the format.
-- **Rounding:** Once, at the end, with dither, and only when a stage changed the samples.
-- **Resampler:** Measured with test tones, images and aliasing stay below -154 dB with the default quality (High). With Ultra high they stay below -203 dB for what the player does, a conversion up within a rate family; between the rate families, intermediate and minimum phase come to -188 and -198 dB. The level in the pass band is right to within 0.0012 dB.
-- **DSD to PCM:** What the conversion folds back into the audible range lies below -165 dBFS, measured on recordings.
-- **PCM to DSD:** The converter's noise between 20 Hz and 20 kHz lies at -118 dB for DSD64, at -168 dB for DSD128 and below -200 dB for DSD256 and DSD512, relative to PCM at full scale. For comparison, 16-bit audio has its noise at -98 dB and 24-bit audio at -146 dB. No harmonics and no idle tones rise above that noise.
-- **5-band EQ:** The error of its filters lies below -230 dBFS. For comparison, the last bit of a 32-bit DAC is at -186 dBFS.
-- **Automatic headroom:** Lowers the level; never clips and never limits.
-
-# Configuring bit-perfect playback
-
-![Preferences: Output](24-prefs-4)
-
-Out of the box the output is bit-perfect as long as the volume is at 100 %. To make sure it stays that way:
-
-- **Lock the volume:** In Preferences > Volume, turn on Lock volume to 100%, so it can't be turned down by accident.
-- **ReplayGain off:** Keep ReplayGain turned off, so the level of the tracks is not changed.
-- **Resampling off:** Keep PCM resampling turned off.
-- **EQ off:** Keep the EQ at Off (Ctrl+T), so neither the 5-band EQ nor the parametric EQ is in the signal path.
-- **DSD natively:** Keep Play DSD natively turned on, so DSF and DFF files reach the DAC as DSD.
-- **Two channels:** A file with more than two channels is mixed to stereo, so it is never bit-perfect.
-
-> The Signal path badge in the banner is green when the DAC receives the samples unchanged. Click it to see which stage changes the signal when it's amber.
+<!-- group: Help and data -->
 
 # Log files & troubleshooting
 
@@ -947,25 +1024,6 @@ With the setting Back up Aulumic's data daily on (Preferences > System), a minut
 - **Putting a backup back:** Close Aulumic, open the backup folder of the day to go back to, and copy what it holds into the Data folder, replacing the files there. A single file can be put back the same way, for example `Playlists\playlists.adb` with `playlists.jnl` for the playlists, or `Library\stats.adb` with `stats.jnl` for the ratings and play counts.
 - **Another disk:** The backups lie on the same disk as the data. They help after a damaged file, a mistake or a bad update, not when the disk itself fails; a copy of the whole Data folder elsewhere covers that.
 
-# System requirements
-
-![Aulumic in the light theme](04-light-small-banner)
-
-## Minimum requirements
-
-- **Operating system:** Windows 10 or Windows 11 (64-bit).
-- **Graphics:** Any graphics card with a Windows 10 driver.
-- **Processor (CPU):** Any 64-bit (x86-64) dual-core processor. Resampling at the highest quality, DSD-to-PCM conversion at high rates and PCM to DSD at DSD512 need more processing power.
-- **Memory (RAM):** 4 GB.
-- **Screen resolution:** 1280 x 720.
-
-## Recommended specifications
-
-- **Processor (CPU):** Intel Core i5 / AMD Ryzen 5 or better.
-- **Memory (RAM):** 8 GB or more, for large libraries and playlists.
-- **Screen resolution:** 1920 x 1080 or higher. 4K displays and every Windows scaling are supported.
-- **Audio hardware:** A DAC or sound card with a Windows driver (WASAPI Exclusive Mode) or an ASIO driver.
-
 # Acknowledgements
 
 ![Aulumic in the light theme](04-light-small-banner)
@@ -976,7 +1034,7 @@ Aulumic is free software: it may be used, shared and changed under the terms of 
 
 Developed with Lazarus and Free Pascal (FPC). The FLAC and Apple Lossless decoders, the resampler, the EBU R128 loudness meter and the user interface are Aulumic's own code; the Monkey's Audio decoder follows the Monkey's Audio SDK, the MP3 decoder minimp3 (public domain), the AAC decoder FAAD2, the Vorbis decoder the Vorbis specification with stb_vorbis and libvorbis, the Opus decoder libopus, and the WMA Lossless decoder FFmpeg (the notices are on the Licences tab of the About window); the interface is drawn with Direct2D and DirectWrite, and PDF booklets are shown with the PDF engine of Windows.
 
-## Third-party acknowledgements
+### Third-party acknowledgements
 
 - **Tag reading and writing (AulumicTag, a fork of OvoTag):** Copyright © 2011 Marco Caselli. Distributed under a modified LGPL (GNU Library General Public License with a linking exception), the same licence structure as the Lazarus Component Library (LCL).
 - **Artist information:** Artists found through MusicBrainz and Wikidata (both CC0); texts from Wikipedia (CC BY-SA 4.0) or Last.fm; pictures from Wikimedia Commons under the licence named under each picture. Subject to the terms of these services.

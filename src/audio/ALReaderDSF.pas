@@ -223,7 +223,10 @@ begin
   FDataStart := FFile.Position;
   FDataSize  := Header.Size - SizeOf(Header);
   if (FDataStart + FDataSize) > FileSizeCached then
+  begin
+    AuNoteCutShort(FDataStart + FDataSize - FileSizeCached);
     FDataSize := FileSizeCached - FDataStart;
+  end;
 
   if FDataSize <= 0 then
     raise Exception.Create(ERR_DECODE_DSDHEADER);

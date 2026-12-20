@@ -132,6 +132,19 @@ threadvar
   // this thread then creates through AuOpenFile tells it each write. Other
   // threads are not counted.
   AuWriteCounter: TAuWriteCounter;
+  // What the headers of the files this thread opened promised beyond the end
+  // of those files, in bytes of the file: a reader that takes the sound "as
+  // far as the file reaches" adds what is missing here (AuNoteCutShort). A
+  // file check sets it to 0 before it opens a file and reads it afterwards;
+  // nothing else looks at it.
+  AuCutShortBytes: Int64;
+
+type
+  // the MD5 of the whole sound that a FLAC file carries
+  TFlacMd5 = array[0..15] of Byte;
+
+// Notes that a header named ABytes more of sound than its file holds
+procedure AuNoteCutShort(ABytes: Int64);
 
 // TFileStream.Create(LongPath(AFileName), AMode), unless a hook takes the name
 function AuOpenFile(const AFileName: string; AMode: Word): TStream;
@@ -141,6 +154,11 @@ function AuFileExists(const AFileName: string): Boolean;
 function AuDeleteFile(const AFileName: string): Boolean;
 
 implementation
+
+procedure AuNoteCutShort(ABytes: Int64);
+begin
+  if ABytes > 0 then Inc(AuCutShortBytes, ABytes);
+end;
 
 constructor EAuAudio.CreateKind(AKind: TAuErrorKind; const Msg: string);
 begin

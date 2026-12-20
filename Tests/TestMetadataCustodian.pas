@@ -14,8 +14,8 @@ unit TestMetadataCustodian;
   changed fields are in the file afterwards, that the unchanged ones stay as
   they were and that the audio data is byte for byte the same.
   The custodian shows a dialog when a file could not be written; a console
-  test must not wait for it, so the tests set Application.Terminated (only
-  the custodian looks at it).
+  test must not wait for it, so the tests switch it off
+  (TagSaveFailedDialog).
   A damaged ID3 tag: a normal job leaves the file alone, a job with RepairTag
   writes the fields in front of and behind the damage and keeps a copy of
   the old tag; a job with RestoreTagFrom puts that copy back, and the file is
@@ -74,6 +74,7 @@ type
     procedure TheBytesOfASaveAreCounted;
     procedure TheFileBeingSavedIsNamedWithItsShare;
     procedure AShortSaveShowsNoPercentage;
+    procedure TheOldestTagCopiesGoAboveTheLimit;
   end;
 
 implementation
@@ -191,11 +192,12 @@ procedure TTestMetadataCustodian.SetUp;
 begin
   FDir := CreateTestDir;
   { no "Tags Not Saved" dialog in a console test }
-  Application.Terminate;
+  TagSaveFailedDialog := False;
 end;
 
 procedure TTestMetadataCustodian.TearDown;
 begin
+  TagSaveFailedDialog := True;
   TagExchangeHook := nil;
   RemoveTestDir(FDir);
 end;
@@ -1712,6 +1714,47 @@ begin
 end;
 
 { a save that is over within the waiting time shows its file's number alone }
+{ The copies of repaired tags do not grow without end: above TagBackupsKept
+  the oldest go, with their lines of the list; a file the list does not name
+  is never touched }
+procedure TTestMetadataCustodian.TheOldestTagCopiesGoAboveTheLimit;
+var
+  Dir, CopyFile, FoundWhen: string;
+  Copies: array[1..5] of string;
+  Raw: TBytes;
+  I, OldKept: Integer;
+  SL: TStringList;
+begin
+  Dir := FDir + 'TagBackups' + PathDelim;
+  SetLength(Raw, 64);
+  FillChar(Raw[0], 64, 7);
+  OldKept := TagBackupsKept;
+  TagBackupsKept := 3;
+  SL := TStringList.Create;
+  try
+    ForceDirectories(Dir);
+    SL.Text := 'mine';
+    SL.SaveToFile(Dir + 'notes.txt');
+    SL.SaveToFile(Dir + 'stray.id3');
+    for I := 1 to 5 do
+    begin
+      AssertTrue('Copy written', SaveTagBackup(FDir + Format('track%d.mp3', [I]), Raw, Dir, CopyFile));
+      Copies[I] := CopyFile;
+    end;
+    AssertFalse('The oldest copy went', FileExists(Copies[1]));
+    AssertFalse('The second oldest too', FileExists(Copies[2]));
+    for I := 3 to 5 do AssertTrue(Format('Copy %d stays', [I]), FileExists(Copies[I]));
+    AssertTrue('A file the list does not name stays', FileExists(Dir + 'notes.txt') and FileExists(Dir + 'stray.id3'));
+    SL.LoadFromFile(Dir + 'index.txt');
+    AssertEquals('The list names the copies kept', 3, SL.Count);
+    AssertEquals('No copy for the first file any more', '', FindTagBackup(FDir + 'track1.mp3', Dir, FoundWhen));
+    AssertEquals('The newest is found', Copies[5], FindTagBackup(FDir + 'track5.mp3', Dir, FoundWhen));
+  finally
+    SL.Free;
+    TagBackupsKept := OldKept;
+  end;
+end;
+
 procedure TTestMetadataCustodian.AShortSaveShowsNoPercentage;
 var
   A: string;

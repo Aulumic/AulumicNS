@@ -116,6 +116,12 @@ const
   // MPEG-2.5 audio, 32 kHz of MPEG-1)
   LOW_SOURCE_RATES: array[0..6] of Integer = (8000, 11025, 12000, 16000, 22050, 24000, 32000);
 
+// True when FileName ends with Ext, whatever the case of its letters. Ext is
+// an extension in small ASCII letters (EXT_...). The bytes are compared, not
+// the text in the language of Windows: these tests run once per track in
+// loops over the library.
+function EndsExt(const Ext, FileName: string): Boolean;
+
 // Check for valid music file (wav, flac, dsf, dff)
 function IsValidMusicFile(const FileName: string): boolean; inline;
 
@@ -228,23 +234,40 @@ uses
 // =========================================================================
 // Inlined case-insensitive extension checks for fast UI/Tree loops
 // =========================================================================
+function EndsExt(const Ext, FileName: string): Boolean;
+var
+  L, N, I: Integer;
+  C: Char;
+begin
+  L := Length(Ext);
+  N := Length(FileName);
+  if N < L then Exit(False);
+  for I := 1 to L do
+  begin
+    C := FileName[N - L + I];
+    if (C >= 'A') and (C <= 'Z') then C := Chr(Ord(C) + 32);
+    if C <> Ext[I] then Exit(False);
+  end;
+  Result := True;
+end;
+
 function IsValidMusicFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_FLAC, FileName) or
-            EndsText(EXT_DSF, FileName) or
-            EndsText(EXT_DFF, FileName) or
-            EndsText(EXT_WAV, FileName) or
-            EndsText(EXT_AIFF, FileName) or
-            EndsText(EXT_AIF, FileName) or
-            EndsText(EXT_AIFC, FileName) or
-            EndsText(EXT_M4A, FileName) or
-            EndsText(EXT_APE, FileName) or
-            EndsText(EXT_MP3, FileName) or
-            EndsText(EXT_OGG, FileName) or
-            EndsText(EXT_OGA, FileName) or
-            EndsText(EXT_OPUS, FileName) or
-            EndsText(EXT_WMA, FileName) or
-            EndsText(EXT_AAC, FileName);
+  Result := EndsExt(EXT_FLAC, FileName) or
+            EndsExt(EXT_DSF, FileName) or
+            EndsExt(EXT_DFF, FileName) or
+            EndsExt(EXT_WAV, FileName) or
+            EndsExt(EXT_AIFF, FileName) or
+            EndsExt(EXT_AIF, FileName) or
+            EndsExt(EXT_AIFC, FileName) or
+            EndsExt(EXT_M4A, FileName) or
+            EndsExt(EXT_APE, FileName) or
+            EndsExt(EXT_MP3, FileName) or
+            EndsExt(EXT_OGG, FileName) or
+            EndsExt(EXT_OGA, FileName) or
+            EndsExt(EXT_OPUS, FileName) or
+            EndsExt(EXT_WMA, FileName) or
+            EndsExt(EXT_AAC, FileName);
 end;
 
 function DsdMultiple(ADsdRate: Integer): Integer;
@@ -279,53 +302,53 @@ end;
 
 function IsDSDFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_DSF, FileName) or EndsText(EXT_DFF, FileName);
+  Result := EndsExt(EXT_DSF, FileName) or EndsExt(EXT_DFF, FileName);
 end;
 
 function IsFlacFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_FLAC, FileName);
+  Result := EndsExt(EXT_FLAC, FileName);
 end;
 
 function IsWavFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_WAV, FileName);
+  Result := EndsExt(EXT_WAV, FileName);
 end;
 
 function IsAiffFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_AIFF, FileName) or EndsText(EXT_AIF, FileName) or
-            EndsText(EXT_AIFC, FileName);
+  Result := EndsExt(EXT_AIFF, FileName) or EndsExt(EXT_AIF, FileName) or
+            EndsExt(EXT_AIFC, FileName);
 end;
 
 function IsM4aFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_M4A, FileName);
+  Result := EndsExt(EXT_M4A, FileName);
 end;
 
 function IsApeFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_APE, FileName);
+  Result := EndsExt(EXT_APE, FileName);
 end;
 
 function IsMp3File(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_MP3, FileName);
+  Result := EndsExt(EXT_MP3, FileName);
 end;
 
 function IsAacFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_AAC, FileName);
+  Result := EndsExt(EXT_AAC, FileName);
 end;
 
 function IsOggFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_OGG, FileName) or EndsText(EXT_OGA, FileName) or EndsText(EXT_OPUS, FileName);
+  Result := EndsExt(EXT_OGG, FileName) or EndsExt(EXT_OGA, FileName) or EndsExt(EXT_OPUS, FileName);
 end;
 
 function IsWmaFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_WMA, FileName);
+  Result := EndsExt(EXT_WMA, FileName);
 end;
 
 function IsLossyFile(const FileName: string): boolean; inline;
@@ -335,14 +358,14 @@ end;
 
 function IsAulLinkFile(const FileName: string): boolean; inline;
 begin
-  Result := EndsText(EXT_AULLINK, FileName);
+  Result := EndsExt(EXT_AULLINK, FileName);
 end;
 
 function FormatNameOf(const FileName: string): string;
 begin
   if IsAiffFile(FileName) then
     Result := 'AIFF'
-  else if EndsText(EXT_OPUS, FileName) then
+  else if EndsExt(EXT_OPUS, FileName) then
     Result := 'OPUS'
   else if IsOggFile(FileName) then
     Result := 'OGG'
@@ -352,40 +375,42 @@ end;
 
 // =========================================================================
 
-// Shortens the audio device name as presented by Windows.
+// Shortens the audio device name as Windows gives it, "Speakers (FiiO K11)",
+// to the part in the brackets, "FiiO K11". The first "(" and the ")" that
+// closes it are found by counting, so brackets inside the part stay
+// ("Realtek(R) Audio") and text behind it goes. Windows cuts long names off
+// (after 40 characters), so the closing ")" may be missing: the rest of the
+// name is then that part. A part that is empty gives the text in front of
+// the bracket; a name without "(" stays as it is.
 function CleanDeviceName(const OriginalString: string): string;
 var
-  TrimmedStr: string;
-  PosL, PosR, I: Integer;
+  S: string;
+  PosL, PosR, I, Depth: Integer;
 begin
-  // Start with a clean baseline
-  TrimmedStr := Trim(OriginalString);
-  Result     := TrimmedStr;
-
-  // 1. Find the first '(' from the left
-  PosL := Pos('(', TrimmedStr);
-
-  // 2. Find the first ')' from the right
+  S := Trim(OriginalString);
+  Result := S;
+  PosL := Pos('(', S);
+  if PosL = 0 then Exit;
   PosR := 0;
-  for I := Length(TrimmedStr) downto 1 do
-  begin
-    if TrimmedStr[I] = ')' then
+  Depth := 0;
+  for I := PosL to Length(S) do
+    if S[I] = '(' then
+      Inc(Depth)
+    else if S[I] = ')' then
     begin
-      PosR := I;
-      Break;
+      Dec(Depth);
+      if Depth = 0 then
+      begin
+        PosR := I;
+        Break;
+      end;
     end;
-  end;
-
-  // 3. Extract everything between them if valid bounds are found
-  // Slice from TrimmedStr (not OriginalString) so leading
-  // whitespace never shifts PosL/PosR!
-  if (PosL > 0) and (PosR > PosL) then
+  if PosR = 0 then PosR := Length(S) + 1;     // cut off: up to the end
+  Result := Trim(Copy(S, PosL + 1, PosR - PosL - 1));
+  if Result = '' then
   begin
-    Result := Trim(Copy(TrimmedStr, PosL + 1, PosR - PosL - 1));
-
-    // 4. Fallback if the extracted string was empty (e.g., "Device ()")
-    if Result = '' then
-      Result := TrimmedStr;
+    Result := Trim(Copy(S, 1, PosL - 1));
+    if Result = '' then Result := S;
   end;
 end;
 

@@ -17,7 +17,7 @@ interface
 uses
   Classes, SysUtils, Forms, Controls, fpcunit, testregistry,
   AuControls, AuLists, AuForms, AuHelp, AuFolderPicker, AuIcons, AuReplayGainForm,
-  AuArtistInfo, AuFormatBoxes;
+  AuArtistInfo, AuFormatBoxes, AuDialogs, AuGfx, AuTheme;
 
 type
   TTestTabOrder = class(TTestCase)
@@ -25,6 +25,9 @@ type
     function ButtonsInTabOrder(AParent: TWinControl): string;
   published
     procedure AMessageBoxGoesFromLeftToRight;
+    procedure TheDefaultButtonIsTheRightmost;
+    procedure AWindowOfAFixedSizeKeepsTheHeightItWasBuiltFor;
+    procedure ALongPathLosesFoldersInTheMiddle;
     procedure TheHelpEndsAtItsBottomLine;
     procedure TheFolderDialogGoesFromTheTopLeft;
   end;
@@ -66,7 +69,7 @@ var
 begin
   F := CreateMessageForm('Save the changes?', amInfo, abYesNoCancel, 'Test');
   try
-    AssertEquals('Yes > No > Cancel', ButtonsInTabOrder(F.Body));
+    AssertEquals('No > Cancel > Yes', ButtonsInTabOrder(F.Body));
     AssertTrue('the default button has the focus', F.ActiveControl = F.DefaultButton);
     AssertEquals('Yes', F.DefaultButton.Caption);
   finally
@@ -74,10 +77,72 @@ begin
   end;
   F := CreateMessageForm('Go on?', amInfo, abOKCancel, 'Test');
   try
-    AssertEquals('OK > Cancel', ButtonsInTabOrder(F.Body));
+    AssertEquals('Cancel > OK', ButtonsInTabOrder(F.Body));
   finally
     F.Free;
   end;
+end;
+
+{ the themed message of the program: whatever the order the buttons are
+  given in, the default one is at the right end }
+procedure TTestTabOrder.TheDefaultButtonIsTheRightmost;
+var
+  F: TAuForm;
+  I, MaxL: Integer;
+  B: TAuButton;
+begin
+  F := CreateTwoButtonMessage('Not saved', 'Try again?', 'Try again', 'Close anyway', mkWarning);
+  try
+    MaxL := -1;
+    B := nil;
+    for I := 0 to F.Body.ControlCount - 1 do
+      if (F.Body.Controls[I] is TAuButton) and (F.Body.Controls[I].Left > MaxL) then
+      begin
+        MaxL := F.Body.Controls[I].Left;
+        B := TAuButton(F.Body.Controls[I]);
+      end;
+    AssertTrue('a button', B <> nil);
+    AssertEquals('Try again', B.Caption);
+    AssertTrue('and it is the default one', B = F.DefaultButton);
+    AssertEquals('Close anyway > Try again', ButtonsInTabOrder(F.Body));
+  finally
+    F.Free;
+  end;
+end;
+
+{ Windows adds a caption and a frame to the height when the handle is made;
+  a window that cannot be sized gives it back, so the room under its
+  buttons is what it was built with }
+procedure TTestTabOrder.AWindowOfAFixedSizeKeepsTheHeightItWasBuiltFor;
+var
+  F: TAuForm;
+  T0: Integer;
+begin
+  F := TAuForm.CreateAu(nil, 'Test', 400, 300);
+  try
+    T0 := F.TitleBar.Height;
+    F.HandleNeeded;
+    { what CreateAu asked for: the body and the title bar as it was then }
+    AssertEquals('the height as built', S(300) + T0, F.ClientHeight);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TTestTabOrder.ALongPathLosesFoldersInTheMiddle;
+const
+  P = 'C:\Users\Someone\Music\Classical\Orchestras\Northbound Chamber Orchestra\2019 - Seasons in Blue';
+var
+  F: TGfxFont;
+  R: string;
+begin
+  F := UIFont(13);
+  AssertEquals('a path that fits stays', P, FitPath(P, F, TextWidth(P, F) + 4));
+  R := FitPath(P, F, TextWidth(P, F) / 2);
+  AssertTrue('it is shorter: ' + R, TextWidth(R, F) <= TextWidth(P, F) / 2);
+  AssertEquals('the drive first', 'C:\', Copy(R, 1, 3));
+  AssertTrue('the folder''s own name last: ' + R, Pos('\2019 - Seasons in Blue', R) = Length(R) - Length('\2019 - Seasons in Blue') + 1);
+  AssertTrue('the dots where folders went: ' + R, Pos(#$E2#$80#$A6, R) > 0);
 end;
 
 procedure TTestTabOrder.TheHelpEndsAtItsBottomLine;

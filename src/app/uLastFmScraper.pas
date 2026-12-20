@@ -73,6 +73,7 @@ type
     procedure ProcessJob(const AArtistName: string; AForceRefresh: Boolean;
       const AApiKey: string; const AAlbums: TStringArray; AGeneration: Integer);
     function  FinderFetch(const AUrl: string): string;
+    function  NowCancelled: Boolean;
   protected
     procedure Execute; override;
   public
@@ -167,6 +168,25 @@ procedure SaveArtistIds(const AArtistDir: string; const AIds: TArtistIds);
 // without a credit.
 function ArtistPictureCredit(const AArtistDir: string; out AUrl, AAuthor, ALicence: string): Boolean;
 procedure SaveArtistPictureCredit(const AArtistDir: string; const AInfo: TPictureInfo);
+
+type
+  // True when the lookup that fetched a picture was cancelled meanwhile
+  TPictureCancelled = function: Boolean of object;
+
+// An artist's picture is put in place by the lookup (a downloaded one) or by
+// the window (the user's own, or its removal). Whoever does holds this lock,
+// and the window cancels the lookup BEFORE it takes the lock - so a download
+// either was in place first and is replaced, or sees that it was cancelled.
+procedure LockArtistPictures;
+procedure UnlockArtistPictures;
+// Puts a downloaded picture (ATemp) in place as ATarget and takes the marks
+// of the picture before away (the user's mark, the credit). False, with
+// nothing changed, for a lookup that was cancelled.
+function PutDownloadedPicture(const ATemp, ATarget, AArtistDir: string;
+  ACancelled: TPictureCancelled): Boolean;
+// keeps the credit of the picture just put in place, unless cancelled
+procedure PutPictureCredit(const AArtistDir: string; const AInfo: TPictureInfo;
+  ACancelled: TPictureCancelled);
 
 // An artist for whom a lookup found no text is not asked again for a while
 // (EmptyLookupMemoryMs; never across a restart, and not with another key).
@@ -412,6 +432,52 @@ begin
     Result := (AUrl <> '') or (AAuthor <> '') or (ALicence <> '');
   finally
     L.Free;
+  end;
+end;
+
+var
+  PictureLock: TRTLCriticalSection;
+
+procedure LockArtistPictures;
+begin
+  EnterCriticalSection(PictureLock);
+end;
+
+procedure UnlockArtistPictures;
+begin
+  LeaveCriticalSection(PictureLock);
+end;
+
+function PutDownloadedPicture(const ATemp, ATarget, AArtistDir: string;
+  ACancelled: TPictureCancelled): Boolean;
+begin
+  Result := False;
+  LockArtistPictures;
+  try
+    if Assigned(ACancelled) and ACancelled() then Exit;
+    // Atomic replace (no delete-then-rename gap)
+    Result := CommitAtomicFile(ATemp, ATarget, False);
+    // A downloaded picture is not the user's own, and the credit of the
+    // picture before is not its credit
+    if Result then
+    begin
+      SysUtils.DeleteFile(AArtistDir + FILE_ARTIST_IMAGE_USER);
+      SysUtils.DeleteFile(AArtistDir + FILE_ARTIST_IMAGE_SOURCE);
+    end;
+  finally
+    UnlockArtistPictures;
+  end;
+end;
+
+procedure PutPictureCredit(const AArtistDir: string; const AInfo: TPictureInfo;
+  ACancelled: TPictureCancelled);
+begin
+  LockArtistPictures;
+  try
+    if Assigned(ACancelled) and ACancelled() then Exit;
+    SaveArtistPictureCredit(AArtistDir, AInfo);
+  finally
+    UnlockArtistPictures;
   end;
 end;
 
@@ -1521,6 +1587,12 @@ end;
 // Fetches an address for the finder, for the lookup being worked on.
 // Requests to MusicBrainz keep their distance from each other; the wait ends
 // at once when the lookup is cancelled.
+// the lookup being worked on was cancelled (worker only)
+function TLastFmWorker.NowCancelled: Boolean;
+begin
+  Result := IsCancelled(FNowGeneration);
+end;
+
 function TLastFmWorker.FinderFetch(const AUrl: string): string;
 var
   SS: TStringStream;
@@ -1889,16 +1961,10 @@ var
       if Downloaded and (Status = 200) and (not Cancelled) and
          IsValidDownloadedFile(TempImgPath, 2048) then
       begin
-        // Atomic replace (no delete-then-rename gap)
-        if DownscaleImageFile(TempImgPath, 800) and (not Cancelled) then
-          Result := CommitAtomicFile(TempImgPath, ResultImagePath, False);
-        // A downloaded picture is not the user's own, and the credit of the
-        // picture before is not its credit
-        if Result then
-        begin
-          SysUtils.DeleteFile(ArtistDir + FILE_ARTIST_IMAGE_USER);
-          SysUtils.DeleteFile(ArtistDir + FILE_ARTIST_IMAGE_SOURCE);
-        end;
+        // put in place under the pictures' lock, unless the window cancelled
+        // this lookup to put the user's own picture there
+        if DownscaleImageFile(TempImgPath, 800) then
+          Result := PutDownloadedPicture(TempImgPath, ResultImagePath, ArtistDir, @NowCancelled);
       end;
     finally
       if FileExists(TempImgPath) then
@@ -1912,8 +1978,8 @@ var
     Result := (not Cancelled) and DownloadAndProcessImage(AInfo.Url);
     // a lookup cancelled meanwhile (the user's own picture, or its removal)
     // leaves no credit behind
-    if Result and (not Cancelled) then
-      SaveArtistPictureCredit(ArtistDir, AInfo);
+    if Result then
+      PutPictureCredit(ArtistDir, AInfo, @NowCancelled);
   end;
 
   // Asks Wikidata whether an entry is a music artist, by the
@@ -2352,8 +2418,10 @@ end;
 
 initialization
   InitCriticalSection(EmptyLock);
+  InitCriticalSection(PictureLock);
 
 finalization
   DoneCriticalSection(EmptyLock);
+  DoneCriticalSection(PictureLock);
 
 end.

@@ -135,6 +135,17 @@ procedure PrefsClickScan(AForm: TAuForm; ALibrary: TLibraryManager; AOnScan: TPr
 procedure ChooseResampleRate(ARate: Integer; AForm: TAuForm = nil);
 { What OK does with the settings of the dialog AForm (tests) }
 procedure PrefsStoreValues(AForm: TAuForm);
+{ A click on the accent circle AKind of the dialog AForm, and a drag of the
+  custom accent's slider to AHue (tests) }
+procedure PrefsPickAccent(AForm: TAuForm; AKind: Integer);
+procedure PrefsSlideHue(AForm: TAuForm; AHue: Integer);
+{ one step of a drag of that slider, and a tick of the timer that puts the
+  hue to work (tests) }
+procedure PrefsDragHue(AForm: TAuForm; AHue: Integer);
+procedure PrefsHueTick(AForm: TAuForm);
+{ The row of the custom accent's hue: whether it is shown, and the top of the
+  Text size row under it, in pixels of the dialog (tests) }
+function PrefsHueRowShown(AForm: TAuForm; out ATextSizeTop: Integer): Boolean;
 { The dialog as ShowPreferences makes it, not shown: with the tabs that were
   shown last time (tests) }
 function PrefsFormAsOpened(AOwner: TComponent; AFolders: TStrings; APage: Integer): TAuForm;
@@ -239,7 +250,18 @@ type
     FOnScan: TPrefsScanEvent;
     FOnApply: TPrefsApplyEvent;
     FBtnReset, FBtnApply: TAuButton;
-    FOrigTheme, FOrigAccent: Integer;
+    FOrigTheme, FOrigAccent, FOrigHue: Integer;
+    { the row of the custom accent's hue: shown only while Custom is chosen;
+      hidden, the rows under it move up by its height }
+    FHuePanel: TWinControl;
+    FHueFirst, FHueLast: Integer;     // its controls: these children of FHuePanel
+    FHueTab: Integer;
+    FHueH: Integer;                   // its height with the gap above it, unscaled
+    FHueShown: Boolean;
+    { the slider's hue is put to work by this timer: a theme change repaints
+      every window, which is far slower than the mouse moves }
+    FHueTimer: TAuTimer;
+    FHueDue: Boolean;
     FNav: TAuListView;
     FPages: array of TAuScrollBox;
     FNeed: array of Integer;          // the height each page's content needs (logical)
@@ -262,7 +284,7 @@ type
     FFolders: TStringList;
     FFolderList: TAuListView;
     FBtnAdd, FBtnRemove, FBtnScan, FBtnRepair: TAuButton;
-    FBtnOpenFolder: TAuIconButton;    // Explorer at the selected library folder
+    FBtnOpenFolder: TAuButton;        // Explorer at the selected library folder
     FFolderMenu: TAuMenu;             // the menu of a right-clicked folder (kept until its entry ran)
     FWatch, FRescan, FCueFiles, FAccordion, FCursorFollows, FStickyHeaders, FCompactRows: TAuSwitch;
     FDblClick: TAuCombo;
@@ -284,6 +306,7 @@ type
     { appearance }
     FTheme: TAuSegmented;
     FAccent: TAuSwatches;
+    FAccentHue: TAuHueSlider;
     FAnimations, FGpuPaint: TAuSwitch;
     FTextSize: TAuSegmented;
     FLibFont, FPlFont: TAuEdit;
@@ -370,6 +393,10 @@ type
     procedure ApiChange(Sender: TObject);
     procedure DeviceChange(Sender: TObject);
     procedure ThemePreview(Sender: TObject);
+    procedure HuePreview(Sender: TObject);
+    procedure HueTick(Sender: TObject);
+    procedure ApplyHue;
+    procedure ShowHueRow(AShow: Boolean);
     function FolderRowName(Sender: TObject; Row: Integer): string;
     procedure FolderCell(Sender: TObject; G: TGfx; Row, Col: Integer; X, Y, W, H: Single; var Handled: Boolean);
     procedure FolderSel(Sender: TObject);
@@ -407,7 +434,7 @@ type
 
 const
   DLG_W = 900;
-  DLG_H = 640;
+  DLG_H = 654;            // with the title bar 688: fits 1080p at 150 %
   SIDE_W = 216;
   REMOTE_QR = 120;        // the QR code of the remote control's address
   REMOTE_LIST_H = 112;
@@ -419,6 +446,8 @@ const
   RESET_BTN_W = 170;         // Reset this page, at the left of the bottom row
   HEAD_H = 62;               // the strip with a page's heading
   TABROW_H = 38;             // a page's row of tabs
+  { how often a dragged hue of the custom accent is put to work: about 15 times a second }
+  HUE_APPLY_MS = 66;
   TABROW_GAP = 14;           // between the row of tabs and the rows of the tab
   TABROW_INSET = 14;         // a tab's text begins this far inside the row
   PAGE_W = DLG_W - SIDE_W;
@@ -583,6 +612,7 @@ begin
       begin
         D.ThemeMode := ADef.ThemeMode;
         D.Accent := ADef.Accent;
+        D.AccentHue := ADef.AccentHue;
         D.UIFontSize := ADef.UIFontSize;
         D.CompactRows := ADef.CompactRows;
         D.LibraryFontSize := ADef.LibraryFontSize;
@@ -693,8 +723,12 @@ begin
       F.StoreValues(AppSettings.Data);
       AFolders.Assign(F.FFolders);
     end
-    else if (Ord(ThemeMode) <> F.FOrigTheme) or (AccentIndex <> F.FOrigAccent) then
+    else if (Ord(ThemeMode) <> F.FOrigTheme) or (AccentIndex <> F.FOrigAccent) or
+      (AccentHue <> F.FOrigHue) then
+    begin
+      AccentHue := F.FOrigHue;
       SetTheme(TAuThemeMode(F.FOrigTheme), F.FOrigAccent);
+    end;
   finally
     GPrefs := nil;
     F.Free;
@@ -730,6 +764,7 @@ begin
   FDevIds := TStringList.Create;
   FOrigTheme := Ord(ThemeMode);
   FOrigAccent := AccentIndex;
+  FOrigHue := AccentHue;
 
   Bottom := TAuPanel.Create(Self);
   Bottom.Parent := Body;
@@ -1123,7 +1158,9 @@ procedure TPrefsForm.Section(const ATitle: string);
 var
   L: TAuLabel;
 begin
-  if FFirstSection then Inc(FY, 6) else Inc(FY, 30);
+  { at the top of a page or tab a little room; below rows (also when they
+    are the page's first section) as much as between two sections }
+  if FFirstSection and (FY = 0) then Inc(FY, 6) else Inc(FY, 30);
   FFirstSection := False;
   L := AddLabel(FCur, UpperCase(ATitle), FX, FY, RW, False);
   L.FontSize := 11;
@@ -1314,28 +1351,26 @@ begin
   FFolderList.OnKeyDown := @FolderKey;
   FFolderList.OnRowContext := @FolderContext;
   Inc(FY, FOLDER_LIST_H + 12);
-  FBtnAdd := AddButton(FCur, 'Add folder...', X0, FY, 140, bkNormal, @AddFolderClick);
+  { what works on the selected folders at the left, what works on the
+    whole library at the right }
+  FBtnAdd := AddButton(FCur, 'Add folder...', X0, FY, 128, bkNormal, @AddFolderClick);
   FBtnAdd.Icon := icFolderPlus;
   FBtnAdd.Hint := 'Add a folder to the library (Insert).';
   FBtnAdd.ShowHint := True;
-  FBtnRemove := AddButton(FCur, 'Remove', X0 + 150, FY, 120, bkNormal, @RemoveFolderClick);
+  FBtnRemove := AddButton(FCur, 'Remove', X0 + 136, FY, 100, bkNormal, @RemoveFolderClick);
   FBtnRemove.Icon := icTrash;
   FBtnRemove.Hint := 'Remove the selected folder from the library (Del). The files stay on disk.';
   FBtnRemove.ShowHint := True;
-  { the row is full: an icon button between Remove and Scan now }
-  FBtnOpenFolder := TAuIconButton.Create(Self);
-  FBtnOpenFolder.Parent := FCur;
+  FBtnOpenFolder := AddButton(FCur, 'Open folder', X0 + 244, FY, 124, bkNormal, @OpenFolderClick);
   FBtnOpenFolder.Icon := icFolder;
-  FBtnOpenFolder.Hint := 'Open folder';
+  FBtnOpenFolder.Hint := 'Show the selected folder in Explorer.';
   FBtnOpenFolder.ShowHint := True;
-  FBtnOpenFolder.OnClick := @OpenFolderClick;
-  FBtnOpenFolder.SetBounds(S(X0 + 280), S(FY), S(36), S(32));
   { made from left to right: the Tab key follows that order }
-  FBtnScan := AddButton(FCur, 'Scan now', X0 + RW - 120 - 10 - 130, FY, 130, bkNormal, @ScanClick);
+  FBtnScan := AddButton(FCur, 'Scan now', X0 + RW - 112 - 8 - 112, FY, 112, bkNormal, @ScanClick);
   FBtnScan.Icon := icScan;
   FBtnScan.Hint := 'Check the library folders for new, changed or removed files.';
   FBtnScan.ShowHint := True;
-  FBtnRepair := AddButton(FCur, 'Repair...', X0 + RW - 120, FY, 120, bkNormal, @RepairClick);
+  FBtnRepair := AddButton(FCur, 'Repair...', X0 + RW - 112, FY, 112, bkNormal, @RepairClick);
   FBtnRepair.Icon := icRefresh;
   FBtnRepair.Hint := 'Rebuild the library from scratch, thumbnails included. ' +
     'Try this when tracks are missing or the library looks wrong.';
@@ -1476,11 +1511,27 @@ begin
   FTheme.SetItems(['Dark', 'Light', 'Follow Windows']);
   FTheme.SetIcons([icMoon, icSun, icSettings]);
   FTheme.OnChange := @ThemePreview;
-  StackRow('Theme', 'Dark, light, or the Windows app setting.', FTheme, 420, 36);
+  SideRow('Theme', 'Dark, light, or the Windows app setting.', FTheme, CTRL_W + 96, 36);
   FAccent := TAuSwatches.Create(Self);
   FAccent.OnChange := @ThemePreview;
   SideRow('Accent colour', 'For the selection, sliders and highlights.', FAccent,
-    AccentCount * 40, 40);
+    AccentKinds * 40, 40);
+  { the custom accent's hue, right under the circles }
+  FAccentHue := TAuHueSlider.Create(Self);
+  FAccentHue.OnChange := @HuePreview;
+  FAccentHue.OnChangeEnd := @HuePreview;
+  FHueTimer := TAuTimer.Create(Self);
+  FHueTimer.Enabled := False;
+  FHueTimer.Interval := HUE_APPLY_MS;
+  FHueTimer.OnTimer := @HueTick;
+  FHuePanel := FCur;
+  FHueTab := High(FTabs);
+  FHueFirst := FCur.ControlCount;
+  FHueH := FY;
+  SideRow('Custom colour', 'Slide to choose the colour.', FAccentHue, AccentKinds * 40, 32);
+  FHueH := FY - FHueH;
+  FHueLast := FCur.ControlCount - 1;
+  FHueShown := True;
   FTextSize := TAuSegmented.Create(Self);
   FTextSize.SetItems(['Small', 'Normal', 'Large', 'Larger']);
   SideRow('Text size', 'In all windows. The panes have their own.',
@@ -1586,17 +1637,18 @@ begin
   FBtnCopyAddr := AddButton(FCur, 'Copy', FX + RW - REMOTE_QR - 24 - 100, FY + 4, 100, bkNormal, @RemoteCopyClick);
   FBtnCopyAddr.Hint := 'Copy the address.';
   FBtnCopyAddr.ShowHint := True;
+  { the code under its label, as the address is; what it is for under it }
   AddLabel(FCur, 'Code for a new device', FX, FY + 52, 200, False);
-  L := AddLabel(FCur, 'Asked once on each phone or tablet.', FX, FY + 74, 230);
-  L.FontSize := 12;
-  FRemoteCode := AddLabel(FCur, '', FX + RW - REMOTE_QR - 24 - 100 - 10 - 104, FY + 56, 104, False);
+  FRemoteCode := AddLabel(FCur, '', FX, FY + 72, 160, False);
   FRemoteCode.FontSize := 18;
   FRemoteCode.Bold := True;
-  FRemoteCode.Height := S(32);
+  FRemoteCode.Height := S(28);
+  L := AddLabel(FCur, 'Asked once on each phone or tablet.', FX + 110, FY + 78, 230);
+  L.FontSize := 12;
   FBtnNewCode := AddButton(FCur, 'New code', FX + RW - REMOTE_QR - 24 - 100, FY + 56, 100, bkNormal, @RemoteNewCodeClick);
   FBtnNewCode.Hint := 'Make a new code. Devices already connected stay connected.';
   FBtnNewCode.ShowHint := True;
-  FRemoteStatus := AddLabel(FCur, '', FX, FY + 100, RW - REMOTE_QR - 24);
+  FRemoteStatus := AddLabel(FCur, '', FX, FY + 104, RW - REMOTE_QR - 24);
   FRemoteStatus.FontSize := 12;
   FRemoteQr := TPrefsQr.Create(Self);
   FRemoteQr.Parent := FCur;
@@ -1782,7 +1834,7 @@ begin
   FShortcuts := TAuListView.Create(Self);
   FShortcuts.Parent := FCur;
   { the list fills what the heading leaves of the page }
-  FShortcuts.SetBounds(S(X0), S(FY + 4), S(RW), S(DLG_H - BOTTOM_H - HEAD_H - FY - 28));
+  FShortcuts.SetBounds(S(X0), S(FY + 4), S(RW), S(DLG_H - BOTTOM_H - HEAD_H - FY - 44));
   FShortcuts.AddColumn('Keys', 230);
   FShortcuts.AddColumn('Action', 300, 0, True);
   FShortcuts.AutoFit := True;
@@ -1791,7 +1843,7 @@ begin
   FShortcuts.BackRole := crCard;
   FShortcuts.OnGetCell := @ShortcutCell;
   FShortcuts.RowCount := Length(SHORTCUTS);
-  Inc(FY, DLG_H - BOTTOM_H - HEAD_H - FY - 24);
+  Inc(FY, DLG_H - BOTTOM_H - HEAD_H - FY - 40);
   EndPage;
 end;
 
@@ -1847,6 +1899,9 @@ begin
   { appearance }
   FTheme.ItemIndex := Ord(ThemeMode);
   FAccent.ItemIndex := AccentIndex;
+  if (AccentHue >= 0) and (AccentHue <= 359) then FAccentHue.Position := AccentHue
+  else FAccentHue.Position := AccentHueOf(clAccent);
+  ShowHueRow(AccentIndex = ACCENT_CUSTOM);
   FAnimations.Checked := D.Animations;
   FGpuPaint.Checked := D.GpuPaint;
   FTextSize.ItemIndex := 1;
@@ -1929,7 +1984,8 @@ begin
   D.Audio.EnableSoftClipping := FSoftClip.Checked;
   { appearance }
   D.ThemeMode := EnsureRange(FTheme.ItemIndex, 0, 2);
-  D.Accent := EnsureRange(FAccent.ItemIndex, 0, AccentCount - 1);
+  D.Accent := EnsureRange(FAccent.ItemIndex, 0, AccentKinds - 1);
+  D.AccentHue := AccentHue;
   D.Animations := FAnimations.Checked;
   D.GpuPaint := FGpuPaint.Checked;
   D.DarkMode := ThemeIsDark;
@@ -2155,7 +2211,8 @@ begin
   if P = PREFS_APPEARANCE then
   begin
     FTheme.ItemIndex := EnsureRange(Def.ThemeMode, 0, 2);
-    FAccent.ItemIndex := EnsureRange(Def.Accent, 0, AccentCount - 1);
+    AccentHue := Def.AccentHue;
+    FAccent.ItemIndex := EnsureRange(Def.Accent, 0, AccentKinds - 1);
     ThemePreview(nil);
   end;
   AnyChange(nil);
@@ -2169,6 +2226,7 @@ begin
   FData := AppSettings.Data;
   FOrigTheme := Ord(ThemeMode);
   FOrigAccent := AccentIndex;
+  FOrigHue := AccentHue;
   if Assigned(FOnApply) then FOnApply(FFolders);
 end;
 
@@ -2196,6 +2254,56 @@ end;
 procedure TPrefsForm.ThemePreview(Sender: TObject);
 begin
   SetTheme(TAuThemeMode(EnsureRange(FTheme.ItemIndex, 0, 2)), FAccent.ItemIndex);
+  { a first choice of Custom takes the hue of the accent before it }
+  if (FAccentHue <> nil) and (AccentHue >= 0) then FAccentHue.Position := AccentHue;
+  ShowHueRow(AccentIndex = ACCENT_CUSTOM);
+end;
+
+{ The knob and the custom circle follow the slider at once; the windows get
+  the new colour from HueTick, at most every HUE_APPLY_MS and without the
+  fade (a fade per step would cover the slider with a picture of itself) }
+procedure TPrefsForm.HuePreview(Sender: TObject);
+begin
+  AccentHue := EnsureRange(Round(FAccentHue.Position), 0, 359);
+  FAccent.Invalidate;
+  FHueDue := True;
+  if not FHueTimer.Enabled then
+  begin
+    { the first step at once, the ones that follow by the timer }
+    ApplyHue;
+    FHueTimer.Enabled := True;
+  end;
+end;
+
+procedure TPrefsForm.HueTick(Sender: TObject);
+begin
+  if FHueDue then ApplyHue
+  else FHueTimer.Enabled := False;
+end;
+
+procedure TPrefsForm.ApplyHue;
+begin
+  FHueDue := False;
+  if AccentIndex = ACCENT_CUSTOM then SetTheme(ThemeMode, ACCENT_CUSTOM, False);
+end;
+
+procedure TPrefsForm.ShowHueRow(AShow: Boolean);
+var
+  I, D: Integer;
+  C: TControl;
+begin
+  if (FHuePanel = nil) or (AShow = FHueShown) then Exit;
+  FHueShown := AShow;
+  D := S(FHueH);
+  if not AShow then D := -D;
+  for I := 0 to FHuePanel.ControlCount - 1 do
+  begin
+    C := FHuePanel.Controls[I];
+    if (I >= FHueFirst) and (I <= FHueLast) then C.Visible := AShow
+    else if I > FHueLast then C.Top := C.Top + D;
+  end;
+  if AShow then Inc(FTabs[FHueTab].H, FHueH) else Dec(FTabs[FHueTab].H, FHueH);
+  LayoutPage(FTabs[FHueTab].Page);
 end;
 
 procedure TPrefsForm.ShortcutCell(Sender: TObject; Row, Col: Integer; var AText: string);
@@ -2225,7 +2333,7 @@ begin
     NoteW := TextWidth(Note, FS) + S(8);
     G.Text(Note, X + W - NoteW, Y, NoteW - S(4), H, FS, clTextFaint, 2, 1);
   end;
-  G.Text(FFolders[Row], X + S(30), Y, W - S(34) - NoteW, H, F, C, 0, 1);
+  G.Text(FitPath(FFolders[Row], F, W - S(34) - NoteW), X + S(30), Y, W - S(34) - NoteW, H, F, C, 0, 1);
 end;
 
 procedure TPrefsForm.FolderSel(Sender: TObject);
@@ -2404,6 +2512,50 @@ end;
 procedure PrefsStoreValues(AForm: TAuForm);
 begin
   if AForm is TPrefsForm then TPrefsForm(AForm).StoreValues(AppSettings.Data);
+end;
+
+procedure PrefsPickAccent(AForm: TAuForm; AKind: Integer);
+begin
+  if AForm is TPrefsForm then TPrefsForm(AForm).FAccent.ItemIndex := AKind;
+end;
+
+procedure PrefsSlideHue(AForm: TAuForm; AHue: Integer);
+var
+  F: TPrefsForm;
+begin
+  if not (AForm is TPrefsForm) then Exit;
+  F := TPrefsForm(AForm);
+  F.FAccentHue.Position := AHue;
+  F.HuePreview(F.FAccentHue);
+  { and what the timer does next }
+  F.HueTick(nil);
+end;
+
+procedure PrefsDragHue(AForm: TAuForm; AHue: Integer);
+var
+  F: TPrefsForm;
+begin
+  if not (AForm is TPrefsForm) then Exit;
+  F := TPrefsForm(AForm);
+  F.FAccentHue.Position := AHue;
+  F.HuePreview(F.FAccentHue);
+end;
+
+procedure PrefsHueTick(AForm: TAuForm);
+begin
+  if AForm is TPrefsForm then TPrefsForm(AForm).HueTick(nil);
+end;
+
+function PrefsHueRowShown(AForm: TAuForm; out ATextSizeTop: Integer): Boolean;
+var
+  F: TPrefsForm;
+begin
+  ATextSizeTop := -1;
+  Result := False;
+  if not (AForm is TPrefsForm) then Exit;
+  F := TPrefsForm(AForm);
+  ATextSizeTop := F.FTextSize.Top;
+  Result := F.FAccentHue.Visible;
 end;
 
 function PrefsFormAsOpened(AOwner: TComponent; AFolders: TStrings; APage: Integer): TAuForm;

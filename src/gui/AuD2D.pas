@@ -221,6 +221,15 @@ type
     MaxBidiDepth, LineCount: UINT;
   end;
 
+  { one line of a text layout: Baseline is the distance from the line's top
+    to its baseline }
+  TDWriteLineMetrics = record
+    Length, TrailingWhitespaceLength, NewlineLength: UINT;
+    Height, Baseline: Single;
+    IsTrimmed: BOOL;
+  end;
+  PDWriteLineMetrics = ^TDWriteLineMetrics;
+
   TDWriteTrimming = record
     Granularity, Delimiter, DelimiterCount: UINT;
   end;
@@ -505,7 +514,7 @@ type
     procedure Slot_GetLocaleNameLength2; stdcall;
     procedure Slot_GetLocaleName2; stdcall;
     procedure Slot_Draw; stdcall;
-    procedure Slot_GetLineMetrics; stdcall;
+    function GetLineMetrics(AMetrics: PDWriteLineMetrics; AMaxLineCount: UINT; out AActualLineCount: UINT): HRESULT; stdcall;
     function GetMetrics(out AMetrics: TDWriteTextMetrics): HRESULT; stdcall;
   end;
 

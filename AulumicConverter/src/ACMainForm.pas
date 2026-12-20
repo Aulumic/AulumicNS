@@ -183,15 +183,17 @@ end;
 procedure ApplyStartTheme;
 var
   Ini: TIniFile;
-  Mode, Accent: Integer;
+  Mode, Accent, Hue: Integer;
 begin
   Mode := Ord(tmDark);
   Accent := 0;
+  Hue := -1;
   try
     Ini := TIniFile.Create(IniPath);
     try
       Mode := Ini.ReadInteger(SEC_UI, 'ThemeMode', Ord(tmDark));
       Accent := Ini.ReadInteger(SEC_UI, 'Accent', 0);
+      Hue := Ini.ReadInteger(SEC_UI, 'AccentHue', -1);
     finally
       Ini.Free;
     end;
@@ -200,6 +202,7 @@ begin
   end;
   ChooseStartTheme(Application.GetOptionValue('theme'), Application.GetOptionValue('accent'),
     Mode, Accent, Mode, Accent);
+  AccentHue := ChooseStartHue(Application.GetOptionValue('accent-hue'), Hue);
   SetTheme(TAuThemeMode(Mode), Accent);
 end;
 
@@ -1439,6 +1442,7 @@ begin
         what the sun / moon button chose }
       Ini.WriteInteger(SEC_UI, 'ThemeMode', Ord(ThemeMode));
       Ini.WriteInteger(SEC_UI, 'Accent', AccentIndex);
+      Ini.WriteInteger(SEC_UI, 'AccentHue', AccentHue);
       Ini.UpdateFile;
     finally
       Ini.Free;

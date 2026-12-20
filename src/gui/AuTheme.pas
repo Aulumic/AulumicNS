@@ -5,7 +5,8 @@ unit AuTheme;
   Copyright (C) 2026 Andy
   Licensed under the GNU General Public License, version 3 (see LICENSE).
 
-  Colour palette (dark / light, six accents), DPI scaling, fonts and the
+  Colour palette (dark / light; six accents, the accent of Windows and a
+  custom one made from a hue), DPI scaling, fonts and the
   theme-change broadcast. Controls never cache colours: they read the
   palette variables while painting, so a theme switch only needs a repaint.
   =============================================================================}
@@ -81,6 +82,24 @@ const
     tritanopia (Machado 2009): the closest two stay >= 8 apart (CIEDE2000)
     - see AccentDark / AccentLight. }
   AccentNames: array[0..AccentCount - 1] of string = ('Blue', 'Mint', 'Yellow', 'Peach', 'Rose', 'Lilac');
+  { two more kinds of accent behind the six: the accent colour of Windows,
+    and a colour of the user's own, kept as its hue (AccentHue) }
+  ACCENT_WINDOWS = AccentCount;
+  ACCENT_CUSTOM = AccentCount + 1;
+  AccentKinds = AccentCount + 2;
+
+type
+  { answers with the accent colour of Windows; False when there is none }
+  TWindowsAccentReader = function(out AColour: TARGB): Boolean;
+
+var
+  { the hue of the custom accent in whole degrees, 0 .. 359 (the hue of
+    OKLCH: about 30 red, 90 yellow, 145 green, 255 blue, 330 pink); -1 while
+    none was picked: choosing the custom accent then takes the hue of the
+    accent in use, so the colour does not jump }
+  AccentHue: Integer = -1;
+  { nil: the accent colour is read from the settings of Windows }
+  WindowsAccentReader: TWindowsAccentReader = nil;
 
 var
   { DPI used by S() / SF() / UIFont(). Every window keeps its own DPI (its
@@ -125,8 +144,42 @@ function MonoFont(Size: Single = 12; Bold: Boolean = False): TGfxFont;
 function ToTColor(C: TARGB): TColor;
 function RoleColor(R: TAuRole): TARGB;
 function AccentSample(I: Integer): TARGB;
+{ the name of an accent kind as menus show it }
+function AccentKindName(I: Integer): string;
+{ The accent of one kind (the six, ACCENT_WINDOWS, ACCENT_CUSTOM) for the
+  dark or the light theme. Without an accent colour in Windows,
+  ACCENT_WINDOWS gives the first of the six. }
+function AccentColourOf(AKind: Integer; ADark: Boolean): TARGB;
+{ An accent of this hue (degrees, any number) for the dark or the light
+  theme. Lightness and strength follow the six accents - at the hue of one
+  of them the result is that accent -, and the lightness is then moved until
+  the colour stands out enough from the theme's background. }
+function AccentForHue(AHue: Double; ADark: Boolean): TARGB;
+{ The accent of a lightness (0 .. 1), strength and hue of OKLCH: made
+  lighter (dark theme) or darker (light theme) until it stands out enough
+  from the theme's background, its strength lowered to what a screen shows. }
+function AccentOfLightness(ALightness, AStrength, AHue: Double; ADark: Boolean): TARGB;
+{ the same for the hue of a colour; a grey gives a grey accent }
+function AccentForColour(AColour: TARGB; ADark: Boolean): TARGB;
+{ the hue of a colour in whole degrees, 0 .. 359 }
+function AccentHueOf(AColour: TARGB): Integer;
+{ The accent colour of Windows: from WindowsAccentReader, else from the
+  settings of Windows. Kept until RefreshWindowsAccent (SetTheme calls it). }
+function WindowsAccentColour(out AColour: TARGB): Boolean;
+procedure RefreshWindowsAccent;
+{ the accent in the palette Windows keeps (eight colours of four bytes -
+  red, green, blue, unused -, light to dark: the fourth is the accent) }
+function WindowsAccentFromPalette(const ABytes: array of Byte; out AColour: TARGB): Boolean;
+{ the accent in the number the window manager keeps (alpha, blue, green, red) }
+function WindowsAccentFromDwm(AValue: Cardinal): TARGB;
 function SystemPrefersDark: Boolean;
-procedure SetTheme(AMode: TAuThemeMode; AAccent: Integer);
+{ AFade: every window fades from a picture of how it looked (OnThemeChanging);
+  without it the new colours are simply painted - for a colour that changes
+  many times a second, as while the custom accent's slider is dragged }
+procedure SetTheme(AMode: TAuThemeMode; AAccent: Integer; AFade: Boolean = True);
+{ the text / icon colour on an accent fill: white or near-black, whichever
+  stands out more }
+function OnAccentFor(A: TARGB): TARGB;
 { the WCAG contrast of two colours, 1 (the same) .. 21 }
 function ContrastOf(A, B: TARGB): Double;
 { The colour behind selected text in an input field: the field's background
@@ -216,6 +269,346 @@ begin
   LB := RelLuminance(B);
   if LA >= LB then Result := (LA + 0.05) / (LB + 0.05)
   else Result := (LB + 0.05) / (LA + 0.05);
+end;
+
+{ ---- accents made from a hue ---- }
+
+const
+  { the content backgrounds of the two palettes: what an accent must stand
+    out from }
+  DARK_BG = TARGB($FF111317);
+  LIGHT_BG = TARGB($FFFAFAFB);
+  { the least contrast of an accent with its background; the weakest of the
+    six come to 6.05 (dark) and 3.03 (light) }
+  ACCENT_MIN_DARK = 5.9;
+  ACCENT_MIN_LIGHT = 3.0;
+  ACCENT_L_STEP = 0.004;
+  { below this strength a colour counts as a grey: it has no hue to keep }
+  ACCENT_GREY_CHROMA = 0.02;
+
+type
+  { a colour as lightness (0 .. 1), strength and hue (degrees) of OKLCH }
+  TOkLch = record
+    L, C, H: Double;
+  end;
+  TAccentAnchors = array[0..AccentCount - 1] of TOkLch;
+
+var
+  AnchorsMade: Boolean = False;
+  AnchorsDark, AnchorsLight: TAccentAnchors;   // the six, in the order of their hues
+  WinAccentKnown: Boolean = False;
+  WinAccentOk: Boolean = False;
+  WinAccent: TARGB = 0;
+
+function LinOf(V: Integer): Double;
+begin
+  Result := V / 255;
+  if Result <= 0.04045 then Result := Result / 12.92
+  else Result := Power((Result + 0.055) / 1.055, 2.4);
+end;
+
+function CubeRoot(X: Double): Double;
+begin
+  if X <= 0 then Result := 0 else Result := Power(X, 1 / 3);
+end;
+
+function ToOkLch(Col: TARGB): TOkLch;
+var
+  R, G, B, L, M, S, A, BB: Double;
+begin
+  R := LinOf((Col shr 16) and $FF);
+  G := LinOf((Col shr 8) and $FF);
+  B := LinOf(Col and $FF);
+  L := CubeRoot(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+  M := CubeRoot(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+  S := CubeRoot(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+  Result.L := 0.2104542553 * L + 0.7936177850 * M - 0.0040720468 * S;
+  A := 1.9779984951 * L - 2.4285922050 * M + 0.4505937099 * S;
+  BB := 0.0259040371 * L + 0.7827717662 * M - 0.8086757660 * S;
+  Result.C := Sqrt(A * A + BB * BB);
+  if Result.C < 1e-9 then Result.H := 0
+  else
+  begin
+    Result.H := ArcTan2(BB, A) * 180 / Pi;
+    if Result.H < 0 then Result.H := Result.H + 360;
+  end;
+end;
+
+{ the linear red, green and blue of an OKLCH colour; False when one of them
+  lies outside what the screen can show }
+function OkLchToLinear(const K: TOkLch; out R, G, B: Double): Boolean;
+const
+  EPS = 0.0005;
+var
+  A, BB, L, M, S: Double;
+begin
+  A := K.C * Cos(K.H * Pi / 180);
+  BB := K.C * Sin(K.H * Pi / 180);
+  L := K.L + 0.3963377774 * A + 0.2158037573 * BB;
+  M := K.L - 0.1055613458 * A - 0.0638541728 * BB;
+  S := K.L - 0.0894841775 * A - 1.2914855480 * BB;
+  L := L * L * L;
+  M := M * M * M;
+  S := S * S * S;
+  R := 4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S;
+  G := -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S;
+  B := -0.0041960863 * L - 0.7034186147 * M + 1.7076147010 * S;
+  Result := (R >= -EPS) and (R <= 1 + EPS) and (G >= -EPS) and (G <= 1 + EPS) and
+    (B >= -EPS) and (B <= 1 + EPS);
+end;
+
+function ByteOfLinear(X: Double): Cardinal;
+begin
+  if X <= 0 then Exit(0);
+  if X >= 1 then Exit(255);
+  if X <= 0.0031308 then X := X * 12.92
+  else X := 1.055 * Power(X, 1 / 2.4) - 0.055;
+  Result := Cardinal(Round(X * 255));
+  if Result > 255 then Result := 255;
+end;
+
+{ the colour of the screen for an OKLCH colour; a strength the screen cannot
+  show at this lightness and hue is lowered until it can }
+function OkLchToColour(K: TOkLch): TARGB;
+var
+  R, G, B, Lo, Hi: Double;
+  I: Integer;
+begin
+  if not OkLchToLinear(K, R, G, B) then
+  begin
+    Lo := 0;
+    Hi := K.C;
+    for I := 1 to 24 do
+    begin
+      K.C := (Lo + Hi) / 2;
+      if OkLchToLinear(K, R, G, B) then Lo := K.C else Hi := K.C;
+    end;
+    K.C := Lo;
+    OkLchToLinear(K, R, G, B);
+  end;
+  Result := TARGB($FF000000) or (ByteOfLinear(R) shl 16) or (ByteOfLinear(G) shl 8) or ByteOfLinear(B);
+end;
+
+procedure MakeAnchors;
+
+  procedure Fill(const ACols: array of TARGB; out AOut: TAccentAnchors);
+  var
+    I, J: Integer;
+    T: TOkLch;
+  begin
+    for I := 0 to AccentCount - 1 do AOut[I] := ToOkLch(ACols[I]);
+    for I := 1 to AccentCount - 1 do
+    begin
+      T := AOut[I];
+      J := I - 1;
+      while (J >= 0) and (AOut[J].H > T.H) do
+      begin
+        AOut[J + 1] := AOut[J];
+        Dec(J);
+      end;
+      AOut[J + 1] := T;
+    end;
+  end;
+
+begin
+  if AnchorsMade then Exit;
+  Fill(AccentDark, AnchorsDark);
+  Fill(AccentLight, AnchorsLight);
+  AnchorsMade := True;
+end;
+
+{ lightness and strength at a hue: those of the two accents it lies between,
+  by its distance to each }
+procedure AnchorAt(AHue: Double; ADark: Boolean; out L, C: Double);
+var
+  I, J: Integer;
+  Span, T: Double;
+  A: ^TAccentAnchors;
+begin
+  MakeAnchors;
+  if ADark then A := @AnchorsDark else A := @AnchorsLight;
+  { the first accent at or above the hue; before the first and behind the
+    last it lies between the last and the first, around the circle }
+  J := 0;
+  while (J < AccentCount) and (A^[J].H < AHue) do Inc(J);
+  if J = AccentCount then J := 0;
+  I := (J + AccentCount - 1) mod AccentCount;
+  Span := A^[J].H - A^[I].H;
+  if Span <= 0 then Span := Span + 360;
+  T := AHue - A^[I].H;
+  if T < 0 then T := T + 360;
+  T := T / Span;
+  L := A^[I].L + (A^[J].L - A^[I].L) * T;
+  C := A^[I].C + (A^[J].C - A^[I].C) * T;
+end;
+
+{ the accent of this lightness, strength and hue, lighter (dark theme) or
+  darker (light theme) by as much as its background asks for }
+function FitAccent(K: TOkLch; ADark: Boolean): TARGB;
+begin
+  repeat
+    Result := OkLchToColour(K);
+    if ADark then
+    begin
+      if ContrastOf(Result, DARK_BG) >= ACCENT_MIN_DARK then Exit;
+      K.L := K.L + ACCENT_L_STEP;
+    end
+    else
+    begin
+      if ContrastOf(Result, LIGHT_BG) >= ACCENT_MIN_LIGHT then Exit;
+      K.L := K.L - ACCENT_L_STEP;
+    end;
+  until (K.L <= 0) or (K.L >= 1);
+end;
+
+function AccentOfLightness(ALightness, AStrength, AHue: Double; ADark: Boolean): TARGB;
+var
+  K: TOkLch;
+begin
+  K.L := EnsureRange(ALightness, 0.0, 1.0);
+  K.C := EnsureRange(AStrength, 0.0, 0.4);
+  K.H := AHue;
+  Result := FitAccent(K, ADark);
+end;
+
+function AccentForHue(AHue: Double; ADark: Boolean): TARGB;
+var
+  K: TOkLch;
+begin
+  if IsNan(AHue) or IsInfinite(AHue) then AHue := 0;
+  AHue := AHue - 360 * Floor(AHue / 360);
+  if AHue >= 360 then AHue := 0;
+  K.H := AHue;
+  AnchorAt(AHue, ADark, K.L, K.C);
+  Result := FitAccent(K, ADark);
+end;
+
+function AccentForColour(AColour: TARGB; ADark: Boolean): TARGB;
+var
+  K: TOkLch;
+  I: Integer;
+  A: ^TAccentAnchors;
+begin
+  K := ToOkLch(AColour);
+  if K.C >= ACCENT_GREY_CHROMA then Exit(AccentForHue(K.H, ADark));
+  { a grey: the middle lightness of the six, no colour }
+  MakeAnchors;
+  if ADark then A := @AnchorsDark else A := @AnchorsLight;
+  K.L := 0;
+  for I := 0 to AccentCount - 1 do K.L := K.L + A^[I].L / AccentCount;
+  K.C := 0;
+  K.H := 0;
+  Result := FitAccent(K, ADark);
+end;
+
+function AccentHueOf(AColour: TARGB): Integer;
+begin
+  Result := Round(ToOkLch(AColour).H);
+  if (Result < 0) or (Result >= 360) then Result := 0;
+end;
+
+function WindowsAccentFromPalette(const ABytes: array of Byte; out AColour: TARGB): Boolean;
+const
+  ACCENT_AT = 12;             // the fourth colour of four bytes
+begin
+  Result := Length(ABytes) >= ACCENT_AT + 4;
+  if Result then
+    AColour := TARGB($FF000000) or (Cardinal(ABytes[ACCENT_AT]) shl 16) or
+      (Cardinal(ABytes[ACCENT_AT + 1]) shl 8) or Cardinal(ABytes[ACCENT_AT + 2])
+  else
+    AColour := 0;
+end;
+
+function WindowsAccentFromDwm(AValue: Cardinal): TARGB;
+begin
+  Result := TARGB($FF000000) or ((AValue and $FF) shl 16) or (AValue and $FF00) or ((AValue shr 16) and $FF);
+end;
+
+function ReadWindowsAccent(out AColour: TARGB): Boolean;
+const
+  PALETTE_KEY = 'Software\Microsoft\Windows\CurrentVersion\Explorer\Accent';
+  PALETTE_VALUE = 'AccentPalette';
+  DWM_KEY = 'Software\Microsoft\Windows\DWM';
+  DWM_VALUE = 'AccentColor';
+  PALETTE_MAX = 256;
+var
+  R: TRegistry;
+  Buf: array of Byte;
+  N: Integer;
+begin
+  Result := False;
+  AColour := 0;
+  R := TRegistry.Create(KEY_READ);
+  try
+    try
+      R.RootKey := HKEY_CURRENT_USER;
+      if R.OpenKeyReadOnly(PALETTE_KEY) then
+      begin
+        if R.ValueExists(PALETTE_VALUE) then
+        begin
+          N := R.GetDataSize(PALETTE_VALUE);
+          if (N > 0) and (N <= PALETTE_MAX) then
+          begin
+            SetLength(Buf, N);
+            if R.ReadBinaryData(PALETTE_VALUE, Buf[0], N) = N then
+              Result := WindowsAccentFromPalette(Buf, AColour);
+          end;
+        end;
+        R.CloseKey;
+      end;
+      if (not Result) and R.OpenKeyReadOnly(DWM_KEY) then
+      begin
+        if R.ValueExists(DWM_VALUE) then
+        begin
+          AColour := WindowsAccentFromDwm(Cardinal(R.ReadInteger(DWM_VALUE)));
+          Result := True;
+        end;
+        R.CloseKey;
+      end;
+    except
+      Result := False;
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
+procedure RefreshWindowsAccent;
+begin
+  WinAccentKnown := False;
+end;
+
+function WindowsAccentColour(out AColour: TARGB): Boolean;
+begin
+  if not WinAccentKnown then
+  begin
+    if Assigned(WindowsAccentReader) then WinAccentOk := WindowsAccentReader(WinAccent)
+    else WinAccentOk := ReadWindowsAccent(WinAccent);
+    WinAccentKnown := True;
+  end;
+  AColour := WinAccent;
+  Result := WinAccentOk;
+end;
+
+function AccentKindName(I: Integer): string;
+begin
+  case I of
+    0 .. AccentCount - 1: Result := AccentNames[I];
+    ACCENT_WINDOWS: Result := 'Windows accent';
+    ACCENT_CUSTOM: Result := 'Custom';
+  else
+    Result := '';
+  end;
+end;
+
+function AccentColourOf(AKind: Integer; ADark: Boolean): TARGB;
+var
+  W: TARGB;
+begin
+  if AKind = ACCENT_CUSTOM then Exit(AccentForHue(AccentHue, ADark));
+  if (AKind = ACCENT_WINDOWS) and WindowsAccentColour(W) then Exit(AccentForColour(W, ADark));
+  if (AKind < 0) or (AKind >= AccentCount) then AKind := 0;
+  if ADark then Result := AccentDark[AKind] else Result := AccentLight[AKind];
 end;
 
 function TextSelectionFor(ABack, AAccent, AText: TARGB): TARGB;
@@ -396,8 +789,7 @@ end;
 
 function AccentSample(I: Integer): TARGB;
 begin
-  if (I < 0) or (I >= AccentCount) then I := 0;
-  if ThemeIsDark then Result := AccentDark[I] else Result := AccentLight[I];
+  Result := AccentColourOf(I, ThemeIsDark);
 end;
 
 function SystemPrefersDark: Boolean;
@@ -454,7 +846,7 @@ end;
 
 procedure SetDarkPalette;
 begin
-  clBg := $FF111317;
+  clBg := DARK_BG;
   clPanel := $FF15171C;
   clSurface := $FF181B21;
   clCard := $FF1E2229;
@@ -478,7 +870,7 @@ end;
 
 procedure SetLightPalette;
 begin
-  clBg := $FFFAFAFB;
+  clBg := LIGHT_BG;
   clPanel := $FFF2F3F5;
   clSurface := $FFFFFFFF;
   clCard := $FFFFFFFF;
@@ -500,14 +892,19 @@ begin
   clThumbHi := $FFAEB4BE;
 end;
 
-procedure SetTheme(AMode: TAuThemeMode; AAccent: Integer);
+procedure SetTheme(AMode: TAuThemeMode; AAccent: Integer; AFade: Boolean);
 var
   A: TARGB;
 begin
-  if Assigned(OnThemeChanging) then OnThemeChanging();
+  if AFade and Assigned(OnThemeChanging) then OnThemeChanging();
   ThemeMode := AMode;
-  if (AAccent < 0) or (AAccent >= AccentCount) then AAccent := 0;
+  if (AAccent < 0) or (AAccent >= AccentKinds) then AAccent := 0;
+  { the custom accent without a hue of its own starts at the hue of the
+    accent in use (clAccent still holds it here) }
+  if (AAccent = ACCENT_CUSTOM) and ((AccentHue < 0) or (AccentHue > 359)) then
+    AccentHue := AccentHueOf(clAccent);
   AccentIndex := AAccent;
+  RefreshWindowsAccent;
   case AMode of
     tmDark: ThemeIsDark := True;
     tmLight: ThemeIsDark := False;
@@ -517,7 +914,7 @@ begin
   if ThemeIsDark then
   begin
     SetDarkPalette;
-    A := AccentDark[AAccent];
+    A := AccentColourOf(AAccent, True);
     clAccent := A;
     clAccentHi := Blend(A, $FFFFFFFF, 0.14);
     clAccentLo := Blend(A, $FF000000, 0.18);
@@ -529,7 +926,7 @@ begin
   else
   begin
     SetLightPalette;
-    A := AccentLight[AAccent];
+    A := AccentColourOf(AAccent, False);
     clAccent := A;
     clAccentHi := Blend(A, $FF000000, 0.10);
     clAccentLo := Blend(A, $FF000000, 0.22);

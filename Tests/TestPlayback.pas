@@ -131,6 +131,13 @@ type
     procedure MuteGlidesToSilence;
   end;
 
+  { TTestDeviceName: the short name of an output device that Windows gives }
+  TTestDeviceName = class(TTestCase)
+  published
+    procedure TheNameInBracketsIsShown;
+    procedure ANameCutOffByWindowsKeepsNoBracket;
+  end;
+
   { TTestPlaybackEdges: a stop, a seek or a driver that does not answer at a
     moment between two steps of the play thread. The recorder calls back on
     the play thread at that moment. }
@@ -139,12 +146,18 @@ type
     FActAt   : Integer;   // act when this many full buffers have gone out
     FActDone : Boolean;
     FSeekTo  : Double;
+    FLookAt  : Integer;   // SeekThenLook: the progress is read again here
+    FLooked  : Boolean;
+    FShownAtSeek, FShownLater: Double;
     procedure StopNow;
     procedure TimeOutTheNextOpen;
     procedure StopAtBuffers(AFullBuffers: Integer);
     procedure SeekAtBuffers(AFullBuffers: Integer);
     procedure SeeTheSwapThenSeek(AFullBuffers: Integer);
+    procedure SeekThenLook(AFullBuffers: Integer);
   published
+    procedure AWaitingSeekShowsItsTarget;
+    procedure ADroppedSeekIsNotShown;
     procedure AnOpenThatTimedOutIsNotTriedAgain;
     procedure AReopenThatTimedOutIsNotTriedAgain;
     procedure AStopDuringTheOpenStartsNothing;
@@ -164,6 +177,9 @@ type
     procedure FlacSeekContinuesAtTheTarget;
     procedure FlacLowerVolumeOn24In32IsDithered;
     procedure FlacWithNonAsciiNamePlays;
+    procedure TheLpcSumIsTheSameForEveryOrderAndBlockSize;
+    procedure TheFrameChecksumIsTheSameForEveryLength;
+    procedure RiceCodedFramesGiveTheirSamples;
   end;
 
   { TTestPlaybackDsd: DSF files as DoP and as PCM }
@@ -235,7 +251,8 @@ uses
   Math, uAppConsts, TestHelpers, uAudioUtils,
   ALWasapiApi,                   // TTestNativeLayouts
   ALOutputWasapi,                // WasapiOpenFailure
-  ALAudioEngine;                 // TTestDeviceNames
+  ALAudioEngine,                 // TTestDeviceNames
+  AuDecFlac;                     // LpcRestore
 
 const
   BUFFER_MS     = 50;     // the smallest buffer the play thread allows
@@ -968,6 +985,35 @@ begin
   AssertEquals('Every output freed', 0, FRecorder.OutputsAlive);
 end;
 
+{ TTestDeviceName }
+
+{ Windows names an endpoint "Speakers (adapter)": the adapter is shown;
+  brackets inside it stay; without brackets the name stays as it is }
+procedure TTestDeviceName.TheNameInBracketsIsShown;
+begin
+  AssertEquals('FiiO K11', uAudioUtils.CleanDeviceName('Speakers (FiiO K11)'));
+  AssertEquals('2- USB DAC', uAudioUtils.CleanDeviceName('  Speakers (2- USB DAC)  '));
+  AssertEquals('Realtek(R) Audio', uAudioUtils.CleanDeviceName('Speakers (Realtek(R) Audio)'));
+  AssertEquals('A', uAudioUtils.CleanDeviceName('Speakers (A) extra)'));
+  AssertEquals('Only inner', uAudioUtils.CleanDeviceName('(Only inner)'));
+  AssertEquals('FiiO ASIO Driver', uAudioUtils.CleanDeviceName('FiiO ASIO Driver'));
+  AssertEquals('Name) odd', uAudioUtils.CleanDeviceName('Name) odd'));
+  AssertEquals('Speakers', uAudioUtils.CleanDeviceName('Speakers ()'));
+  AssertEquals('', uAudioUtils.CleanDeviceName('   '));
+end;
+
+{ Windows cuts long names (after 40 characters here): the closing bracket
+  is missing - the adapter's part is shown all the same, with no dangling
+  bracket }
+procedure TTestDeviceName.ANameCutOffByWindowsKeepsNoBracket;
+begin
+  AssertEquals('Steam Streaming Microphone',
+    uAudioUtils.CleanDeviceName('Luidsprekers (Steam Streaming Microphone'));
+  AssertEquals('Realtek(R) High Defin', uAudioUtils.CleanDeviceName('Speakers (Realtek(R) High Defin'));
+  AssertEquals('Speakers', uAudioUtils.CleanDeviceName('Speakers ('));
+  AssertEquals('Speakers', uAudioUtils.CleanDeviceName('Speakers (   '));
+end;
+
 { TTestPlaybackEdges }
 
 procedure TTestPlaybackEdges.StopNow;
@@ -1001,6 +1047,68 @@ begin
   FActDone := True;
   FThread.ReadAndClearSwapFlag;   // as the manager's next look does
   FThread.Seek(FSeekTo);
+end;
+
+{ seeks at FActAt and reads the progress right away (the play thread has not
+  carried the seek out yet), and once more at FLookAt }
+procedure TTestPlaybackEdges.SeekThenLook(AFullBuffers: Integer);
+begin
+  if (not FActDone) and (AFullBuffers = FActAt) then
+  begin
+    FActDone := True;
+    FThread.Seek(FSeekTo);
+    FShownAtSeek := FThread.Progress;
+  end
+  else if FActDone and (not FLooked) and (AFullBuffers >= FLookAt) then
+  begin
+    FLooked := True;
+    FShownLater := FThread.Progress;
+  end;
+end;
+
+{ A seek that waits for the play thread is shown at its target at once: the
+  seek bar must not go back to the old position until it is carried out }
+procedure TTestPlaybackEdges.AWaitingSeekShowsItsTarget;
+begin
+  WritePatternWav(FDir + 'a.wav', 88200);
+  FActAt  := 3;
+  FLookAt := 6;
+  FSeekTo := 0.6;
+  FRecorder.OnWait := @SeekThenLook;
+  Play(FDir + 'a.wav');
+  AssertTrue('Ends', WaitForEnd(END_WAIT_MS));
+  CheckNoError;
+  AssertTrue('The seek was asked for', FActDone);
+  AssertEquals('The target at once', 0.6, FShownAtSeek, 1e-9);
+  AssertTrue('Looked again', FLooked);
+  { counted on from the target again (not held at it) }
+  AssertTrue('Later on from the target', (FShownLater > 0.6 + 1e-6) and (FShownLater < 0.8));
+  AssertEquals('The device was reset once', 1, FRecorder.Resets);
+end;
+
+{ A seek dropped at the change to the next track is not shown: the progress
+  is the new track's }
+procedure TTestPlaybackEdges.ADroppedSeekIsNotShown;
+const
+  FRAMES = 30000;
+begin
+  WritePatternWav(FDir + 'a.wav', FRAMES, 44100, 0);
+  WritePatternWav(FDir + 'b.wav', FRAMES, 44100, FRAMES);
+  FActAt  := FRAMES div FRAMES_44;     // the seek comes too late for the first track
+  FLookAt := FActAt + 3;
+  FSeekTo := 0.9;
+  FRecorder.OnWait := @SeekThenLook;
+  FRecorder.HoldAfterBuffers(2);
+  Play(FDir + 'a.wav');
+  AssertTrue('Held after two buffers', FRecorder.WaitUntilHeld(5000));
+  AssertTrue('Next track queued', FThread.SetNextFile(FDir + 'b.wav'));
+  FRecorder.GoOn;
+  AssertTrue('Ends after the second track', WaitForEnd(END_WAIT_MS));
+  CheckNoError;
+  AssertTrue('The seek was asked for', FActDone);
+  AssertEquals('The device was not reset', 0, FRecorder.Resets);
+  AssertTrue('Looked again', FLooked);
+  AssertTrue('The second track''s own progress', FShownLater < 0.5);
 end;
 
 { A driver that did not answer the open within its time limit may still be at
@@ -1603,6 +1711,190 @@ begin
   D := FRecorder.Data;
   CheckPattern('FLAC with a non-ASCII name', D, 32, 16, 0, 0, FRAMES);
   CheckSilence('After the last frame', D, FRAMES * 8, Length(D));
+end;
+
+{ LpcRestore against the sum written as the format describes it: every order
+  from 1 to 32, blocks shorter than, as long as and longer than the 4, 8 and
+  12 coefficients its fast loops take at once, coefficients and samples of
+  both signs and of a size that makes the 64-bit sum wrap }
+procedure TTestPlaybackFlac.TheLpcSumIsTheSameForEveryOrderAndBlockSize;
+const
+  SIZES: array[0..11] of Integer = (1, 2, 4, 5, 8, 9, 12, 13, 16, 33, 100, 4096);
+var
+  Order, SizeIdx, BlockSize, Shift, I, J, Round_: Integer;
+  Coefs: TLpcCoefs;
+  Start, Got, Want: array of Int64;
+  Sum: Int64;
+  Seed: QWord;
+
+  function Next: Int64;
+  begin
+    {$push}{$Q-}{$R-}
+    Seed := Seed * QWord(6364136223846793005) + QWord(1442695040888963407);
+    {$pop}
+    Result := Int64(Seed shr 11);
+  end;
+
+begin
+  Seed := 12345;
+  for Round_ := 0 to 1 do
+    for Order := 1 to 32 do
+      for SizeIdx := 0 to High(SIZES) do
+      begin
+        BlockSize := SIZES[SizeIdx];
+        if Order > BlockSize then Continue;
+        Shift := (Order + SizeIdx) mod 15;
+        FillChar(Coefs, SizeOf(Coefs), 0);
+        for J := 0 to Order - 1 do
+          if Round_ = 0 then Coefs[J] := (Next mod 32768) - 16384        // what a file holds
+          else Coefs[J] := Next - (Int64(1) shl 51);                    // the sum wraps
+        SetLength(Start, BlockSize);
+        for I := 0 to BlockSize - 1 do
+          if Round_ = 0 then Start[I] := (Next mod (1 shl 24)) - (1 shl 23)
+          else Start[I] := Next - (Int64(1) shl 51);
+        Want := Copy(Start);
+        {$push}{$Q-}{$R-}
+        for I := Order to BlockSize - 1 do
+        begin
+          Sum := 0;
+          for J := 0 to Order - 1 do Sum := Sum + Coefs[J] * Want[I - 1 - J];
+          Want[I] := Want[I] + SarInt64(Sum, Shift);
+        end;
+        {$pop}
+        Got := Copy(Start);
+        LpcRestore(@Got[0], Coefs, Order, Shift, BlockSize);
+        for I := 0 to BlockSize - 1 do
+          if Got[I] <> Want[I] then
+            Fail(Format('Order %d, block of %d, round %d: sample %d is %d, not %d',
+              [Order, BlockSize, Round_, I, Got[I], Want[I]]));
+      end;
+end;
+
+{ FlacCrc16 against the checksum worked out bit by bit: the value every
+  description of this checksum gives for "123456789", then every length from
+  0 to 100 bytes at every start within eight bytes, and one changed bit }
+procedure TTestPlaybackFlac.TheFrameChecksumIsTheSameForEveryLength;
+const
+  KNOWN: AnsiString = '123456789';
+var
+  Data: array[0..127] of Byte;
+  I, Len, Start: Integer;
+
+  function BitByBit(AStart, ALen: Integer): Word;
+  var
+    N, B: Integer;
+    C: Cardinal;
+  begin
+    C := 0;
+    for N := AStart to AStart + ALen - 1 do
+    begin
+      C := C xor (Cardinal(Data[N]) shl 8);
+      for B := 0 to 7 do
+        if C and $8000 <> 0 then C := ((C shl 1) xor $8005) and $FFFF
+        else C := (C shl 1) and $FFFF;
+    end;
+    Result := Word(C);
+  end;
+
+begin
+  AssertEquals('The known value', $FEE8, FlacCrc16(@KNOWN[1], Length(KNOWN)));
+  for I := 0 to High(Data) do Data[I] := Byte((I * 151 + 43) xor (I shr 2));
+  for Start := 0 to 8 do
+    for Len := 0 to 100 do
+      if FlacCrc16(@Data[Start], Len) <> BitByBit(Start, Len) then
+        Fail(Format('%d bytes from byte %d: %d, not %d',
+          [Len, Start, FlacCrc16(@Data[Start], Len), BitByBit(Start, Len)]));
+  I := FlacCrc16(@Data[0], 64);
+  Data[37] := Data[37] xor 4;
+  AssertTrue('A changed bit changes the checksum', FlacCrc16(@Data[0], 64) <> I);
+end;
+
+{ small numbers, now and then one that needs more than 32 zero bits in a row
+  with the Rice parameter 0, rarely the largest and the smallest of 16 bits
+  (65,535 zero bits in a row) }
+function SpikySample(AFrame, AChannel, ABits: Integer): Integer;
+begin
+  Result := ((AFrame * 7 + AChannel * 3) mod 5) - 2;
+  if AFrame mod 97 = 13 then
+    if AChannel = 0 then Result := 20 else Result := -21;
+  if AFrame mod 1000 = 501 then
+    if AChannel = 0 then Result := -32768 else Result := 32767;
+end;
+
+{ numbers over the whole range of 16 bits }
+function NoisySample(AFrame, AChannel, ABits: Integer): Integer;
+var
+  H: Cardinal;
+begin
+  {$push}{$Q-}{$R-}
+  H := Cardinal(AFrame) * 2654435761 + Cardinal(AChannel) * 40503 + 12345;
+  H := H xor (H shr 15);
+  H := H * 2246822519;
+  H := H xor (H shr 13);
+  {$pop}
+  Result := Integer(H and $FFFF) - 32768;
+end;
+
+{ writes a Rice-coded file, reads it whole and again from a place in the
+  middle, and compares every sample }
+procedure CheckRice(ATest: TTestPlaybackFlac; const AName: string; AFrames: Integer;
+  ASample: TChannelSampleFunc; ABlockSize, APartOrder, AParam: Integer;
+  AFiveBit: Boolean = False; AEscapeEvery: Integer = 0);
+var
+  D: TAuFlacDecoder;
+  Buf: array of Int32;
+  Got, N, I, Ch, From: Integer;
+begin
+  WriteRiceFlac(ATest.FDir + 'rice.flac', AFrames, ASample, ABlockSize, APartOrder, AParam,
+    AFiveBit, AEscapeEvery);
+  SetLength(Buf, 2 * 1000);
+  D := TAuFlacDecoder.Create;
+  try
+    D.Open(ATest.FDir + 'rice.flac');
+    Got := 0;
+    repeat
+      N := D.ReadPcm(@Buf[0], 1000);
+      for I := 0 to N - 1 do
+        for Ch := 0 to 1 do
+          if Buf[2 * I + Ch] <> ASample(Got + I, Ch, 16) then
+            ATest.Fail(Format('%s: frame %d channel %d is %d, not %d',
+              [AName, Got + I, Ch, Buf[2 * I + Ch], ASample(Got + I, Ch, 16)]));
+      Inc(Got, N);
+    until N <= 0;
+    ATest.AssertEquals(AName + ': frames', AFrames, Got);
+    ATest.AssertEquals(AName + ': no frame counted as damaged', 0, D.DamagedFrames);
+
+    From := AFrames div 2 + 3;
+    if From >= AFrames then From := 0;
+    D.Seek(From);
+    Got := From;
+    repeat
+      N := D.ReadPcm(@Buf[0], 1000);
+      for I := 0 to N - 1 do
+        for Ch := 0 to 1 do
+          if Buf[2 * I + Ch] <> ASample(Got + I, Ch, 16) then
+            ATest.Fail(Format('%s, after a seek: frame %d channel %d is %d, not %d',
+              [AName, Got + I, Ch, Buf[2 * I + Ch], ASample(Got + I, Ch, 16)]));
+      Inc(Got, N);
+    until N <= 0;
+    ATest.AssertEquals(AName + ': frames after the seek', AFrames, Got);
+    ATest.AssertEquals(AName + ': no frame counted as damaged after the seek', 0, D.DamagedFrames);
+  finally
+    D.Free;
+  end;
+end;
+
+procedure TTestPlaybackFlac.RiceCodedFramesGiveTheirSamples;
+begin
+  CheckRice(Self, 'Parameter 0, long runs of zero bits', 20000, @SpikySample, 4096, 0, 0);
+  CheckRice(Self, 'Parameter 14, 16 partitions', 20000, @NoisySample, 4096, 4, 14);
+  CheckRice(Self, 'Five-bit parameter 20', 9000, @NoisySample, 4096, 2, 20, True);
+  CheckRice(Self, 'Five-bit parameter 30', 9000, @NoisySample, 1024, 0, 30, True);
+  CheckRice(Self, 'Every third partition as plain numbers', 20000, @SpikySample, 4096, 3, 3, False, 3);
+  CheckRice(Self, 'Plain numbers with five-bit parameters', 6000, @NoisySample, 1024, 2, 12, True, 2);
+  CheckRice(Self, 'Frames of 16 samples, one a partition', 1005, @SpikySample, 16, 4, 1);
+  CheckRice(Self, 'Frames of 192 samples', 5001, @NoisySample, 192, 1, 9);
+  CheckRice(Self, 'One sample', 1, @NoisySample, 4096, 0, 5);
 end;
 
 { TTestPlaybackDsd }
@@ -2412,6 +2704,7 @@ end;
 initialization
   RegisterTest(TTestPlayback);
   RegisterTest(TTestPlaybackEdges);
+  RegisterTest(TTestDeviceName);
   RegisterTest(TTestPlaybackFlac);
   RegisterTest(TTestPlaybackDsd);
   RegisterTest(TTestValidBitsRounding);

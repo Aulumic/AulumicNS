@@ -83,6 +83,9 @@ type
     FSet: Boolean;
   public
     procedure Reset;
+    // The tap was switched on at position APos: a window counts once it lies
+    // behind it, and a slice made before it never moves the mark
+    procedure StartAt(APos: LongInt);
     // AEnd: where a window would end (a slice's TapPos)
     function Allows(AEnd: LongInt): Boolean;
   end;
@@ -215,6 +218,12 @@ begin
 end;
 
 {$PUSH}{$Q-}{$R-}
+procedure TSpectrumGate.StartAt(APos: LongInt);
+begin
+  FMark := APos;
+  FSet := True;
+end;
+
 function TSpectrumGate.Allows(AEnd: LongInt): Boolean;
 begin
   if not FSet then

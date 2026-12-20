@@ -93,6 +93,9 @@ type
     Bold, Mono, Italic: Boolean;
     Optical: Integer;
     LineHeight: Single;
+    { from the top of a line to its baseline (where letters without a
+      descender end) }
+    Baseline: Single;
   end;
 
 const
@@ -231,6 +234,10 @@ function GetFont(Size: Single; Bold: Boolean = False; Mono: Boolean = False; Ita
 function UIFontFamily: string;
 function TextWidth(const S: string; F: TGfxFont): Single;
 function TextWidthW(const S: UnicodeString; F: TGfxFont): Single;
+{ a path made to fit AMaxW by leaving out folders in the middle: the first
+  part and as many of the last parts as fit, the folder's own name always
+  (a name that alone is too wide is cut at its end when drawn) }
+function FitPath(const APath: string; F: TGfxFont; AMaxW: Single): string;
 function TextHeightWrapped(const S: string; F: TGfxFont; W: Single): Single;
 function RGBA(RGB: Cardinal; A: Byte = 255): TARGB; inline;
 function WithAlpha(C: TARGB; A: Byte): TARGB; inline;
@@ -726,6 +733,8 @@ var
   Weight, Style: UINT;
   L: IDWriteTextLayout;
   M: TDWriteTextMetrics;
+  LM: TDWriteLineMetrics;
+  LN: UINT;
 begin
   if Fonts = nil then Exit(nil);            // the program is ending (GfxStopped)
   if Mono or not VariableFont then AOptical := foText;
@@ -772,8 +781,50 @@ begin
   L := MakeLayout('Hg', F, 10000, 10000, 0, 0, tfNoEllipsis);
   if (L <> nil) and (L.GetMetrics(M) = S_OK) then F.LineHeight := M.Height;
   if F.LineHeight <= 0 then F.LineHeight := Size * 1.33;
+  F.Baseline := 0;
+  if (L <> nil) and (L.GetLineMetrics(@LM, 1, LN) = S_OK) and (LN >= 1) then F.Baseline := LM.Baseline;
+  if (F.Baseline <= 0) or (F.Baseline > F.LineHeight) then F.Baseline := F.LineHeight * 0.75;
   Fonts.Add(F);
   Result := F;
+end;
+
+function FitPath(const APath: string; F: TGfxFont; AMaxW: Single): string;
+const
+  DOTS = #$E2#$80#$A6;
+var
+  Parts: array of string;
+  Head, Tail, Try_, P: string;
+  I, First, Last, K: Integer;
+begin
+  Result := APath;
+  if (F = nil) or (TextWidth(APath, F) <= AMaxW) then Exit;
+  P := ExcludeTrailingPathDelimiter(APath);
+  Parts := nil;
+  K := 1;
+  for I := 1 to Length(P) + 1 do
+    if (I > Length(P)) or (P[I] = '\') then
+    begin
+      SetLength(Parts, Length(Parts) + 1);
+      Parts[High(Parts)] := Copy(P, K, I - K);
+      K := I + 1;
+    end;
+  if Length(Parts) < 3 then Exit;
+  { the first part: a drive, or the server and share of a network path }
+  First := 0;
+  if (Parts[0] = '') and (Length(Parts) > 4) and (Parts[1] = '') then First := 3;
+  Head := '';
+  for I := 0 to First do Head := Head + Parts[I] + '\';
+  Last := High(Parts);
+  if Last <= First + 1 then Exit;
+  Tail := Parts[Last];
+  Result := Head + DOTS + '\' + Tail;
+  for I := Last - 1 downto First + 2 do
+  begin
+    Try_ := Parts[I] + '\' + Tail;
+    if TextWidth(Head + DOTS + '\' + Try_, F) > AMaxW then Break;
+    Tail := Try_;
+    Result := Head + DOTS + '\' + Tail;
+  end;
 end;
 
 function TextWidthW(const S: UnicodeString; F: TGfxFont): Single;

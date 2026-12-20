@@ -1006,6 +1006,10 @@ var
   DirFailed        : Boolean;
   CountedAsAdded   : Boolean;
   CueDir           : TCueFolder;
+  Entries          : array of TSearchRec;
+  EntryIdx         : Integer;
+  ListEnd          : Integer;
+  CueNames         : TStringList;
   CueSheet         : TCueSheet;
   CueFileIdx       : Integer;
   CueTime          : Int64;
@@ -1014,11 +1018,19 @@ var
   K                : Integer;
   Again            : Boolean;
 
-  // Records the FindNext result so a listing that stops on an I/O error
-  // (rather than ERROR_NO_MORE_FILES) can be detected after the loop
+  // The next entry of the folder's listing. After the last one it gives what
+  // ended the listing, so a listing that stopped on an I/O error (rather than
+  // ERROR_NO_MORE_FILES) can be detected after the loop
   function NextEntry: integer;
   begin
-    FindRes := FindNext(SR);
+    Inc(EntryIdx);
+    if EntryIdx < Length(Entries) then
+    begin
+      SR := Entries[EntryIdx];
+      FindRes := 0;
+    end
+    else
+      FindRes := ListEnd;
     Result  := FindRes;
   end;
 
@@ -1197,14 +1209,40 @@ begin
     end
     else if FindRes = 0 then
     begin
+      // The folder is listed once, as a whole: the entries are walked below,
+      // and the names of its cue files are known before the first music file
+      Entries := nil;
+      EntryIdx := 0;
+      try
+        repeat
+          if EntryIdx >= Length(Entries) then
+            SetLength(Entries, EntryIdx * 2 + 64);
+          Entries[EntryIdx] := SR;
+          Inc(EntryIdx);
+          ListEnd := FindNext(SR);
+        until ListEnd <> 0;
+      finally
+        SysUtils.FindClose(SR);
+      end;
+      SetLength(Entries, EntryIdx);
       // the cue sheets of this folder, read once
       if CueFilesEnabled then
       try
-        CueDir := TCueFolder.Create(CleanDir);
+        CueNames := TStringList.Create;
+        try
+          for K := 0 to High(Entries) do
+            if ((Entries[K].Attr and faDirectory) = 0) and SameText(ExtractFileExt(Entries[K].Name), '.cue') then
+              CueNames.AddObject(Entries[K].Name, TObject(PtrInt(Entries[K].Time)));
+          CueDir := TCueFolder.CreateFromList(CleanDir, CueNames);
+        finally
+          CueNames.Free;
+        end;
       except
         // without its sheets the folder is read as plain files
         CueDir := nil;
       end;
+      EntryIdx := 0;
+      SR := Entries[0];
       try
         repeat
           if Terminated then
@@ -1474,7 +1512,8 @@ begin
         if (FindRes <> 0) and (FindRes <> 18) and (not Terminated) then
           DirFailed := True;
       finally
-        SysUtils.FindClose(SR);
+        // the listing's handle was closed when the folder was listed
+        Entries := nil;
       end;
     end;
   except

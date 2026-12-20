@@ -42,7 +42,7 @@ function WriteConverterList(APaths: TStrings; out AFile: string; const AFolder: 
   list) and, when ATheme is 0 or more, in that theme mode (TAuThemeMode's
   order) with that accent: the converter then looks as Aulumic does }
 function ConverterCommandLine(const AListFile: string; ATheme: Integer = -1;
-  AAccent: Integer = 0): string;
+  AAccent: Integer = 0; AHue: Integer = -1): string;
 { Starts the converter with these files (nil or none: with an empty list).
   False with AWhy when it could not be started. }
 function StartConverter(APaths: TStrings; out AWhy: string): Boolean;
@@ -96,11 +96,17 @@ begin
   end;
 end;
 
-function ConverterCommandLine(const AListFile: string; ATheme: Integer; AAccent: Integer): string;
+function ConverterCommandLine(const AListFile: string; ATheme: Integer; AAccent: Integer;
+  AHue: Integer): string;
 begin
   Result := '"' + ConverterExePath + '"';
   if ATheme >= 0 then
+  begin
     Result := Result + Format(' --theme=%d --accent=%d', [ATheme, AAccent]);
+    { the custom accent is a hue: the converter makes the same colours from it }
+    if (AAccent = ACCENT_CUSTOM) and (AHue >= 0) and (AHue <= 359) then
+      Result := Result + Format(' --accent-hue=%d', [AHue]);
+  end;
   if AListFile <> '' then Result := Result + ' "--list-once=' + AListFile + '"';
 end;
 
@@ -126,7 +132,8 @@ begin
       Exit;
     end;
   { CreateProcessW may write into the command line: a string of its own }
-  Cmd := UTF8Decode(ConverterCommandLine(ListFile, Ord(AuTheme.ThemeMode), AuTheme.AccentIndex));
+  Cmd := UTF8Decode(ConverterCommandLine(ListFile, Ord(AuTheme.ThemeMode), AuTheme.AccentIndex,
+    AuTheme.AccentHue));
   UniqueString(Cmd);
   SI := Default(TStartupInfoW);
   SI.cb := SizeOf(SI);

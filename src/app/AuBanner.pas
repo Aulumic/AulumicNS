@@ -13,11 +13,15 @@ unit AuBanner;
            Track 1 of 8 • 4:33 / 47:17  [badge] [book] [heart]
   The main menu and Preferences buttons are in the title bar
   (TAuTitleBar.AddButton), not here.
+  With the spectrum as the meter there is no meter column; the spectrum
+  lies in the bottom row, after the track line:
+           Track 1 of 8 • 4:33 / 47:17  |||||spectrum|||||  [badge] [book] [heart]
   Everything is painted by this one control (clickable parts are hot
-  spots), so the banner never flickers; only the peak meter is an own
-  child control (it repaints up to 20 times a second).
+  spots), so the banner never flickers; only the peak meter and the
+  spectrum are own child controls (they repaint up to 20 times a second).
   When the banner is made lower (the splitter below it) the fonts shrink
-  and the rows disappear one by one. The background is a
+  and the rows disappear one by one; the spectrum gets lower with them and
+  goes when it would be too low. The background is a
   vertical gradient tinted with the main colour of the cover.
   =============================================================================}
 
@@ -44,8 +48,10 @@ type
   private
     FMeter: TAuPeakMeter;
     FSpectrum: TAuSpectrumBars;
-    FWantSpectrum: Boolean;     // the spectrum in the meter's place (when there is room)
-    FSqueezed: Boolean;         // it is wanted, but the window is too narrow: the peak meter is there
+    FWantSpectrum: Boolean;     // the spectrum in the bottom row in place of the peak meter (when there is room)
+    FSqueezed: Boolean;         // it is wanted, but the window is too narrow for it
+    FTextL, FTextR, FTextBottom: Integer;   // the text column, and the foot of its last line shown
+    FGenreOn, FPeopleOn: Boolean;           // the genre and the people line are shown (Layout)
     FCover: TGfxBitmap;
     FAmbient: TARGB;
     FPlaying: Boolean;
@@ -74,6 +80,10 @@ type
     function MinH: Integer;
     function MaxH: Integer;
     procedure Layout;
+    { the left end of the badge, booklet and heart row (the right end of the
+      source column while none is shown) }
+    function BadgeRowLeftOf: Integer;
+    function TextFoot(ATopY: Integer; R: Single; AAlbum, AGenre, APeople: Boolean): Integer;
     function HotAt(X, Y: Integer; out ArtistIdx: Integer): TBannerHot;
     procedure SetShowMeter(V: Boolean);
     function GradTop: TARGB;
@@ -110,9 +120,22 @@ type
     { the colour at the top of the banner gradient (the title bar above it) }
     function TopColor: TARGB;
     property Meter: TAuPeakMeter read FMeter;
-    { in the meter's place when ShowMeter and ShowSpectrum are on and the
-      banner is wide enough; else the peak meter is there }
+    { in the bottom row when ShowMeter and ShowSpectrum are on and the banner
+      is wide and high enough for it (else nothing is there) }
     property Spectrum: TAuSpectrumBars read FSpectrum;
+    { the font of the track line ("Track 1 of 8 ...") at the present height }
+    function MetaFont: TGfxFont;
+    { the baseline of the track line (Track n of m), where the spectrum stands }
+    function TrackLineFoot: Integer;
+    { the top of row I (0 .. 3) of the source column, drawn in AF: its
+      baseline on the baseline of line I of the text column (title, album,
+      genre, people) }
+    function SourceRowTop(I: Integer; AF: TGfxFont): Integer;
+    { the text column and the foot of its last line shown (Layout) }
+    property TextLeft: Integer read FTextL;
+    property TextRight: Integer read FTextR;
+    property TextBottom: Integer read FTextBottom;
+    property BadgeRowLeft: Integer read BadgeRowLeftOf;
     property Playing: Boolean read FPlaying write FPlaying;
     property Title: string read FTitle write FTitle;
     property Album: string read FAlbum write FAlbum;
@@ -130,8 +153,8 @@ type
     property AmbientColor: TARGB read FAmbient write FAmbient;
     property ShowMeter: Boolean read FShowMeter write SetShowMeter;
     property ShowSpectrum: Boolean read FWantSpectrum write SetWantSpectrum;
-    { the spectrum is wanted, but the banner is too narrow for it: the peak
-      meter is in its place (the menus say so) }
+    { the spectrum is wanted, but the banner is too narrow for it (the menus
+      say so) }
     property SpectrumSqueezed: Boolean read FSqueezed;
     property OnCover: TNotifyEvent read FOnCover write FOnCover;
     property OnAlbum: TNotifyEvent read FOnAlbum write FOnAlbum;
@@ -209,9 +232,11 @@ const
   InfoW = 180;        // the source information column (at least; wider when its text needs it)
   TextMinW = 160;     // what the title column keeps at the least
   MeterW = 22;        // the width of the peak meter
-  SpectrumW = 124;    // the width of the spectrum in its place: 31 bars of 4 px
-  SpectrumMinW = 93;  // 31 bars of 3 px; narrower than this it gives way to the peak meter
-  SpectrumTextW = 260; // what the title column keeps beside the spectrum
+  SpectrumBands = 61;  // sixths of an octave, thin bars, as in full screen
+  SpectrumMinW = 183;  // 61 bars of 3 px; narrower than this it is not shown
+  SpectrumMaxW = 427;  // 61 bars of 7 px at the most: thin bars also in a maximized window
+  SpectrumMinH = 14;   // lower than this it is not shown
+  SpectrumMaxH = 48;   // its height at the default banner height (when there is room)
   RolePt = 10.5;      // the roles behind a name (the names are 12 pt)
   RoleGap = 6;        // between a name and its roles
 
@@ -231,6 +256,10 @@ begin
   FSpectrum.Parent := Self;
   FSpectrum.Visible := False;
   FSpectrum.OnPaintBack := @SpectrumBack;
+  FSpectrum.RestBands := SpectrumBands;
+  FSpectrum.BarFill := 0.55;
+  { no resting marks in the banner: nothing while nothing plays }
+  FSpectrum.RestMarks := False;
   Clear;
 end;
 
@@ -434,8 +463,8 @@ var
   Step, H, TopY, BotY, CoverSz, InfoL, InfoR, TextL, TextR, X, Y, RowH, W, MoreW, DotW: Integer;
   N, LineH: Integer;
   F, FR: TGfxFont;
-  MeterOn, SpecOn: Boolean;
-  SpecW: Integer;
+  MeterOn, SpecWanted, SpecOn, SpecRoomOk: Boolean;
+  SpecL, SpecR, SpecW, SpecH, SpecMax, SpecFoot, TextBot, MetaR, BadgeL: Integer;
   H0: TBannerHot;
 
   { Lays the people out from TextL and returns how many fit; all but the
@@ -478,28 +507,11 @@ begin
   InfoR := Width - S(EdgeW);
   MeterOn := FShowMeter and (H >= MinH + Step div 2);
   TextL := FRects[bhCover].Right + S(20);
-  { the spectrum when the title column keeps SpectrumTextW beside it, else
-    the thin peak meter }
-  { SpectrumW wide, or as much less as the title column needs to keep
-    SpectrumTextW, down to SpectrumMinW }
-  SpecW := 0;
-  if MeterOn and FWantSpectrum then
-  begin
-    SpecW := InfoR - S(20) - InfoColumnW(R, InfoR - S(SpectrumMinW) - S(20), TextL) - S(12) - TextL - S(SpectrumTextW);
-    if SpecW > S(SpectrumW) then SpecW := S(SpectrumW);
-    { whole bars, nothing left over }
-    if SpecW > 0 then SpecW := FSpectrum.FitWidth(SpecW);
-  end;
-  SpecOn := MeterOn and FWantSpectrum and (SpecW > 0) and (SpecW >= FSpectrum.FitWidth(S(SpectrumMinW)));
-  FSqueezed := MeterOn and FWantSpectrum and not SpecOn;
-  FSpectrum.Visible := SpecOn;
-  FMeter.Visible := MeterOn and not SpecOn;
-  if SpecOn then
-  begin
-    FSpectrum.SetBounds(InfoR - SpecW, TopY, SpecW, BotY - TopY);
-    InfoR := InfoR - SpecW - S(20);
-  end
-  else if MeterOn then
+  { the thin peak meter at the right edge; the spectrum has no column of
+    its own (it is placed in the bottom row at the end) }
+  SpecWanted := MeterOn and FWantSpectrum;
+  FMeter.Visible := MeterOn and not SpecWanted;
+  if FMeter.Visible then
   begin
     FMeter.SetBounds(InfoR - S(MeterW), TopY, S(MeterW), BotY - TopY);
     InfoR := InfoR - S(MeterW) - S(20);
@@ -517,7 +529,7 @@ begin
     begin
       F := UIFont(FontPx(12 - (1 - R) * 3));
       W := Ceil(TextWidth(FRate, F));
-      FRects[bhRate] := Rect(InfoR - W, Y + 3 * RowH, InfoR, Y + 4 * RowH);
+      FRects[bhRate] := Rect(InfoR - W, SourceRowTop(3, F), InfoR, SourceRowTop(3, F) + RowH);
     end;
   end;
   if FPlaying and (H >= MinH + Step div 2) then
@@ -537,6 +549,23 @@ begin
       FRects[bhBadge] := Rect(X - W, BotY - S(24), X, BotY - S(4));
     end;
   end;
+  { which of the lower text lines are shown: the genre and the people line
+    go at their heights; with the spectrum in the bottom row they also make
+    room for it, the people line first, when it would be lower than
+    SpectrumMinH under them. Title and album never give way; the spectrum
+    goes with the album line's height (so it does not come back where the
+    album line has gone and left room) }
+  FGenreOn := H >= MinH + Step * 2;
+  FPeopleOn := (Length(FPeople) > 0) and (H >= MinH + Step * 3);
+  SpecRoomOk := SpecWanted and (H >= MinH + Step);
+  SpecFoot := TrackLineFoot;
+  if SpecRoomOk then
+  begin
+    if FPeopleOn and (SpecFoot - TextFoot(TopY, R, True, FGenreOn, True) - S(10) < S(SpectrumMinH)) then
+      FPeopleOn := False;
+    if FGenreOn and (not FPeopleOn) and (SpecFoot - TextFoot(TopY, R, True, True, False) - S(10) < S(SpectrumMinH)) then
+      FGenreOn := False;
+  end;
   { text column: title, album, genre, artists, meta }
   Y := TopY;
   F := UIFont(FontPx(16 - (1 - R) * 6), True);
@@ -552,13 +581,13 @@ begin
     end;
   end
   else if H >= MinH + Step then Inc(Y, Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight) + S(10));
-  if H >= MinH + Step * 2 then
+  if FGenreOn then
     Inc(Y, Ceil(UIFont(FontPx(12 - (1 - R) * 3)).LineHeight) + S(10));
   { the people line: everyone with their roles when that fits; otherwise the
     names alone, as many as fit, then "+n more" }
   N := Length(FPeople);
   FShowRoles := False;
-  if (N > 0) and (H >= MinH + Step * 3) then
+  if FPeopleOn then
   begin
     F := UIFont(FontPx(12));
     FR := RoleFont;
@@ -578,6 +607,111 @@ begin
     if FShownArtists < N then
       FRects[bhMoreArtists] := Rect(X, Y, X + Ceil(TextWidth(MoreText, F)), Y + LineH);
   end;
+  { the foot of the last text line shown (Y is the top of the people line,
+    the lines above it have their gap behind them) }
+  if FShownArtists > 0 then TextBot := Y + Ceil(UIFont(FontPx(12)).LineHeight)
+  else TextBot := Y - S(10);
+  FTextL := TextL;
+  FTextR := TextR;
+  FTextBottom := TextBot;
+  { the spectrum in the bottom row, right after the track line, before the
+    badge (or booklet, heart) and within the text column; its foot on the
+    line's baseline. Its height follows the banner's
+    (SpectrumMaxH at the default height) and the room under the text lines
+    shown; too low, or too narrow, and it is not shown }
+  SpecOn := False;
+  FSqueezed := False;
+  if SpecWanted then
+  begin
+    MetaR := TextL;
+    if (FMeta <> '') and (H >= MinH + Step div 2) then
+      MetaR := TextL + Ceil(TextWidth(FMeta, MetaFont));
+    BadgeL := BadgeRowLeft;
+    { right after the track line (a gap of 20), as wide as the room allows up
+      to SpectrumMaxW: before the badge, within the text column }
+    SpecL := MetaR + S(20);
+    SpecR := Math.Min(TextR, BadgeL - S(20));
+    SpecW := 0;
+    if SpecR - SpecL > 0 then
+      SpecW := FSpectrum.FitWidth(Math.Min(SpecR - SpecL, S(SpectrumMaxW)));
+    if SpecW < FSpectrum.FitWidth(S(SpectrumMinW)) then
+      FSqueezed := True
+    else
+    begin
+      { the height it has at the default banner height with every line
+        shown (at most SpectrumMaxH): smaller below that height in step with
+        it, so it does not grow when a line makes room; taller above it, up
+        to SpectrumMaxH }
+      SpecMax := MaxH - S(10) - (BotY - SpecFoot) - TextFoot(TopY, 1, True, True, Length(FPeople) > 0) - S(10);
+      SpecMax := Math.Max(S(SpectrumMinH), Math.Min(S(SpectrumMaxH), SpecMax));
+      if H > MaxH then SpecMax := Math.Min(S(SpectrumMaxH), SpecMax + (H - MaxH));
+      SpecH := Math.Min(SpecFoot - TextBot - S(10),
+        Round(S(SpectrumMinH) + (SpecMax - S(SpectrumMinH)) * R));
+      if SpecRoomOk and (SpecH >= S(SpectrumMinH)) then
+      begin
+        SpecOn := True;
+        FSpectrum.SetBounds(SpecL, SpecFoot - SpecH, SpecW, SpecH);
+      end;
+    end;
+  end;
+  FSpectrum.Visible := SpecOn;
+end;
+
+{ the foot of the text column's last line: title, and the album's row (also
+  without an album: Layout keeps its room), the genre and the people line
+  when asked for }
+function TNowPlayingBanner.TextFoot(ATopY: Integer; R: Single; AAlbum, AGenre, APeople: Boolean): Integer;
+begin
+  Result := ATopY + Ceil(UIFont(FontPx(16 - (1 - R) * 6), True).LineHeight);
+  if AAlbum then
+    Result := Result + S(10) + Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight);
+  if AGenre then
+    Result := Result + S(10) + Ceil(UIFont(FontPx(12 - (1 - R) * 3)).LineHeight);
+  if APeople then
+    Result := Result + S(10) + Ceil(UIFont(FontPx(12)).LineHeight);
+end;
+
+function TNowPlayingBanner.BadgeRowLeftOf: Integer;
+var
+  HB: TBannerHot;
+begin
+  Result := Width - S(EdgeW);
+  if FMeter.Visible then Result := FMeter.Left - S(20);
+  for HB in [bhBadge, bhBooklet, bhHeart] do
+    if (FRects[HB].Right > FRects[HB].Left) and (FRects[HB].Left < Result) then
+      Result := FRects[HB].Left;
+end;
+
+function TNowPlayingBanner.MetaFont: TGfxFont;
+begin
+  Result := UIFont(FontPx(10 - (1 - Ratio) * 3));
+end;
+
+function TNowPlayingBanner.SourceRowTop(I: Integer; AF: TGfxFont): Integer;
+var
+  R: Single;
+  Fs: array[0..3] of TGfxFont;
+  K, Y: Integer;
+begin
+  R := Ratio;
+  Fs[0] := UIFont(FontPx(16 - (1 - R) * 6), True);
+  Fs[1] := UIFont(FontPx(14 - (1 - R) * 4), True);
+  Fs[2] := UIFont(FontPx(12 - (1 - R) * 3));
+  Fs[3] := UIFont(FontPx(12));
+  I := EnsureRange(I, 0, 3);
+  Y := S(20);
+  for K := 0 to I - 1 do Inc(Y, Ceil(Fs[K].LineHeight) + S(10));
+  Result := Y + Round(Fs[I].Baseline) - Round(AF.Baseline);
+end;
+
+{ the track line is drawn from the top of its box, which ends at the bottom
+  row (Height - 10); under its baseline is the room for descenders }
+function TNowPlayingBanner.TrackLineFoot: Integer;
+var
+  F: TGfxFont;
+begin
+  F := MetaFont;
+  Result := Height - S(10) - Ceil(F.LineHeight) - S(2) + Round(F.Baseline);
 end;
 
 function TNowPlayingBanner.HotAt(X, Y: Integer; out ArtistIdx: Integer): TBannerHot;
@@ -609,7 +743,7 @@ var
   Step, H, TopY, BotY, TextL, TextR, InfoL, InfoR, Y, I, RowH: Integer;
   NameW, RoleDY: Integer;
   IsHot: Boolean;
-  F, FR: TGfxFont;
+  F, FR, BF: TGfxFont;
   Fg, C: TARGB;
   Rc: TRect;
   T: string;
@@ -644,8 +778,7 @@ begin
     G.StrokeRound(Rc.Left, Rc.Top, Rc.Right - Rc.Left, Rc.Bottom - Rc.Top, S(8), SF(1.5), WithAlpha(clText, 120));
   { columns }
   InfoR := Width - S(EdgeW);
-  if FSpectrum.Visible then InfoR := FSpectrum.Left - S(20)
-  else if FMeter.Visible then InfoR := FMeter.Left - S(20);
+  if FMeter.Visible then InfoR := FMeter.Left - S(20);
   TextL := FRects[bhCover].Right + S(20);
   InfoL := InfoR - InfoColumnW(R, InfoR, TextL);
   TextR := InfoL - S(12);
@@ -668,7 +801,7 @@ begin
     Inc(Y, Ceil(F.LineHeight) + S(10));
   end;
   { genre }
-  if H >= MinH + Step * 2 then
+  if FGenreOn then
   begin
     F := UIFont(FontPx(12 - (1 - R) * 3));
     G.Text(FGenre, TextL, Y, TextR - TextL, Ceil(F.LineHeight) + S(2), F, clTextDim, 0, 0);
@@ -706,7 +839,7 @@ begin
   { meta line, at the bottom of the text column }
   if (FMeta <> '') and (H >= MinH + Step div 2) then
   begin
-    F := UIFont(FontPx(10 - (1 - R) * 3));
+    F := MetaFont;
     G.Text(FMeta, TextL, BotY - Ceil(F.LineHeight) - S(2), TextR - TextL, Ceil(F.LineHeight) + S(2), F, clTextDim, 0, 0);
   end;
   { source column }
@@ -723,9 +856,12 @@ begin
     T := Rows[I];
     if T = '' then Continue;
     if (I = 0) and (FNotice = '') then
-      G.Text(T, InfoL, TopY + I * RowH, InfoR - InfoL, RowH, UIFont(FontPx(12 - (1 - R) * 3), True), clText, 2, 0)
+    begin
+      BF := UIFont(FontPx(12 - (1 - R) * 3), True);
+      G.Text(T, InfoL, SourceRowTop(I, BF), InfoR - InfoL, RowH, BF, clText, 2, 0);
+    end
     else
-      G.Text(T, InfoL, TopY + I * RowH, InfoR - InfoL, RowH, F, clTextDim, 2, 0);
+      G.Text(T, InfoL, SourceRowTop(I, F), InfoR - InfoL, RowH, F, clTextDim, 2, 0);
   end;
   Rc := FRects[bhRate];
   if Rc.Right > Rc.Left then

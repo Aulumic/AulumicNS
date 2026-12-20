@@ -113,6 +113,12 @@ type
 
     FSeekRequested    : boolean;
     FSeekPosition     : double;
+    // A seek asked for and not yet carried out: Progress shows its target,
+    // so a seek bar never goes back to the old position meanwhile.
+    // FSeekSerial counts the seeks; only the last one's end clears it.
+    FSeekShown        : boolean;
+    FSeekShownPos     : double;
+    FSeekSerial       : Cardinal;
     FPaused           : boolean;
     FTrackSwapped     : boolean;
 
@@ -280,6 +286,8 @@ type
     function  GetErrorTypeSafe: TAudioErrorType;
     function  GetFailedSampleRateSafe: Integer;
     function  GetErrorDetailSafe: string;
+    function  GetProgressShown: double;
+    procedure SeekShownDone(ASerial: Cardinal);
 
   protected
     procedure Execute; override;
@@ -292,7 +300,7 @@ type
     property ErrorMessage: string read GetErrorMessageSafe;
     property UseDoP: boolean read FConfig.UseDoP write FConfig.UseDoP;
     property ResamplePCM: boolean read FConfig.ResamplePCM write FConfig.ResamplePCM;
-    property Progress: double read FProgressCache;
+    property Progress: double read GetProgressShown;
     property Duration: double read FDurationCache;
     property InputSampleRate: integer read FInputSampleRate;
     property OutputSampleRate: integer read FOutputSampleRate;
@@ -362,6 +370,8 @@ type
     // The ACount samples of the spectrum's tap that end at AEnd (a slice's
     // TapPos), and their rate. False when they are not there
     function ReadSpectrum(AEnd: LongInt; ACount: Integer; ADest: PSingle; out ARate: Double): Boolean;
+    // where the spectrum's samples stand now (any thread)
+    function SpectrumPos: LongInt;
 
     function GetAppliedReplayGain: double;
     function GetBitDepth: integer;
@@ -772,6 +782,31 @@ begin
     // Clamp seek position to 0.0..1.0
     FSeekPosition  := EnsureRange(Percent, 0.0, 1.0);
     FSeekRequested := True;
+    FSeekShownPos  := FSeekPosition;
+    Inc(FSeekSerial);
+    FSeekShown     := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TPlayThread.GetProgressShown: double;
+begin
+  if FSeekShown then
+    Result := FSeekShownPos
+  else
+    Result := FProgressCache;
+end;
+
+// Called by the play thread once FProgressCache holds the position of the
+// seek with this serial: from now on the progress is counted again (unless
+// another seek was asked for meanwhile)
+procedure TPlayThread.SeekShownDone(ASerial: Cardinal);
+begin
+  EnterCriticalSection(FLock);
+  try
+    if FSeekSerial = ASerial then
+      FSeekShown := False;
   finally
     LeaveCriticalSection(FLock);
   end;
@@ -849,6 +884,11 @@ end;
 
 // UI thread. The window of the spectrum's samples that ends at AEnd, and the
 // rate of those samples (the tap does the wrapping arithmetic itself)
+function TPlayThread.SpectrumPos: LongInt;
+begin
+  Result := FSpecTap.WritePos;
+end;
+
 function TPlayThread.ReadSpectrum(AEnd: LongInt; ACount: Integer; ADest: PSingle; out ARate: Double): Boolean;
 begin
   ARate := FSpecTap.Rate;
@@ -3406,6 +3446,7 @@ var
   FirstOpen         : Boolean;   // True until the first successful open of this Play
   IsDeviceGone      : Boolean;
   LocalSeekPos      : double;
+  LocalSeekSerial   : Cardinal;
   ActualSeekPos     : double;
   DoSeekNow         : boolean;
   SwappedThisBuffer : boolean;
@@ -3508,6 +3549,7 @@ var
     // A seek that came too late to be carried out in the track that ended
     // is dropped with it (see Seek)
     FSeekRequested := False;
+    FSeekShown     := False;
   end;
 
   procedure CommitHardwareRateSwap;
@@ -3522,6 +3564,7 @@ var
     // (as in CommitSeamlessSwap: the open for the new rate must not take a
     // position asked for in the track that ended)
     FSeekRequested       := False;
+    FSeekShown           := False;
     FInputSampleRate     := FNextInputRate;
     FOutputSampleRate    := FNextOutputRate;
     FReplayGainDB        := FNextReplayGainDB;
@@ -4134,6 +4177,7 @@ begin
         try
           DoSeekNow      := FSeekRequested;
           LocalSeekPos   := FSeekPosition;
+          LocalSeekSerial := FSeekSerial;
           FSeekRequested := False;
         finally
           LeaveCriticalSection(FLock);
@@ -4155,6 +4199,7 @@ begin
           if FConfig.ResamplePCM then
             FOutputFramesWritten := Trunc(LocalSeekPos * FTotalFrames);
           FProgressCache := LocalSeekPos;
+          SeekShownDone(LocalSeekSerial);
         end;
 
         if not Output.GetBuffer(PData, HR) then
@@ -4232,6 +4277,7 @@ begin
             try
               DoSeekNow      := FSeekRequested;
               LocalSeekPos   := FSeekPosition;
+              LocalSeekSerial := FSeekSerial;
               FSeekRequested := False;
             finally
               LeaveCriticalSection(FLock);
@@ -4265,6 +4311,7 @@ begin
               end
               else
                 FProgressCache := LocalSeekPos;
+              SeekShownDone(LocalSeekSerial);
 
               if not Output.GetBuffer(PData, HR) then
               begin

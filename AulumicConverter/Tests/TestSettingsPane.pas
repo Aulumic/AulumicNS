@@ -218,9 +218,21 @@ begin
   ChooseStartTheme('7', 'x', Ord(tmSystem), 2, M, A);
   AssertEquals('A mode out of range: the stored one', Ord(tmSystem), M);
   AssertEquals('An accent that is no number: the stored one', 2, A);
-  ChooseStartTheme('', '', 9, AccentCount, M, A);
+  ChooseStartTheme('', '', 9, AccentKinds, M, A);
   AssertEquals('Nothing valid: dark', Ord(tmDark), M);
   AssertEquals('Nothing valid: the first accent', 0, A);
+  ChooseStartTheme('0', '6', Ord(tmDark), 0, M, A);
+  AssertEquals('The accent of Windows', ACCENT_WINDOWS, A);
+  ChooseStartTheme('0', '7', Ord(tmDark), 0, M, A);
+  AssertEquals('The custom accent', ACCENT_CUSTOM, A);
+  ChooseStartTheme('0', '8', Ord(tmDark), 7, M, A);
+  AssertEquals('A kind that is none: the stored one', ACCENT_CUSTOM, A);
+  { the custom accent's hue }
+  AssertEquals('Aulumic''s hue', 212, ChooseStartHue('212', 40));
+  AssertEquals('Started by hand: the stored hue', 40, ChooseStartHue('', 40));
+  AssertEquals('Out of range: the stored one', 40, ChooseStartHue('360', 40));
+  AssertEquals('No number: the stored one', 0, ChooseStartHue('x', 0));
+  AssertEquals('Neither: none', -1, ChooseStartHue('-5', 999));
   ChooseStartTheme('0', '', Ord(tmLight), 2, M, A);
   AssertEquals('A mode without an accent', Ord(tmDark), M);
   AssertEquals('keeps the stored accent', 2, A);

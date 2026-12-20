@@ -296,7 +296,7 @@ begin
   BtnTone := Btn(icEqualizer, 'EQ (Ctrl+T)');
   BtnToneMenu := Btn(icChevronDown, SoundHintText(False, False, False, ''), 12);
   BtnVolume := Btn(icVolume2, 'Volume (Ctrl+Up / Ctrl+Down, Ctrl+M mute)');
-  LblVolPct := Lbl('100%', 10.5, 1);
+  LblVolPct := Lbl('100%', 10.5, 2);
   { tab order as the bar reads: the seek bar above, then the transport
     buttons, then the right group }
   Seek.TabOrder := 0;
@@ -327,7 +327,7 @@ end;
 
 procedure TTransportBar.LayoutButtons;
 var
-  SeekH, RowTop, RowH, CX, X, W, BW, Gap, RightX: Integer;
+  SeekH, RowTop, RowH, CX, X, W, BW, Gap, RightX, BtnTop, PctW: Integer;
 begin
   if BtnPlay = nil then Exit;
   SeekH := S(26);
@@ -349,18 +349,27 @@ begin
   BtnNext.SetBounds(X, RowTop + (RowH - BW) div 2, BW, BW); Inc(X, BW + Gap);
   BtnJump.SetBounds(X, RowTop + (RowH - BW) div 2, BW, BW); Inc(X, BW + Gap);
   BtnRepeat.SetBounds(X, RowTop + (RowH - BW) div 2, BW, BW);
-  { right group: device, tone, volume (with the percent below) }
+  { right group, from the right edge: the percent (its right edge on the
+    time's above), the speaker right next to it, the EQ button with its
+    arrow, the device - all on the line of the transport buttons. The
+    percent's width is that of its widest text, so the speaker does not
+    move when the volume changes; the EQ and speaker buttons are narrower
+    than high (a smaller hover circle) so their icons sit close to their
+    neighbours }
   RightX := Width - S(20);
-  BtnVolume.SetBounds(RightX - BW, RowTop + (RowH - BW) div 2 - S(7), BW, BW);
-  LblVolPct.SetBounds(BtnVolume.Left - S(8), BtnVolume.Top + BW - S(4), BW + S(16), S(16));
-  BtnToneMenu.SetBounds(BtnVolume.Left - S(8) - S(18), RowTop + (RowH - BW) div 2, S(18), BW);
-  BtnTone.SetBounds(BtnToneMenu.Left - BW, RowTop + (RowH - BW) div 2, BW, BW);
-  W := Math.Min(BtnDevice.PreferredWidth, S(260));
-  { never into the transport buttons }
-  W := Math.Min(W, BtnTone.Left - S(10) - (BtnRepeat.Left + BW + S(24)));
+  BtnTop := RowTop + (RowH - BW) div 2;
+  PctW := Ceil(Math.Max(TextWidth('100%', LblVolPct.Font),
+    Math.Max(TextWidth('Fixed', LblVolPct.Font), TextWidth('Mute', LblVolPct.Font)))) + S(1);
+  LblVolPct.SetBounds(RightX - PctW, BtnTop + (BW - S(18)) div 2, PctW, S(18));
+  BtnVolume.SetBounds(LblVolPct.Left - S(28), BtnTop, S(28), BW);
+  BtnToneMenu.SetBounds(BtnVolume.Left - S(16) - S(14), BtnTop, S(14), BW);
+  BtnTone.SetBounds(BtnToneMenu.Left - S(32), BtnTop, S(32), BW);
+  { as wide as the device's name needs, but never into the transport buttons }
+  W := BtnDevice.PreferredWidth;
+  W := Math.Min(W, BtnTone.Left - S(14) - (BtnRepeat.Left + BW + S(24)));
   BtnDevice.Visible := W > S(60);
   if BtnDevice.Visible then
-    BtnDevice.SetBounds(BtnTone.Left - S(10) - W, RowTop + (RowH - S(34)) div 2, W, S(34));
+    BtnDevice.SetBounds(BtnTone.Left - S(14) - W, RowTop + (RowH - S(34)) div 2, W, S(34));
 end;
 
 procedure TTransportBar.SetPlaying(V: Boolean);

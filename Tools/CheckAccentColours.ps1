@@ -15,9 +15,17 @@
   (coordinate descent, a minute or two). The palette of 2026-11-11 started
   from its result (a little more chroma for Blue, Peach, Rose).
 
-  Usage: & .\Tools\CheckAccentColours.ps1 [-Mode opt]
+  -Mode hues -File <list> checks the accents made from a hue (the custom
+  accent; AuTheme.AccentForHue). The list comes from the test program: set
+  the environment variable AULUMIC_WRITE_ACCENTS to a file name and run
+  --suite=TTestThemeColours; it holds "dark|light <hue> <rrggbb>" for every
+  degree. Printed per theme: the weakest contrast on the background, and the
+  hues at which the accent comes closest to the colours of a good and of a
+  changed state (clGood, clWarn), for normal sight and each deficiency.
+
+  Usage: & .\Tools\CheckAccentColours.ps1 [-Mode opt | -Mode hues -File <list>]
 #>
-param([string]$Mode = 'eval')
+param([string]$Mode = 'eval', [string]$File = '')
 
 function Lin([double]$c) { $c = $c / 255.0; if ($c -le 0.04045) { $c / 12.92 } else { [math]::Pow(($c + 0.055) / 1.055, 2.4) } }
 function Gam([double]$c) { if ($c -le 0) { return 0 }; if ($c -ge 1) { return 255 }; if ($c -le 0.0031308) { $v = 12.92 * $c } else { $v = 1.055 * [math]::Pow($c, 1 / 2.4) - 0.055 }; [math]::Round($v * 255) }
@@ -134,6 +142,33 @@ if ($Mode -eq 'eval') {
       }
       "  {0,-8} {1}  {2:P0} accent  on the field {3:N2}  text on it {4:N1}" -f $names[$i], (Hex $sel), $m, (Contrast $sel $bg), (Contrast $tx $sel)
     }
+  }
+}
+
+if ($Mode -eq 'hues') {
+  if (-not (Test-Path -LiteralPath $File)) { throw "No list: $File" }
+  $src = Get-Content (Join-Path $PSScriptRoot '..\src\gui\AuTheme.pas') -Raw
+  $goods = [regex]::Matches($src, 'clGood := \$FF([0-9A-Fa-f]{6})') | ForEach-Object { ,(HexRgb $_.Groups[1].Value) }
+  $warns = [regex]::Matches($src, 'clWarn := \$FF([0-9A-Fa-f]{6})') | ForEach-Object { ,(HexRgb $_.Groups[1].Value) }
+  $rows = [IO.File]::ReadAllLines($File) | Where-Object { $_ -match '^(dark|light) (\d+) ([0-9A-Fa-f]{6})$' } |
+    ForEach-Object { $p = $_ -split ' '; @{ theme = $p[0]; hue = [int]$p[1]; rgb = (HexRgb $p[2]) } }
+  $n = 0
+  foreach ($th in @(@('dark', @(17,19,23)), @('light', @(250,250,251)))) {
+    $mine = @($rows | Where-Object { $_.theme -eq $th[0] })
+    "--- $($th[0]) theme: $($mine.Count) hues"
+    $least = 99; $at = -1
+    foreach ($r in $mine) { $c = Contrast $r.rgb $th[1]; if ($c -lt $least) { $least = $c; $at = $r.hue } }
+    "  weakest contrast on the background {0:N2} (hue {1})" -f $least, $at
+    foreach ($st in @(@('good', $goods[$n]), @('changed', $warns[$n]))) {
+      $line = "  closest to the colour of a {0,-8}" -f $st[0]
+      foreach ($k in 'normal','protan','deutan','tritan') {
+        $ref = Sim $st[1] $k; $min = 999; $hue = -1
+        foreach ($r in $mine) { $d = DE2000 (Sim $r.rgb $k) $ref; if ($d -lt $min) { $min = $d; $hue = $r.hue } }
+        $line += "  {0} {1,5:N1} (hue {2})" -f $k, $min, $hue
+      }
+      $line
+    }
+    $n++
   }
 }
 

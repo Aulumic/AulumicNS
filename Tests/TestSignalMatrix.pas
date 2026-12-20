@@ -34,7 +34,7 @@ uses
 
 type
   TMatrixFile = (mfWav1644, mfWav2448, mfWav2496, mfFlac1644, mfFlac2444, mfFlac51, mfDsf64, mfDff64, mfWavRg,
-    mfWavRgHeld, mfWavRgPart, mfWavMono);
+    mfWavRgHeld, mfWavRgPart, mfWavMono, mfAiff, mfAlac, mfMp3, mfAac, mfCue);
 
   TMatrixRow = record
     Name: string;
@@ -47,6 +47,9 @@ type
     ToDsd: Integer;           // > 0: PCM is converted to DSD at this multiple of 44.1 kHz
     ReplayGain: Boolean;      // ReplayGain on (Track)
     Eq: Integer;              // the equalizer: 0 off, 1 on with a profile, 2 on with a profile that does nothing, 3 a profile with crossfeed, 4 crossfeed alone
+    Tone: Boolean;            // the 5-band EQ on, its bass raised
+    Headroom: Boolean;        // automatic headroom
+    DevBits: Integer;         // the device's bit depth (0: 32)
   end;
 
   TTestSignalMatrix = class(TPlaybackTestBase)
@@ -58,6 +61,8 @@ type
     procedure AddRow(const AName: string; AKind: TMatrixFile; AUseDoP, AResample: Boolean;
       ATarget44, ATarget48, AVolume: Integer; AVolumeFixed: Boolean; AToDsd: Integer = 0; AReplayGain: Boolean = False;
       AEq: Integer = 0);
+    procedure AddMore(const AName: string; AKind: TMatrixFile; AResample: Boolean; ATone, AHeadroom: Boolean;
+      ADevBits: Integer; AVolume: Integer = 1000);
     function Describe(const ARow: TMatrixRow): string;
     function ExpectedFile: string;
   published
@@ -69,14 +74,70 @@ type
 implementation
 
 uses
-  Math, uAppConsts, TestHelpers, ALMetadata, AuSignalPath, uSignalText, uSettingsManager, AuParamEq, uOSUtils;
+  Math, base64, uAppConsts, TestHelpers, ALMetadata, AuSignalPath, uSignalText, uSettingsManager, AuParamEq, uOSUtils,
+  AuAudioTypes;
 
 const
   FILE_NAMES: array[TMatrixFile] of string = ('wav 16/44.1', 'wav 24/48', 'wav 24/96', 'flac 16/44.1',
     'flac 24/44.1', 'flac 5.1 16/44.1', 'dsf DSD64', 'dff DSD64', 'wav 16/44.1 tagged -6.02 dB',
     'wav 16/44.1 tagged +1.85 dB with its peak at full scale', 'wav 16/44.1 tagged +3.00 dB with its peak at 0.8',
-    'wav 16/44.1 mono');
+    'wav 16/44.1 mono', 'aiff 16/44.1', 'apple lossless 16/44.1', 'mp3', 'aac in m4a', 'track 2 of a cue sheet (wav 16/44.1)');
   STATE_NAMES: array[TAuStageState] of string = ('-', 'unchanged', 'CHANGED');
+
+{$I AlacFixtures.inc}
+{$I Mp3Fixtures.inc}
+{$I AacFixtures.inc}
+
+function BytesOfText(const S: AnsiString): TBytes;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  if S <> '' then Move(S[1], Result[0], Length(S));
+end;
+
+{ an AIFF file, 16 bit stereo at 44.1 kHz: a sine below full scale }
+procedure WriteSineAiff(const APath: string; AFrames: Integer);
+const
+  RATE_44100: array[0..9] of Byte = ($40, $0E, $AC, $44, 0, 0, 0, 0, 0, 0);   // 80-bit extended
+var
+  B: TBytes;
+  N, V, P, DataLen: Integer;
+
+  procedure BE32(AValue: Cardinal);
+  begin
+    B[P] := Byte(AValue shr 24); B[P + 1] := Byte(AValue shr 16); B[P + 2] := Byte(AValue shr 8); B[P + 3] := Byte(AValue);
+    Inc(P, 4);
+  end;
+
+  procedure BE16(AValue: Word);
+  begin
+    B[P] := Byte(AValue shr 8); B[P + 1] := Byte(AValue);
+    Inc(P, 2);
+  end;
+
+  procedure Tag(const AName: AnsiString);
+  begin
+    Move(AName[1], B[P], 4);
+    Inc(P, 4);
+  end;
+
+begin
+  DataLen := AFrames * 4;
+  B := nil;
+  SetLength(B, 12 + 26 + 16 + DataLen);
+  P := 0;
+  Tag('FORM'); BE32(Length(B) - 8); Tag('AIFF');
+  Tag('COMM'); BE32(18); BE16(2); BE32(AFrames); BE16(16);
+  Move(RATE_44100[0], B[P], 10); Inc(P, 10);
+  Tag('SSND'); BE32(DataLen + 8); BE32(0); BE32(0);
+  for N := 0 to AFrames - 1 do
+  begin
+    V := Round(0.5 * Sin(2.0 * Pi * 997 * N / 44100) * 32767.0);
+    BE16(Word(SmallInt(V)));
+    BE16(Word(SmallInt(-V)));
+  end;
+  WriteFileBytes(APath, B);
+end;
 
 { a WAV file of one channel, 16 bit at 44.1 kHz: a sine below full scale }
 procedure WriteMonoWav(const APath: string; AFrames: Integer);
@@ -132,6 +193,22 @@ begin
   WritePatternWav(FFiles[mfWavRgPart], 30000, 44100, 0, 16);
   AddWavId3Tag(FFiles[mfWavRgPart], ['TXXX', 'REPLAYGAIN_TRACK_GAIN'#0'+3.00 dB',
     'TXXX', 'REPLAYGAIN_TRACK_PEAK'#0'0.800000']);
+  FFiles[mfAiff] := FDir + 'a1644.aiff';
+  WriteSineAiff(FFiles[mfAiff], 30000);
+  FFiles[mfAlac] := FDir + 'alac.m4a';
+  WriteFileBytes(FFiles[mfAlac], BytesOfText(DecodeStringBase64(ALAC_FIX16_B64)));
+  FFiles[mfMp3] := FDir + 'a.mp3';
+  WriteFileBytes(FFiles[mfMp3], BytesOfText(DecodeStringBase64(MP3_FIXA_B64)));
+  FFiles[mfAac] := FDir + 'aac.m4a';
+  WriteFileBytes(FFiles[mfAac], BytesOfText(DecodeStringBase64(AAC_FIXA_B64)));
+  { an album in one file with its cue sheet: the second of its two tracks }
+  ForceDirectories(FDir + 'cue');
+  WritePatternWav(FDir + 'cue' + PathDelim + 'album.wav', 3 * 44100, 44100, 0, 16);
+  WriteFileBytes(FDir + 'cue' + PathDelim + 'album.cue', BytesOfText(
+    'PERFORMER "The Example Quartet"'#13#10'TITLE "First Light"'#13#10'FILE "album.wav" WAVE'#13#10 +
+    '  TRACK 01 AUDIO'#13#10'    TITLE "Morning"'#13#10'    INDEX 01 00:00:00'#13#10 +
+    '  TRACK 02 AUDIO'#13#10'    TITLE "Noon"'#13#10'    INDEX 01 00:01:00'#13#10));
+  FFiles[mfCue] := CueTrackPath(FDir + 'cue' + PathDelim + 'album.wav', 2);
 end;
 
 procedure TTestSignalMatrix.AddRow(const AName: string; AKind: TMatrixFile; AUseDoP, AResample: Boolean;
@@ -152,6 +229,21 @@ begin
   FRows[N].ToDsd := AToDsd;
   FRows[N].ReplayGain := AReplayGain;
   FRows[N].Eq := AEq;
+end;
+
+{ a row of the later kinds: at full volume unless said, no DSD target, no
+  ReplayGain, no parametric equalizer }
+procedure TTestSignalMatrix.AddMore(const AName: string; AKind: TMatrixFile; AResample: Boolean; ATone, AHeadroom: Boolean;
+  ADevBits: Integer; AVolume: Integer);
+var
+  N: Integer;
+begin
+  if AResample then AddRow(AName, AKind, False, True, 176400, 192000, AVolume, False)
+  else AddRow(AName, AKind, False, False, 0, 0, AVolume, False);
+  N := High(FRows);
+  FRows[N].Tone := ATone;
+  FRows[N].Headroom := AHeadroom;
+  FRows[N].DevBits := ADevBits;
 end;
 
 procedure TTestSignalMatrix.MakeRows;
@@ -240,6 +332,30 @@ begin
     0, 0, 1000, False, 0, False, 4);
   AddRow(FILE_NAMES[mfWavMono] + ', equalizer with crossfeed, ' + VOL_NAMES[0] + ', resampling off', mfWavMono, False,
     False, 0, 0, 1000, False, 0, False, 3);
+  { the other kinds of file: as they are, and resampled }
+  for K := mfAiff to mfAac do
+  begin
+    AddMore(FILE_NAMES[K] + ', volume 100 %, resampling off', K, False, False, False, 0);
+    AddMore(FILE_NAMES[K] + ', volume 100 %, resampled to 176.4 / 192 kHz', K, True, False, False, 0);
+  end;
+  AddMore(FILE_NAMES[mfCue] + ', volume 100 %, resampling off', mfCue, False, False, False, 0);
+  { the 5-band EQ with its bass raised }
+  AddMore(FILE_NAMES[mfWav1644] + ', 5-band EQ on, volume 100 %, resampling off', mfWav1644, False, True, False, 0);
+  AddMore(FILE_NAMES[mfWav1644] + ', 5-band EQ on, volume 100 %, resampled to 176.4 / 192 kHz', mfWav1644, True, True, False, 0);
+  { automatic headroom: alone it leaves the samples, with the 5-band EQ it is at work }
+  AddMore(FILE_NAMES[mfWav1644] + ', automatic headroom, volume 100 %, resampling off', mfWav1644, False, False, True, 0);
+  AddMore(FILE_NAMES[mfWav1644] + ', automatic headroom, volume 50 %, resampling off', mfWav1644, False, False, True, 0, 500);
+  AddMore(FILE_NAMES[mfWav1644] + ', automatic headroom, 5-band EQ on, volume 100 %, resampling off', mfWav1644, False, True, True, 0);
+  AddMore(FILE_NAMES[mfWav1644] + ', automatic headroom, volume 100 %, resampled to 176.4 / 192 kHz', mfWav1644, True, False, True, 0);
+  { a device of 16 and of 24 bit }
+  AddMore(FILE_NAMES[mfWav1644] + ', 16 bit device, volume 100 %, resampling off', mfWav1644, False, False, False, 16);
+  AddMore(FILE_NAMES[mfWav2448] + ', 16 bit device, volume 100 %, resampling off', mfWav2448, False, False, False, 16);
+  AddMore(FILE_NAMES[mfWav1644] + ', 16 bit device, volume 50 %, resampling off', mfWav1644, False, False, False, 16, 500);
+  AddMore(FILE_NAMES[mfWav1644] + ', 16 bit device, volume 100 %, resampled to 176.4 / 192 kHz', mfWav1644, True, False, False, 16);
+  AddMore(FILE_NAMES[mfWav1644] + ', 24 bit device, volume 100 %, resampling off', mfWav1644, False, False, False, 24);
+  AddMore(FILE_NAMES[mfWav2448] + ', 24 bit device, volume 100 %, resampling off', mfWav2448, False, False, False, 24);
+  AddMore(FILE_NAMES[mfWav2448] + ', 24 bit device, volume 50 %, resampling off', mfWav2448, False, False, False, 24, 500);
+  AddMore(FILE_NAMES[mfWav1644] + ', 24 bit device, volume 100 %, resampled to 176.4 / 192 kHz', mfWav1644, True, False, False, 24);
 end;
 
 { plays the row until two buffers are out and writes down what the program
@@ -264,7 +380,9 @@ begin
   C.BufferMs := 50;
   C.StartVolume := ARow.Volume;
   C.DisableVolume := ARow.VolumeFixed;
-  C.ToneDirect := True;
+  C.ToneDirect := not ARow.Tone;
+  if ARow.Tone then C.ToneBassDB := 3;
+  C.AutoHeadroom := ARow.Headroom;
   C.ToneBassHz := 100;
   C.ToneMidHz := 1000;
   C.ToneTrebleHz := 10000;
@@ -304,6 +422,7 @@ begin
     if ARow.Target48 > 0 then C.RateMaps[7 + I].OutRate := ARow.Target48 else C.RateMaps[7 + I].OutRate := R48[I];
   end;
   Restart;
+  if ARow.DevBits > 0 then FRecorder.SetDeviceBits(ARow.DevBits, ARow.DevBits);
   FRecorder.HoldAfterBuffers(2);
   FThread := TPlayThread.Create(C);
   FThread.OutputFactory := @FRecorder.CreateOutput;

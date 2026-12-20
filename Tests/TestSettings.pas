@@ -33,7 +33,7 @@ interface
 
 uses
   Classes, SysUtils, IniFiles, Forms, fpcunit, testregistry, uSettingsManager, uTonePresets, uEqStore, uLibraryManager, AuForms,
-  AuPrefs, TestHelpers;
+  AuPrefs, AuTheme, TestHelpers;
 
 type
   TTestLastFmKeyFile = class(TTestCase)
@@ -74,6 +74,7 @@ type
     procedure TheSilenceAtANewRateIsStoredAndChecked;
     procedure TheSecondLanguageIsStoredAndChecked;
     procedure TheSoundChoicesAreStoredAndChecked;
+    procedure TheAccentAndItsHueAreStoredAndChecked;
   end;
 
   { Scan now in Preferences > Library applies the folder list at once: a
@@ -110,6 +111,8 @@ type
   TTestPrefsTabs = class(TTestCase)
   private
     FKept: TAppSettingsData;
+    FMode: TAuThemeMode;
+    FAccent, FHue: Integer;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -120,6 +123,9 @@ type
     procedure ALinkToATabShowsThatTab;
     procedure TheTabsShownAreRememberedWhileTheProgramRuns;
     procedure TheDialogCanBeMadeWithATabShown;
+    procedure TheCustomColourRowIsThereOnlyForCustom;
+    procedure TheCustomColourIsStoredWithOk;
+    procedure DraggingTheColourPaintsAtAPaceAndWithoutAFade;
   end;
   TTestWindowFit = class(TTestCase)
   private
@@ -784,6 +790,71 @@ end;
 
 { The second language of artist texts: automatic without a file, written,
   a value that is no choice becomes automatic again, read back after a restart }
+procedure TTestSettingsStore.TheAccentAndItsHueAreStoredAndChecked;
+var
+  S: TAppSettings;
+  Ini: TMemIniFile;
+  F: string;
+begin
+  F := FDir + 'AulumicNS.ini';
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertEquals('Blue without a file', 0, S.Data.Accent);
+    AssertEquals('No hue picked without a file', -1, S.Data.AccentHue);
+    S.Data.Accent := 7;
+    S.Data.AccentHue := 212;
+    AssertTrue(S.SaveValues);
+  finally
+    S.Free;
+  end;
+  Ini := TMemIniFile.Create(F);
+  try
+    AssertEquals('Written', 7, Ini.ReadInteger('UI', 'Accent', -9));
+    AssertEquals('Written', 212, Ini.ReadInteger('UI', 'AccentHue', -9));
+  finally
+    Ini.Free;
+  end;
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertEquals('Read back: Custom', 7, S.Data.Accent);
+    AssertEquals('Read back: its hue', 212, S.Data.AccentHue);
+    S.Data.Accent := 6;
+    AssertTrue(S.SaveValues);
+  finally
+    S.Free;
+  end;
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertEquals('Read back: the accent of Windows', 6, S.Data.Accent);
+  finally
+    S.Free;
+  end;
+  Ini := TMemIniFile.Create(F);
+  try
+    Ini.WriteInteger('UI', 'Accent', 12);
+    Ini.WriteInteger('UI', 'AccentHue', 400);
+    Ini.UpdateFile;
+  finally
+    Ini.Free;
+  end;
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertTrue('An accent out of range is brought into it', (S.Data.Accent >= 0) and (S.Data.Accent <= 7));
+    AssertEquals('A hue out of range: the highest', 359, S.Data.AccentHue);
+    S.Data.AccentHue := -40;
+    S.Data.Accent := -3;
+    AssertTrue(S.SaveValues);
+    AssertEquals('Checked before it is written', -1, S.Data.AccentHue);
+    AssertEquals('Checked before it is written', 0, S.Data.Accent);
+  finally
+    S.Free;
+  end;
+end;
+
 procedure TTestSettingsStore.TheSecondLanguageIsStoredAndChecked;
 var
   S: TAppSettings;
@@ -1344,11 +1415,131 @@ procedure TTestPrefsTabs.SetUp;
 begin
   FKept := AppSettings.Data;
   AppSettings.Data.PrefsTabs := '';
+  FMode := ThemeMode;
+  FAccent := AccentIndex;
+  FHue := AccentHue;
 end;
 
 procedure TTestPrefsTabs.TearDown;
 begin
   AppSettings.Data := FKept;
+  AccentHue := FHue;
+  SetTheme(FMode, FAccent);
+end;
+
+procedure TTestPrefsTabs.TheCustomColourRowIsThereOnlyForCustom;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  TopWithout, TopWith, Top: Integer;
+begin
+  SetTheme(tmDark, 0);
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    AssertFalse('Blue: no row of the custom colour', PrefsHueRowShown(F, TopWithout));
+    PrefsPickAccent(F, ACCENT_WINDOWS);
+    AssertFalse('The accent of Windows: none either', PrefsHueRowShown(F, Top));
+    AssertEquals('The rows under it stay', TopWithout, Top);
+    PrefsPickAccent(F, ACCENT_CUSTOM);
+    AssertTrue('Custom: the row is there', PrefsHueRowShown(F, TopWith));
+    AssertTrue('The rows under it make room', TopWith > TopWithout);
+    AssertEquals('The custom accent is in use', ACCENT_CUSTOM, AccentIndex);
+    PrefsPickAccent(F, 4);
+    AssertFalse('Rose: gone again', PrefsHueRowShown(F, Top));
+    AssertEquals('The rows under it are back in their place', TopWithout, Top);
+    PrefsPickAccent(F, ACCENT_CUSTOM);
+    PrefsPickAccent(F, ACCENT_CUSTOM);
+    AssertTrue(PrefsHueRowShown(F, Top));
+    AssertEquals('Chosen twice: moved once', TopWith, Top);
+  finally
+    F.Free;
+    Folders.Free;
+  end;
+  { opened with Custom chosen: the row is there from the start }
+  AccentHue := 200;
+  SetTheme(tmDark, ACCENT_CUSTOM);
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    AssertTrue('Opened with Custom', PrefsHueRowShown(F, Top));
+    AssertEquals('In the same place', TopWith, Top);
+  finally
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+var
+  FadeCount: Integer = 0;
+
+procedure CountFade;
+begin
+  Inc(FadeCount);
+end;
+
+procedure TTestPrefsTabs.DraggingTheColourPaintsAtAPaceAndWithoutAFade;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  KeptFade: TProcedure;
+begin
+  AccentHue := 40;
+  SetTheme(tmDark, ACCENT_CUSTOM);
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  KeptFade := OnThemeChanging;
+  OnThemeChanging := @CountFade;
+  FadeCount := 0;
+  try
+    PrefsDragHue(F, 100);
+    AssertEquals('The first step is put to work at once', Int64(AccentForHue(100, True)), Int64(clAccent));
+    PrefsDragHue(F, 120);
+    PrefsDragHue(F, 140);
+    AssertEquals('The steps that follow wait for the timer', Int64(AccentForHue(100, True)), Int64(clAccent));
+    AssertEquals('The hue itself follows the slider at once', 140, AccentHue);
+    PrefsHueTick(F);
+    AssertEquals('The timer puts the last one to work', Int64(AccentForHue(140, True)), Int64(clAccent));
+    PrefsHueTick(F);
+    AssertEquals('Nothing new: nothing changes', Int64(AccentForHue(140, True)), Int64(clAccent));
+    PrefsDragHue(F, 200);
+    AssertEquals('After a pause the first step is at once again', Int64(AccentForHue(200, True)), Int64(clAccent));
+    AssertEquals('No fade while the slider moves', 0, FadeCount);
+    PrefsPickAccent(F, 1);
+    AssertEquals('A click on a circle fades as before', 1, FadeCount);
+  finally
+    OnThemeChanging := KeptFade;
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+procedure TTestPrefsTabs.TheCustomColourIsStoredWithOk;
+var
+  Folders: TStringList;
+  F: TAuForm;
+begin
+  SetTheme(tmDark, 2);
+  AccentHue := -1;
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    PrefsPickAccent(F, ACCENT_CUSTOM);
+    AssertEquals('Custom starts at the hue of Yellow', AccentHueOf(AccentColourOf(2, True)), AccentHue);
+    PrefsSlideHue(F, 140);
+    AssertEquals('The slider sets the hue', 140, AccentHue);
+    AssertEquals('The accent follows it', Int64(AccentForHue(140, True)), Int64(clAccent));
+    PrefsStoreValues(F);
+    AssertEquals('OK stores the kind', ACCENT_CUSTOM, AppSettings.Data.Accent);
+    AssertEquals('and the hue', 140, AppSettings.Data.AccentHue);
+    PrefsPickAccent(F, ACCENT_WINDOWS);
+    PrefsStoreValues(F);
+    AssertEquals('The accent of Windows is stored', ACCENT_WINDOWS, AppSettings.Data.Accent);
+    AssertEquals('The hue stays for the next time', 140, AppSettings.Data.AccentHue);
+  finally
+    F.Free;
+    Folders.Free;
+  end;
 end;
 
 const

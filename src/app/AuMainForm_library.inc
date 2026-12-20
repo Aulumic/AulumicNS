@@ -456,6 +456,10 @@ begin
   It.Enabled := (Node <> nil) and not IsRoot;
   It := Sub.Add('Check tag consistency...', @MnCheckTags, icDocument);
   It.Enabled := Node <> nil;
+  { a root of the tree holds no tracks itself: the whole library is Main
+    menu > Tools }
+  It := Sub.Add('Check files...', @MnCheckFiles, icSearch);
+  It.Enabled := (Node <> nil) and not IsRoot;
   if ConverterAvailable then
   begin
     It := Sub.Add('Convert to another format...', @MnLibConvert, icExport);
@@ -545,6 +549,7 @@ begin
   Sub := FCtxMenu.AddSub('Tools', icSliders);
   Sub.Add('Calculate ReplayGain...', @MnLibReplayGain, icWave);
   Sub.Add('Check tag consistency...', @MnCheckTags, icDocument);
+  Sub.Add('Check files...', @MnCheckFiles, icSearch);
   if ConverterAvailable then Sub.Add('Convert to another format...', @MnLibConvert, icExport);
   FCtxMenu.AddSeparator;
   AddSizeLine(FCtxMenu, False);

@@ -89,6 +89,8 @@ type
   protected
     procedure Execute; override;
   public
+    // when the service first saw this read failed (0: not seen yet)
+    FailedAt: QWord;
     constructor Create(const AFileName: string; ACols: Integer = WAVE_COLS);
     // only once the thread has finished: the shape goes with it
     destructor Destroy; override;
@@ -101,8 +103,12 @@ type
   private
     FJobs: TList;       // TWaveformThread of the two tracks wanted
     FRetired: TList;    // told to stop, freed once they have
+    FRetried: TStringList;  // wanted files whose failed read was done once more
+    FDropAt: QWord;     // when the shapes go after nothing is wanted (0: not waiting)
+    FReads: Integer;
     FCurrent, FNext: string;
     FCols: Integer;
+    procedure ApplyWant(const ACurrent, ANext: string);
     function JobOf(const APath: string): TWaveformThread;
     function Wanted(const APath: string): Boolean;
     function AnyWorking: Boolean;
@@ -110,6 +116,10 @@ type
     procedure Reap;
   public
     constructor Create(ACols: Integer = WAVE_COLS);
+    // files being read at this moment: never more than one
+    function Reading: Integer;
+    // reads begun since the service was made
+    property ReadsStarted: Integer read FReads;
     // Waits a moment for its threads; one that is still inside a read of a
     // drive that does not answer is left behind
     destructor Destroy; override;
@@ -130,6 +140,16 @@ var
   // Is AFile (a real file, never a cue track's path) wanted by something
   // that must replace it? nil: never
   WaveformFileBusy: TWaveBusyFunc = nil;
+  // the service's clock in milliseconds (a test sets its own)
+  WaveformClock: function: QWord = nil;
+
+const
+  // Nothing wanted (a stop): the shapes stay this long, so a play that
+  // follows at once finds them and reads no file again
+  WAVE_KEEP_MS = 2000;
+  // a read that failed is done once more after this long: the file may have
+  // been held by another program for a moment
+  WAVE_RETRY_MS = 5000;
 
 // Fills W from its file. Never raises: a file that cannot be read gives
 // wsFailed. AStop (may be nil) is asked between blocks.
@@ -247,6 +267,7 @@ function OpenPcm(const APath: string): TAudioSource;
 var
   Sheet: TCueSheet;
   FileIdx, TrackIdx: Integer;
+  Inner: TAudioSource;
 begin
   FileIdx := -1;
   TrackIdx := -1;
@@ -259,8 +280,14 @@ begin
       or (Result.GetChannels < 1) or not (Result.GetBitsPerSample in [16, 24, 32]) then
       FreeAndNil(Result)
     else if TrackIdx >= 0 then
-      Result := TCueWindowSource.Create(Result, Sheet.Files[FileIdx].Tracks[TrackIdx].StartFrames,
+    begin
+      // the window owns the file's source from its first statement on, and
+      // frees it when its own making fails: nothing is left here to free
+      Inner := Result;
+      Result := nil;
+      Result := TCueWindowSource.Create(Inner, Sheet.Files[FileIdx].Tracks[TrackIdx].StartFrames,
         Sheet.Files[FileIdx].Tracks[TrackIdx].EndFrames);
+    end;
   except
     FreeAndNil(Result);
     raise;
@@ -512,6 +539,8 @@ begin
   FCols := ACols;
   FJobs := TList.Create;
   FRetired := TList.Create;
+  FRetried := TStringList.Create;
+  FRetried.CaseSensitive := False;
 end;
 
 destructor TWaveformService.Destroy;
@@ -536,6 +565,7 @@ begin
   end;
   FRetired.Free;
   FJobs.Free;
+  FRetried.Free;
   inherited Destroy;
 end;
 
@@ -554,14 +584,26 @@ begin
   Result := (APath <> '') and (SameText(APath, FCurrent) or SameText(APath, FNext));
 end;
 
-function TWaveformService.AnyWorking: Boolean;
+function WaveNow: QWord;
+begin
+  if Assigned(WaveformClock) then Result := WaveformClock() else Result := GetTickCount64;
+end;
+
+function TWaveformService.Reading: Integer;
 var
   I: Integer;
 begin
+  Result := 0;
   for I := 0 to FJobs.Count - 1 do
-    if not TWaveformThread(FJobs[I]).Finished then
-      Exit(True);
-  Result := False;
+    if not TWaveformThread(FJobs[I]).Finished then Inc(Result);
+  // a read that was told to stop is still reading until its block ends
+  for I := 0 to FRetired.Count - 1 do
+    if not TWaveformThread(FRetired[I]).Finished then Inc(Result);
+end;
+
+function TWaveformService.AnyWorking: Boolean;
+begin
+  Result := Reading > 0;
 end;
 
 procedure TWaveformService.Reap;
@@ -587,6 +629,19 @@ begin
     begin
       FJobs.Delete(I);
       T.Free;
+    end
+    // a read that failed is done once more, a while later
+    else if T.Finished and (T.Wave.State = wsFailed) and
+            (FRetried.IndexOf(T.Wave.FileName) < 0) then
+    begin
+      if T.FailedAt = 0 then
+        T.FailedAt := WaveNow
+      else if WaveNow - T.FailedAt >= WAVE_RETRY_MS then
+      begin
+        FRetried.Add(T.Wave.FileName);
+        FJobs.Delete(I);
+        T.Free;
+      end;
     end;
   end;
 end;
@@ -596,16 +651,22 @@ begin
   if (APath = '') or (JobOf(APath) <> nil) or AnyWorking then Exit;
   if Assigned(WaveformFileBusy) and WaveformFileBusy(CueRealFile(APath)) then Exit;
   FJobs.Add(TWaveformThread.Create(APath, FCols));
+  Inc(FReads);
 end;
 
 procedure TWaveformService.Tick;
 begin
+  if (FDropAt <> 0) and (WaveNow >= FDropAt) then
+  begin
+    FDropAt := 0;
+    ApplyWant('', '');
+  end;
   Reap;
   Consider(FCurrent);
   if not SameText(FNext, FCurrent) then Consider(FNext);
 end;
 
-procedure TWaveformService.Want(const ACurrent, ANext: string);
+procedure TWaveformService.ApplyWant(const ACurrent, ANext: string);
 var
   I: Integer;
   T: TWaveformThread;
@@ -622,6 +683,23 @@ begin
       FRetired.Add(T);
     end;
   end;
+  for I := FRetried.Count - 1 downto 0 do
+    if not Wanted(FRetried[I]) then FRetried.Delete(I);
+end;
+
+procedure TWaveformService.Want(const ACurrent, ANext: string);
+begin
+  // Nothing wanted is often the one moment between a stop and the next
+  // play: what is there stays for a while, and the same tracks wanted again
+  // find their shapes
+  if (ACurrent = '') and (ANext = '') and (FJobs.Count > 0) then
+  begin
+    if FDropAt = 0 then FDropAt := WaveNow + WAVE_KEEP_MS;
+    Tick;
+    Exit;
+  end;
+  FDropAt := 0;
+  ApplyWant(ACurrent, ANext);
   Tick;
 end;
 
@@ -630,6 +708,8 @@ var
   T: TWaveformThread;
 begin
   Tick;
+  // nothing is wanted: what is kept for a play that may follow is not shown
+  if FDropAt <> 0 then Exit(nil);
   T := JobOf(APath);
   if T <> nil then Result := T.Wave else Result := nil;
 end;

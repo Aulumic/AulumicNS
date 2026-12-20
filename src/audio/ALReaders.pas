@@ -22,6 +22,7 @@ interface
 uses
   Classes, SysUtils, Math, ALReaderWAV, ALReaderAIFF, ALReaderALAC, ALReaderAPE, ALReaderMP3, ALReaderAAC, ALReaderVorbis, ALReaderOpus, ALReaderWma, ALReaderFLAC, ALReaderDSF,
   AuResample,      // the built-in resampler
+  AuAudioTypes,    // TFlacMd5
   ALAudioTypes;
 
 const
@@ -242,6 +243,8 @@ type
     function ReadData(B: Pointer; len: integer): integer; override;
     procedure Seek(Percent: double); override;
     function DamagedFrames: Integer;
+    // see TFlacReader.StreamMd5
+    function StreamMd5(out AMd5: TFlacMd5; out AFileBits, AShift: Integer): Boolean;
   end;
 
   { TDsfSource }
@@ -840,6 +843,11 @@ end;
 function TFlacSource.DamagedFrames: Integer;
 begin
   Result := FReader.DamagedFrames;
+end;
+
+function TFlacSource.StreamMd5(out AMd5: TFlacMd5; out AFileBits, AShift: Integer): Boolean;
+begin
+  Result := FReader.StreamMd5(AMd5, AFileBits, AShift);
 end;
 
 { The frames or packets of ASource's file that were damaged and given as

@@ -44,6 +44,7 @@ type
     procedure ASearchOnScreenSurvivesARebuild;
     procedure ATileSearchShowsTheAlbumsOfTheTracksFound;
     procedure TheNameListsAreAsAListSortsThem;
+    procedure OneSwitchShowsAndChoosesTheView;
   end;
 
 implementation
@@ -73,6 +74,51 @@ begin
   FreeAndNil(FLib);
   RemoveTestDir(FDir);
   AppSettings.Data := FKept;
+end;
+
+{ the switch tree / tiles: one control of two parts in a wide pane, one
+  button that switches to and fro in a narrow one; it always shows the view
+  in use, however the view was changed }
+procedure TTestLibraryPane.OneSwitchShowsAndChoosesTheView;
+begin
+  Fill(3);
+  FPane.Init(FLib);
+  { the top row is laid out by its width only on a window that is shown:
+    shown off the screen, for a moment }
+  FForm.SetBounds(-4000, -4000, 400, 500);
+  FForm.Show;
+  try
+    AssertTrue('A wide pane shows the switch', FPane.ViewSwitch.Visible);
+    AssertFalse('and not the single button', FPane.BtnTiles.Visible);
+    AssertEquals('The tree is chosen', 0, FPane.ViewSwitch.ItemIndex);
+    FPane.ViewSwitch.ItemIndex := 1;
+    AssertTrue('Its second part shows the tiles', FPane.TileMode);
+    AssertTrue('The choice is stored', AppSettings.Data.LibraryTiles);
+    FPane.ViewSwitch.ItemIndex := 0;
+    AssertFalse('Its first part the tree', FPane.TileMode);
+    FPane.SetTileMode(True, False);
+    AssertEquals('Another way to the tiles moves the switch too', 1, FPane.ViewSwitch.ItemIndex);
+    AssertTrue('and marks the single button', FPane.BtnTiles.Active);
+    FPane.SetTileMode(False, False);
+    AssertEquals('and back', 0, FPane.ViewSwitch.ItemIndex);
+    { narrow: the single button switches to and fro }
+    FPane.Width := 200;
+    AssertFalse('A narrow pane hides the switch', FPane.ViewSwitch.Visible);
+    AssertTrue('and shows the single button', FPane.BtnTiles.Visible);
+    FPane.BtnTiles.Click;
+    AssertTrue('A click shows the tiles', FPane.TileMode);
+    FPane.BtnTiles.Click;
+    AssertFalse('the next the tree', FPane.TileMode);
+    AssertEquals('The Tab order of the top row', 'search@10 tiles@' + IntToStr(FPane.BtnTiles.Left) +
+      ' rescan@' + IntToStr(FPane.BtnRescan.Left), FPane.TopTabOrder);
+    FPane.Width := 400;
+    AssertTrue('Wide again: the switch', FPane.ViewSwitch.Visible);
+    AssertEquals('The Tab order of the top row', 'search@10 view@' + IntToStr(FPane.ViewSwitch.Left) +
+      ' rescan@' + IntToStr(FPane.BtnRescan.Left), FPane.TopTabOrder);
+    AssertTrue('The search box ends before the switch', FPane.Search.Left + FPane.Search.Width < FPane.ViewSwitch.Left);
+  finally
+    FForm.Hide;
+  end;
 end;
 
 { AArtists artists "Artist 01" .., three albums each, two tracks per album }

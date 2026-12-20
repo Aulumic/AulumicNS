@@ -452,10 +452,10 @@ const
   LBL_INSPECTOR_MULTI_SELECTION = 'Multiple selection:';
   LBL_NEVER                     = 'Never';
 
-  INS_HDR_AUDIO_CHAR            = '--- AUDIO CHARACTERISTICS ---';
-  INS_HDR_FILE_INFO             = '--- FILE INFORMATION ---';
-  INS_HDR_USER_STATS            = '--- USER STATISTICS ---';
-  INS_HDR_RAW_META              = '--- RAW METADATA ---';
+  INS_HDR_AUDIO_CHAR            = 'Audio';
+  INS_HDR_FILE_INFO             = 'File';
+  INS_HDR_USER_STATS            = 'Play statistics';
+  INS_HDR_RAW_META              = 'Tags in the file';
 
   INS_LBL_FORMAT                = 'Format: ';
   INS_LBL_SAMPLE_RATE           = 'Sample rate: ';
@@ -471,8 +471,8 @@ const
   INS_LBL_TRACKS_SELECTED       = 'Tracks selected: ';
   INS_LBL_TOTAL_FILE_SIZE       = 'Total file size: ';
   { the Inspector's summary of several tracks }
-  INS_HDR_SELECTION             = '--- SELECTION ---';
-  INS_HDR_TAGS                  = '--- TAGS ---';
+  INS_HDR_SELECTION             = 'Selection';
+  INS_HDR_TAGS                  = 'Tags';
   INS_LBL_NOT_IN_LIBRARY        = 'Not in the library: ';
   INS_LBL_TOTAL_TIME            = 'Total time: ';
   INS_LBL_FOLDERS               = 'Folders: ';
@@ -501,12 +501,12 @@ const
   // ===========================================================================
   FMT_TITLE_CREATE_VIRTUAL_FOLDER    = 'Create Virtual Folder - %s';
   FMT_TITLE_EDIT_VIRTUAL_FOLDER      = 'Edit Virtual Folder - %s';
-  FMT_ALIAS_LOCATION_HEADER          = 'External folders to merge into "%s" (or click Auto-find to scan library):';
+  FMT_ALIAS_LOCATION_HEADER          = 'Folders to merge into "%s" (Auto-find searches the library for them)';
   FMT_CONFIRM_DELETE_VIRTUAL_FOLDER  = 'Are you sure you want to remove the Virtual Folder "%s"?' + sLineBreak + sLineBreak +
                                        'Your actual music files will NOT be deleted or modified.';
 
-  LBL_ALIAS_SEARCH_TERM              = 'Auto-find term:';
-  LBL_ALIAS_SEARCH_IN                = 'Search in:';
+  LBL_ALIAS_SEARCH_TERM              = 'Auto-find term';
+  LBL_ALIAS_SEARCH_IN                = 'Search in';
   LBL_ALIAS_TAG_ARTIST               = 'Artist / performer';
   LBL_ALIAS_TAG_COMPOSER             = 'Composer';
   LBL_ALIAS_TAG_ALBUM_TITLE          = 'Album / title';
@@ -578,11 +578,11 @@ const
   FMT_RG_BTN_SCAN_MISSING            = 'Scan Missing Only (%d)';
   FMT_RG_BTN_RECALC_ALL              = 'Recalculate All (%d)';
   FMT_RG_GRID_ALBUM_TRACK            = '[%s]  %s';
-  FMT_RG_WARN_DRIVE_OFFLINE          = '⚠️ WARNING: %d file(s) are on a disconnected drive. Please reconnect it.';
-  FMT_RG_WARN_FILES_MISSING          = '⚠️ WARNING: %d file(s) are missing. A Library Rescan is recommended.';
-  FMT_RG_WARN_DECODE_FAILED          = '⚠️ WARNING: %d file(s) failed to decode or are unsupported.';
-  FMT_RG_WARN_ALBUM_INCOMPLETE       = '⚠️ WARNING: %d file(s) not saved because their album could not be analysed completely.';
-  FMT_RG_WARN_NO_ALBUM_TAG           = '⚠️ NOTE: %d file(s) have no album tag: they get a track gain only, no album gain.';
+  FMT_RG_WARN_DRIVE_OFFLINE          = 'Not measured: %d file(s) on a disconnected drive. Reconnect it and scan again.';
+  FMT_RG_WARN_FILES_MISSING          = 'Not measured: %d file(s) are missing. A rescan of the library (Ctrl+F5) is recommended.';
+  FMT_RG_WARN_DECODE_FAILED          = 'Not measured: %d file(s) could not be decoded or are not supported.';
+  FMT_RG_WARN_ALBUM_INCOMPLETE       = 'Not saved: %d file(s), because their album could not be measured completely.';
+  FMT_RG_WARN_NO_ALBUM_TAG           = '%d file(s) have no album tag: they get a track gain only, no album gain.';
 
   // =========================================================================
   // 8. LOG MESSAGES (Prefix: LOG_ plain text, FMT_LOG_ SafeFormat templates)
@@ -849,7 +849,7 @@ const
   );
 
   { the meter of the banner and the full screen view (ShowPeakmeter, MeterSpectrum) }
-  { the Spectrum entry while the window is too narrow for it (the peak meter shows) }
+  { the Spectrum entry while the window is too narrow for it (no meter shows) }
   LBL_SPECTRUM_SQUEEZED = 'Spectrum (window too narrow)';
   METER_OPTIONS: array[0..2] of TFormatDef = (
     (DisplayName: 'Off'; DataStr: '0'),

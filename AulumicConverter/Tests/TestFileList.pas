@@ -43,6 +43,7 @@ type
     procedure RemovedRowsCanBeAddedAgain;
     procedure ATrackOfACueSheetIsTakenByItsPath;
     procedure NamesInOtherAlphabetsAreKept;
+    procedure TheProgramMakesNoDataFolder;
   end;
 
 implementation
@@ -57,6 +58,14 @@ const
     $10, $00, $00, $00, $01, $00, $02, $00, $44, $AC, $00, $00, $10, $B1, $02, $00,
     $04, $00, $10, $00, $64, $61, $74, $61, $10, $00, $00, $00,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
+{ The shared units know the player's data folder, 'Data' beside the program.
+  The converter keeps nothing there: starting it neither makes that folder
+  nor writes into one that is the player's }
+procedure TTestFileList.TheProgramMakesNoDataFolder;
+begin
+  AssertFalse('No Data folder beside the program', DirectoryExists(ExtractFilePath(ParamStr(0)) + 'Data'));
+end;
 
 procedure TTestFileList.SetUp;
 begin

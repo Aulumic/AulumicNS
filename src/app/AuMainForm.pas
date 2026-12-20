@@ -48,7 +48,7 @@ uses
   ALAudioTypes, ALMetadata, uAppConsts, uAppStrings, uSettingsManager, uPlaybackManager,
   uAudioUtils, uMetaUtils, uOSUtils, uLibraryTypes, uLibraryManager, uUserStatsManager,
   uLibraryWatcher, uEngineStateManager, uPlaylistStore, uPlaylistFile, uPlaylistRows,
-  uPlaylistImport, uAutoPlaylist, uMetadataCustodian, AuTagLoader, AuPropertiesForm, AuReplayGainForm, AuVirtualFolderForm,
+  uPlaylistImport, uAutoPlaylist, uMetadataCustodian, AuTagLoader, AuPropertiesForm, AuReplayGainForm, AuFileCheckForm, AuFileCheck, AuVirtualFolderForm,
   AuSignalPath, uSignalText, uCrashTracer, AuResample, uTonePresets, AuParamEq, AuWaveform, AuSpectrum, uEqStore, uDataBackup, uAppBackup, uUpdateCheck, uConverterLink{$IFDEF DEBUG}, AuTouchProbe{$ENDIF};
 
 type
@@ -170,7 +170,7 @@ type
     { the spectrum: its analysis, the samples of one picture, the bands
       handed to the bars, and the gate that says which windows of the tap
       count (reset when the tap comes on and at a new stream or a seek) }
-    FSpecAn, FSpecAnFine: TSpectrumAnalyser;   // thirds (banner), sixths (full screen)
+    FSpecAn: TSpectrumAnalyser;   // sixths of an octave (the banner and the full screen view)
     FSpecBuf: array of Single;
     FSpecLv, FSpecPk: array of Single;
     FSpecGate: TSpectrumGate;
@@ -598,6 +598,10 @@ type
     procedure MnCheckTags(Sender: TObject);
     procedure MnCheckTagsAll(Sender: TObject);
     procedure MnPlCheckTags(Sender: TObject);
+    procedure MnCheckFiles(Sender: TObject);
+    procedure MnCheckFilesAll(Sender: TObject);
+    procedure MnPlCheckFiles(Sender: TObject);
+    procedure CheckFiles(APaths: TStrings);
     procedure CheckTagsOf(APaths: TStringList; const AScope: string);
     procedure CheckCollect(ATracks: TTrackList);
     procedure MnRemoveVirtualFolder(Sender: TObject);
@@ -734,6 +738,10 @@ type
     procedure AddMeterChoices(AMenu: TAuMenu);
     procedure MeterContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
     procedure FullContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
+    procedure MiniContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
+    procedure AddSeekEntries(AMenu: TAuMenu);
+    procedure PopupViewMenu(Sender: TObject; MousePos: TPoint);
+    procedure MnLeaveView(Sender: TObject);
     procedure MnFullCoverColours(Sender: TObject);
     procedure MnViewWaveform(Sender: TObject);
     procedure MnViewCursorFollows(Sender: TObject);
@@ -774,7 +782,7 @@ const
   NOW_QUIT       = 5;
 
 { the menus' name of the spectrum: it says when the window is too narrow for
-  it (the peak meter is in its place then) }
+  it (the banner then shows no meter) }
 function SpectrumMenuCaption(ASqueezed: Boolean): string;
 begin
   if ASqueezed then Result := LBL_SPECTRUM_SQUEEZED else Result := 'Spectrum';
@@ -1321,7 +1329,6 @@ begin
     FreeAndNil(FDemoWave);
     SpectrumTapOn := False;
     FreeAndNil(FSpecAn);
-    FreeAndNil(FSpecAnFine);
     FreeAndNil(FSpecGate);
   except
     LogShutdownStepError('Destroy: stop the waveform');
@@ -1365,6 +1372,8 @@ begin
     CloseDebugQueue;
     CloseLogWindow;
     CloseReplayGainWindow;
+    { its workers read music files; stopped before the library goes }
+    CloseFileCheckWindow;
     CloseCoverViewer;
     CloseBooklet;
     CloseHelpWindow;
@@ -1657,9 +1666,9 @@ begin
   Sub.Add('Light', @MnThemeLight, icSun, '', 1);
   Sub.Add('Follow Windows', @MnThemeSystem, icSettings, '', 2);
   Sub.AddSeparator;
-  for I := 0 to AccentCount - 1 do
+  for I := 0 to AccentKinds - 1 do
   begin
-    It := Sub.Add(AccentNames[I], @MnAccent, icNone, '', I);
+    It := Sub.Add(AccentKindName(I), @MnAccent, icNone, '', I);
     It.Tag := I;
   end;
   M.AddSeparator;
@@ -1682,6 +1691,7 @@ begin
     menus have them for the selection }
   M.Add('Calculate ReplayGain for the library...', @MnReplayGain, icWave);
   M.Add('Check tag consistency of the library...', @MnCheckTagsAll, icDocument);
+  M.Add('Check the files of the library...', @MnCheckFilesAll, icSearch);
   { a program of its own beside this one: offered only when it is there }
   if ConverterAvailable then M.Add('Convert audio files...', @MnConverter, icExport);
   M.AddSeparator;
@@ -1710,7 +1720,7 @@ begin
   FThemeMenu.Item(0).Checked := ThemeMode = tmDark;
   FThemeMenu.Item(1).Checked := ThemeMode = tmLight;
   FThemeMenu.Item(2).Checked := ThemeMode = tmSystem;
-  for I := 0 to AccentCount - 1 do FThemeMenu.Item(4 + I).Checked := AccentIndex = I;
+  for I := 0 to AccentKinds - 1 do FThemeMenu.Item(4 + I).Checked := AccentIndex = I;
   { the shuffle and repeat mode }
   for I := 0 to FShuffleMenu.Count - 1 do
     FShuffleMenu.Item(I).Checked := (FPlayback <> nil) and (Ord(FPlayback.ShuffleMode) = FShuffleMenu.Item(I).Tag);
@@ -2312,6 +2322,7 @@ procedure TMainForm.SetAccent(A: Integer);
 begin
   SetTheme(ThemeMode, A);
   AppSettings.Data.Accent := AccentIndex;
+  AppSettings.Data.AccentHue := AccentHue;
 end;
 
 procedure TMainForm.ThemeUpdated;
@@ -2351,8 +2362,10 @@ begin
     Exit;
   end;
   inherited WndProc(Message);
-  if (Message.Msg = WM_SETTINGCHANGE) and (ThemeMode = tmSystem) and (Message.LParam <> 0) and
-     (UnicodeString(PWideChar(Message.LParam)) = 'ImmersiveColorSet') then
+  { Windows changed its colours: the theme follows when it is the one of
+    Windows, and so does the accent when it is the one of Windows }
+  if (Message.Msg = WM_SETTINGCHANGE) and ((ThemeMode = tmSystem) or (AccentIndex = ACCENT_WINDOWS)) and
+     (Message.LParam <> 0) and (UnicodeString(PWideChar(Message.LParam)) = 'ImmersiveColorSet') then
     SetTheme(tmSystem, AccentIndex);
 end;
 
@@ -2978,7 +2991,8 @@ begin
     PutPart('banner', FBanner, 0.45, 0.65, 0.05, 0.5);
     PutControl('meter', FBanner.Meter);
     PutControl('search', FLib.Search);
-    PutControl('libview', FLib.BtnTiles);
+    if FLib.ViewSwitch.Visible then PutControl('libview', FLib.ViewSwitch)
+    else PutControl('libview', FLib.BtnTiles);
     PutControl('tree', FLib.Tree);
     PutControl('selector', FPl.BtnPlaylist);
     PutControl('sortdir', FPl.BtnSortDir);
@@ -3392,24 +3406,29 @@ var
   Ni: TNowInfo;
   Fs: TFullScreenForm;
   View: TNowForm;
+  ShotAccent: Integer;
 begin
   Result := nil;
   AName := '';
+  { --shot-accent=<kind 0 .. 7> [--shot-accent-hue=<0 .. 359>]: the dialogs in that accent }
+  ShotAccent := EnsureRange(StrToIntDef(Application.GetOptionValue('shot-accent'), 0), 0, AccentKinds - 1);
+  if Application.HasOption('shot-accent-hue') then
+    AccentHue := EnsureRange(StrToIntDef(Application.GetOptionValue('shot-accent-hue'), -1), -1, 359);
   case AIndex of
     0: begin
-         SetTheme(tmDark, 0);
+         SetTheme(tmDark, ShotAccent);
          AName := '20-dialog-message';
          Result := CreateMessageForm('Do you want to delete the playlist "Evening"?' + LineEnding +
            'The music files are not deleted.', amQuestion, abYesNo, 'Delete playlist');
        end;
     1: begin
-         SetTheme(tmLight, 0);
+         SetTheme(tmLight, ShotAccent);
          AName := '21-dialog-message-light';
          Result := CreateMessageForm('The library folders were changed. Aulumic scans them now.',
            amInfo, abOK, 'Library folders');
        end;
     2: begin
-         SetTheme(tmDark, 0);
+         SetTheme(tmDark, ShotAccent);
          { made-up lines: the log of this run names this computer's devices
            and folders }
          AppLog.Clear;
@@ -3443,7 +3462,7 @@ begin
           24-prefs-<page>; 11: the Output page in the light theme; 31, 32,
           43, 49: a page with another tab shown, 24-prefs-<page>-<tab>.
           prefs-fit.txt: the height each page and each tab needs. }
-        if AIndex = 11 then SetTheme(tmLight, 0) else SetTheme(tmDark, 0);
+        if AIndex = 11 then SetTheme(tmLight, ShotAccent) else SetTheme(tmDark, ShotAccent);
         SL := TStringList.Create;
         WasOn := AppSettings.Data.Audio.ResamplePCM;
         Tab := '';
@@ -3485,7 +3504,7 @@ begin
       end;
     12: begin
           { the Playlist Manager with a few playlists (a store in the shots folder) }
-          SetTheme(tmDark, 0);
+          SetTheme(tmDark, ShotAccent);
           if FShotStore = nil then
           begin
             ForceDirectories(FShotDir + 'store');
@@ -3520,7 +3539,7 @@ begin
           the Tags tab, then the Inspector; 33 / 34: the Tags tab small (as
           1920 x 1080 at 175 % leaves: the page scrolls) and large (the
           Comment grows) - not in the help }
-        SetTheme(tmDark, 0);
+        SetTheme(tmDark, ShotAccent);
         SL := TStringList.Create;
         Data := TList.Create;
         try
@@ -3567,7 +3586,7 @@ begin
     17, 18:
       begin
         { the ReplayGain scanner: scanning, then its results }
-        SetTheme(tmDark, 0);
+        SetTheme(tmDark, ShotAccent);
         if AIndex = 17 then AName := '37-replaygain-scan' else AName := '38-replaygain-results';
         Result := CreateReplayGainDemo(Self, AIndex = 18);
       end;
@@ -3632,7 +3651,7 @@ begin
       begin
         { Artist Info: reading, then editing in the light theme (a made-up
           artist; nothing is fetched) }
-        if AIndex = 22 then SetTheme(tmLight, 0) else SetTheme(tmDark, 0);
+        if AIndex = 22 then SetTheme(tmLight, ShotAccent) else SetTheme(tmDark, ShotAccent);
         AName := Format('%d-artist-info', [AIndex + 20]);
         Result := CreateArtistInfoDemo(Self, 'The Example Quartet',
           'The Example Quartet is a made-up band for the screenshots of the help. ' +
@@ -3646,7 +3665,7 @@ begin
     23: begin
           { the cover viewer the way a click on a playlist header opens it
             (the playlist of step 18; skipped without a library) }
-          SetTheme(tmDark, 0);
+          SetTheme(tmDark, ShotAccent);
           AName := '43-cover-viewer-playlist';
           if (FPl.EntryCount > 0) and not FPl.IsDemo then
           begin
@@ -3658,7 +3677,7 @@ begin
         end;
     24: begin
           { the signal path popup with every stage active (a made-up stream) }
-          SetTheme(tmDark, 0);
+          SetTheme(tmDark, ShotAccent);
           AName := '44-signal-path';
           Result := CreateSignalPathDemo(Self);
         end;
@@ -3765,7 +3784,7 @@ begin
       begin
         { the full screen view (as a 1280 x 720 screen shows it) and the mini
           player, with the first track of the playlist or a made-up one }
-        SetTheme(tmDark, 0);
+        SetTheme(tmDark, ShotAccent);
         Ni := Default(TNowInfo);
         Ni.HasTrack := True;
         Ni.Title := 'Morning Over the Bridge';
@@ -3867,6 +3886,13 @@ begin
           Tone.SetSoundProfile(SOUND_EQ, 'Sennheiser HD 650', Eq);
           Result := Tone;
         end;
+    50, 51:
+      begin
+        { Check files: while it checks, and its list of findings (made-up files) }
+        SetTheme(tmDark, ShotAccent);
+        if AIndex = 50 then AName := '59-check-files' else AName := '60-check-files-list';
+        Result := CreateFileCheckDemo(Self, AIndex = 51);
+      end;
   end;
 end;
 {$ENDIF}

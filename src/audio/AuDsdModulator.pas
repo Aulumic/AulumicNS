@@ -83,9 +83,6 @@ type
     procedure Reset;
     { goes on where AOther stands (the same design) }
     procedure CopyStateFrom(AOther: TDsdModulator);
-    { ACount samples (-1 .. +1 is the full modulation) into ACount bits:
-      ADst gets one byte per sample, 1 or 0 }
-    procedure ProcessToBytes(ASrc: PDouble; ACount: Integer; ADst: PByte);
     { one sample; the bit: True = +1 }
     function Step(U: Double): Boolean; inline;
     { ABytes x 8 samples on a straight line that starts one step after AStart
@@ -701,15 +698,6 @@ begin
   begin
     Reset;
     Inc(FResets);
-  end;
-end;
-procedure TDsdModulator.ProcessToBytes(ASrc: PDouble; ACount: Integer; ADst: PByte);
-var
-  I: Integer;
-begin
-  for I := 0 to ACount - 1 do
-  begin
-    if Step(ASrc[I]) then ADst[I] := 1 else ADst[I] := 0;
   end;
 end;
 

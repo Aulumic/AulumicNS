@@ -80,7 +80,7 @@ type
     procedure ScrollLater(Data: PtrInt);
     procedure SearchTree(const AQuery: string);
     procedure LeaveSearch;
-    procedure TreeBtnClick(Sender: TObject);
+    procedure ViewSwitchChange(Sender: TObject);
     procedure TilesBtnClick(Sender: TObject);
     procedure TileSortChange(Sender: TObject);
     procedure TileClearScope(Sender: TObject);
@@ -104,7 +104,10 @@ type
   public
     Search: TAuEdit;
     BtnRescan: TAuIconButton;
-    BtnTree, BtnTiles: TAuIconButton;
+    { tree or tiles: one switch of two parts; a narrow pane shows one button
+      instead (BtnTiles), which switches to and fro }
+    ViewSwitch: TAuSegmented;
+    BtnTiles: TAuIconButton;
     Tree: TAuTreeView;
     Tiles: TLibraryTiles;
     constructor Create(AOwner: TComponent); override;
@@ -181,6 +184,8 @@ const
   NODE_TRACKS  = 'Tracks';
   { below this width (unscaled) the pane has one button for tree / tiles }
   NARROW_PANE_WIDTH = 290;
+  { the switch tree / tiles: two parts of an icon each }
+  VIEW_SWITCH_W = 76;
   LIB_EMPTY_TEXT = 'The library is empty.' + LineEnding +
     'Add the music folders: Main menu > Library > Library folders...';
 
@@ -219,19 +224,19 @@ begin
   BtnRescan.IconSize := 17;
   BtnRescan.Hint := 'Rescan the library folders (Ctrl+F5)';
   BtnRescan.ShowHint := True;
-  BtnTree := TAuIconButton.Create(Self);
-  BtnTree.Parent := FTop;
-  BtnTree.Icon := icList;
-  BtnTree.IconSize := 16;
-  BtnTree.Active := True;
-  BtnTree.Hint := 'Show the library as a tree (Ctrl+G)';
-  BtnTree.ShowHint := True;
-  BtnTree.OnClick := @TreeBtnClick;
+  ViewSwitch := TAuSegmented.Create(Self);
+  ViewSwitch.Parent := FTop;
+  ViewSwitch.SetItems(['', '']);
+  ViewSwitch.SetIcons([icList, icGrid]);
+  ViewSwitch.ItemIndex := 0;
+  ViewSwitch.Hint := 'The library as a tree, or the albums of the selected node as tiles (Ctrl+G)';
+  ViewSwitch.ShowHint := True;
+  ViewSwitch.OnChange := @ViewSwitchChange;
   BtnTiles := TAuIconButton.Create(Self);
   BtnTiles.Parent := FTop;
   BtnTiles.Icon := icGrid;
   BtnTiles.IconSize := 16;
-  BtnTiles.Hint := 'Show the albums of the selected node as tiles (Ctrl+G)';
+  BtnTiles.Hint := 'Switch between the tree and the album tiles (Ctrl+G)';
   BtnTiles.ShowHint := True;
   BtnTiles.OnClick := @TilesBtnClick;
   FTileNodes := TFPList.Create;
@@ -258,7 +263,7 @@ begin
   FSearchTimer.Interval := LIB_SEARCH_DELAY_MS;
   FSearchTimer.OnTimer := @SearchTimer;
   Search.TabOrder := 0;
-  BtnTree.TabOrder := 1;
+  ViewSwitch.TabOrder := 1;
   BtnTiles.TabOrder := 2;
   BtnRescan.TabOrder := 3;
   TopResize(nil);
@@ -277,14 +282,15 @@ procedure TLibraryPane.TopResize(Sender: TObject);
 var
   Right: Integer;
 begin
-  if (Search = nil) or (BtnRescan = nil) or (BtnTree = nil) or (BtnTiles = nil) then Exit;
+  if (Search = nil) or (BtnRescan = nil) or (ViewSwitch = nil) or (BtnTiles = nil) then Exit;
   BtnRescan.SetBounds(FTop.Width - S(10) - S(36), S(9), S(36), S(34));
   BtnTiles.SetBounds(BtnRescan.Left - S(32), S(9), S(32), S(34));
-  BtnTree.SetBounds(BtnTiles.Left - S(32), S(9), S(32), S(34));
+  ViewSwitch.SetBounds(BtnRescan.Left - S(4) - S(VIEW_SWITCH_W), S(9), S(VIEW_SWITCH_W), S(34));
   { a narrow pane keeps the room for the search box: one button, which
     switches to and fro (TilesBtnClick) }
-  BtnTree.Visible := FTop.Width >= S(NARROW_PANE_WIDTH);
-  if BtnTree.Visible then Right := BtnTree.Left else Right := BtnTiles.Left;
+  ViewSwitch.Visible := FTop.Width >= S(NARROW_PANE_WIDTH);
+  BtnTiles.Visible := not ViewSwitch.Visible;
+  if ViewSwitch.Visible then Right := ViewSwitch.Left else Right := BtnTiles.Left;
   Search.SetBounds(S(10), S(10), Math.Max(S(40), Right - S(16)), S(32));
 end;
 
@@ -1156,16 +1162,14 @@ end;
 
 { ---- tiles ---- }
 
-procedure TLibraryPane.TreeBtnClick(Sender: TObject);
+procedure TLibraryPane.ViewSwitchChange(Sender: TObject);
 begin
-  SetTileMode(False, True);
-  FocusList;
+  SetTileMode(ViewSwitch.ItemIndex = 1, True);
 end;
 
 procedure TLibraryPane.TilesBtnClick(Sender: TObject);
 begin
-  if BtnTree.Visible then SetTileMode(True, True)
-  else SetTileMode(not FTileMode, True);
+  SetTileMode(not FTileMode, True);
   FocusList;
 end;
 
@@ -1292,7 +1296,7 @@ begin
       W := TWinControl(C);
       if (W.TabOrder <> T) or not W.Visible or not W.TabStop then Continue;
       if W = Search then What := 'search'
-      else if W = BtnTree then What := 'tree'
+      else if W = ViewSwitch then What := 'view'
       else if W = BtnTiles then What := 'tiles'
       else if W = BtnRescan then What := 'rescan'
       else What := '?';
@@ -1314,7 +1318,8 @@ begin
   if AOn = FTileMode then Exit;
   FTileMode := AOn;
   FTileAll := False;
-  BtnTree.Active := not AOn;
+  { (setting the switch calls ViewSwitchChange, which finds the mode set) }
+  ViewSwitch.ItemIndex := Ord(AOn);
   BtnTiles.Active := AOn;
   if ASave then AppSettings.Data.LibraryTiles := AOn;
   if AOn then

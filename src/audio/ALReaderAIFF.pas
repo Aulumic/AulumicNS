@@ -182,7 +182,10 @@ begin
       SoundBytes := Int64(ChunkSize) - 8 - Offset;
       // A size that reaches beyond the file: what is there
       if FDataStart + SoundBytes > FileSizeCached then
+      begin
+        AuNoteCutShort(FDataStart + SoundBytes - FileSizeCached);
         SoundBytes := FileSizeCached - FDataStart;
+      end;
       HasSound := True;
     end
     else if (ChunkID = 'CHAN') and (ChunkSize >= 12) and (not FHasChan) then

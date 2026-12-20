@@ -188,10 +188,10 @@ begin
   if FList = nil then Exit;
   W := ClientWidth;
   H := BodyHeight;
-  BY := H - S(52);
-  FView.SetBounds(S(16), S(12), S(220), S(32));
-  FList.SetBounds(S(16), S(54), W - S(32), BY - S(54) - S(12));
-  X := S(16);
+  BY := H - S(24) - S(34);
+  FView.SetBounds(S(24), S(16), S(220), S(32));
+  FList.SetBounds(S(24), S(58), W - S(48), BY - S(58) - S(16));
+  X := S(24);
   FBtnSave.Width := Math.Max(S(140), FBtnSave.PreferredWidth);
   FBtnSave.SetBounds(X, BY, FBtnSave.Width, S(34));
   Inc(X, FBtnSave.Width + S(8));
@@ -199,7 +199,7 @@ begin
   Inc(X, FBtnCopy.Width + S(8));
   FBtnClear.SetBounds(X, BY, Math.Max(S(100), FBtnClear.PreferredWidth), S(34));
   Inc(X, FBtnClear.Width + S(16));
-  FBtnClose.SetBounds(W - S(16) - S(100), BY, S(100), S(34));
+  FBtnClose.SetBounds(W - S(24) - S(100), BY, S(100), S(34));
   FInfo.SetBounds(X, BY, Math.Max(0, FBtnClose.Left - S(12) - X), S(34));
 end;
 

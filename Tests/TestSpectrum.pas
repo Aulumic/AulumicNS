@@ -45,12 +45,16 @@ type
     procedure TheTapKeepsEveryNthMean;
     procedure TheTapHandsOutTheWindowAsked;
     procedure TheGateCountsAnewAfterAReset;
+    procedure TheGateStartsWhereTheTapWasSwitchedOn;
   end;
 
   TTestSpectrumBars = class(TTestCase)
   published
     procedure ABarIsAsHighAsItsValue;
-    procedure TheBannerFallsBackToThePeakMeterWhenNarrow;
+    procedure ASpectrumShownAgainHasNoOldBars;
+    procedure TheBannerShowsTheSpectrumInItsBottomRow;
+    procedure TheBannersSpectrumFollowsItsHeight;
+    procedure TheBannersSpectrumGivesWayInANarrowWindow;
   end;
 
   TTestSpectrumPlayback = class(TPlaybackTestBase)
@@ -336,6 +340,29 @@ begin
   end;
 end;
 
+{ Switched on at a place: a slice that was made before it (still on its way
+  when the spectrum is shown again) is not a window, and does not move the
+  mark }
+procedure TTestSpectrum.TheGateStartsWhereTheTapWasSwitchedOn;
+var
+  G: TSpectrumGate;
+begin
+  G := TSpectrumGate.Create;
+  try
+    G.StartAt(50000);
+    AssertFalse('A slice from before the tap was switched on', G.Allows(20000));
+    AssertFalse('Nor a window behind that old slice', G.Allows(20000 + SPECTRUM_N));
+    AssertFalse(G.Allows(50000 + SPECTRUM_N - 1));
+    AssertTrue('A window wholly behind the switch', G.Allows(50000 + SPECTRUM_N));
+    // after a Reset the first position seen is the mark again
+    G.Reset;
+    AssertFalse(G.Allows(300));
+    AssertTrue(G.Allows(300 + SPECTRUM_N));
+  finally
+    G.Free;
+  end;
+end;
+
 { TTestSpectrumBars }
 
 type
@@ -446,63 +473,218 @@ begin
     finally
       DisposeBitmap(B);
     end;
+    { without resting marks: the background alone }
+    C.RestMarks := False;
+    B := Rendered(C);
+    try
+      for X := 0 to C.Width - 1 do
+        AssertEquals('No resting mark', 0, RowsUp(B, X));
+    finally
+      DisposeBitmap(B);
+    end;
   finally
     Bk.Free;
     C.Free;
   end;
 end;
 
-procedure TTestSpectrumBars.TheBannerFallsBackToThePeakMeterWhenNarrow;
+{ the bars it showed before it was hidden are not shown again: shown anew it
+  starts empty (they would flash up until the next values came) }
+procedure TTestSpectrumBars.ASpectrumShownAgainHasNoOldBars;
 var
-  Bn: TNowPlayingBanner;
-  W, Last: Integer;
-  Seen: Boolean;
+  C: TAuSpectrumBars;
+  Bk: TBackPainter;
+  B: TGfxBitmap;
+  X: Integer;
 begin
   CurDpi := 96;
-  Bn := TNowPlayingBanner.Create(nil);
+  C := TAuSpectrumBars.Create(nil);
+  Bk := TBackPainter.Create;
   try
-    Bn.SetBounds(0, 0, 1300, 230);
-    Bn.ShowMeter := True;
+    C.SetBounds(0, 0, 100, 102);
+    C.OnPaintBack := @Bk.Back;
+    C.RestBands := 4;
+    C.Active := True;
+    C.SetBands([0.5, 1.0, 0.7, 0.3], [0.5, 1.0, 0.7, 0.8]);
+    C.Visible := False;
+    C.Visible := True;
+    AssertTrue('Still on', C.Active);
+    B := Rendered(C);
+    try
+      for X := 0 to C.Width - 1 do
+        AssertEquals(Format('No old bar at %d', [X]), 0, RowsUp(B, X));
+    finally
+      DisposeBitmap(B);
+    end;
+    { new values are drawn again }
+    C.SetBands([0.5, 1.0, 0.7, 0.3], [0.5, 1.0, 0.7, 0.8]);
+    B := Rendered(C);
+    try
+      AssertEquals('New values: half', 50, RowsUp(B, 12));
+    finally
+      DisposeBitmap(B);
+    end;
+  finally
+    Bk.Free;
+    C.Free;
+  end;
+end;
+
+{ a banner with a track playing, its meter set to the spectrum }
+function PlayingBanner(AWidth, AHeight: Integer): TNowPlayingBanner;
+begin
+  CurDpi := 96;
+  Result := TNowPlayingBanner.Create(nil);
+  Result.Playing := True;
+  Result.Title := 'Morning Over the Bridge';
+  Result.Album := 'First Light';
+  Result.Genre := 'Jazz';
+  Result.Meta := 'Track 1 of 8  ' + #$E2#$80#$A2 + '  1:24 / 47:18';
+  Result.Codec := 'FLAC';
+  Result.Resolution := '16 bit / 44.1 kHz';
+  Result.Channels := 'Stereo';
+  Result.RateText := 'Bit-perfect: 44.1 kHz';
+  Result.Badge := bbBitPerfect;
+  Result.SetArtists(['The Example Quartet']);
+  Result.ShowMeter := True;
+  Result.ShowSpectrum := True;
+  Result.SetBounds(0, 0, AWidth, AHeight);
+  Result.Changed;
+end;
+
+{ the spectrum in the bottom row: after the track line, up to the end of the
+  text column, its foot on the line's; the peak meter's column is gone }
+procedure TTestSpectrumBars.TheBannerShowsTheSpectrumInItsBottomRow;
+var
+  Bn: TNowPlayingBanner;
+  MetaR: Integer;
+begin
+  Bn := PlayingBanner(1300, 200);
+  try
+    AssertTrue('The spectrum', Bn.Spectrum.Visible);
+    AssertFalse('One at a time', Bn.Meter.Visible);
+    AssertFalse('Not squeezed', Bn.SpectrumSqueezed);
+    AssertEquals('The full screen''s fine bands', 61, Bn.Spectrum.RestBands);
+    AssertEquals('Whole bars', 0, Bn.Spectrum.Width mod 61);
+    { the track line's box ends on the bottom row; its letters stand on
+      the baseline above the room for descenders, and so do the bars }
+    AssertEquals('Its foot on the track line''s baseline',
+      Bn.Height - 10 - Ceil(Bn.MetaFont.LineHeight) - 2 + Round(Bn.MetaFont.Baseline),
+      Bn.Spectrum.Top + Bn.Spectrum.Height);
+    AssertTrue('Above the bottom row by the room for descenders',
+      Bn.Spectrum.Top + Bn.Spectrum.Height <= Bn.Height - 10 - 4);
+    AssertTrue('The baseline from DirectWrite, not the estimate',
+      Abs(Bn.MetaFont.Baseline - Bn.MetaFont.LineHeight * 0.75) > 0.01);
+    MetaR := Bn.TextLeft + Ceil(TextWidth(Bn.Meta, Bn.MetaFont));
+    AssertTrue('After the track line', Bn.Spectrum.Left >= MetaR + 12);
+    AssertTrue('Before the badge', Bn.Spectrum.Left + Bn.Spectrum.Width <= Bn.BadgeRowLeft - 12);
+    AssertEquals('Thin bars: 7 px each at the most', 61 * 7, Bn.Spectrum.Width);
+    AssertEquals('Right after the track line, 20 px from it', MetaR + 20, Bn.Spectrum.Left);
+
+    AssertTrue('Within the text column', Bn.Spectrum.Left + Bn.Spectrum.Width <= Bn.TextRight);
+    AssertTrue('Below the text lines', Bn.Spectrum.Top >= Bn.TextBottom);
+    AssertTrue('Not a sliver', Bn.Spectrum.Height >= 24);
+    AssertEquals('The people line is there too', 0, Length(Bn.OverflowPeople));
+    AssertFalse('No resting marks in the banner', Bn.Spectrum.RestMarks);
     Bn.ShowSpectrum := False;
-    Bn.Changed;
     AssertTrue('The peak meter', Bn.Meter.Visible);
     AssertFalse(Bn.Spectrum.Visible);
     Bn.ShowSpectrum := True;
-    AssertTrue('The spectrum in its place', Bn.Spectrum.Visible);
-    AssertFalse('One at a time', Bn.Meter.Visible);
-    AssertFalse('Not squeezed', Bn.SpectrumSqueezed);
-    AssertEquals('Its width: 31 bars of 4 px', 124, Bn.Spectrum.Width);
-    AssertEquals('At the right edge', Bn.Width - 20, Bn.Spectrum.Left + Bn.Spectrum.Width);
-    Bn.SetBounds(0, 0, 640, 230);
-    AssertFalse('Too narrow: no spectrum', Bn.Spectrum.Visible);
-    AssertTrue('The peak meter instead', Bn.Meter.Visible);
-    AssertTrue('And the menus can say so', Bn.SpectrumSqueezed);
-    { from wide to narrow: 124 px, then 93 (whole bars), then the peak meter;
-      it never grows while the banner shrinks }
-    Last := 124;
-    Seen := False;
-    W := 1300;
-    while W >= 600 do
-    begin
-      Bn.SetBounds(0, 0, W, 230);
-      if Bn.Spectrum.Visible then
-      begin
-        AssertTrue(Format('%d px: 93 or 124 (%d)', [W, Bn.Spectrum.Width]),
-          (Bn.Spectrum.Width = 93) or (Bn.Spectrum.Width = 124));
-        AssertTrue(Format('%d px: not wider than before', [W]), Bn.Spectrum.Width <= Last);
-        Last := Bn.Spectrum.Width;
-        if Bn.Spectrum.Width < 124 then Seen := True;
-      end
-      else
-        AssertTrue(Format('%d px: the peak meter', [W]), Bn.Meter.Visible and Bn.SpectrumSqueezed);
-      Dec(W, 5);
-    end;
-    AssertTrue('It shrinks before it gives way', Seen);
-    Bn.SetBounds(0, 0, 1300, 230);
-    AssertTrue('Wide again', Bn.Spectrum.Visible);
     Bn.ShowMeter := False;
     AssertFalse('Off: neither', Bn.Spectrum.Visible or Bn.Meter.Visible);
     AssertFalse('Off is not squeezed', Bn.SpectrumSqueezed);
+  finally
+    Bn.Free;
+  end;
+end;
+
+{ a lower banner, a lower spectrum: the people line and then the genre line
+  make room for it, so it stays down to a low banner; below that it is not
+  shown (as the text lines that do not fit), with nothing in its place, and
+  it does not come back }
+procedure TTestSpectrumBars.TheBannersSpectrumFollowsItsHeight;
+var
+  Bn: TNowPlayingBanner;
+  H, Lowest, Tallest: Integer;
+  Hidden: Boolean;
+begin
+  Bn := PlayingBanner(1300, 200);
+  try
+    Lowest := 0;
+    Hidden := False;
+    Tallest := 0;
+    H := 200;
+    while H >= 60 do
+    begin
+      Bn.SetBounds(0, 0, 1300, H);
+      if Bn.Spectrum.Visible then
+      begin
+        AssertFalse(Format('%d px: shown again after it went', [H]), Hidden);
+        AssertTrue(Format('%d px: below the text lines', [H]), Bn.Spectrum.Top >= Bn.TextBottom + 10);
+        AssertTrue(Format('%d px: not a sliver (%d)', [H, Bn.Spectrum.Height]), Bn.Spectrum.Height >= 14);
+        AssertEquals(Format('%d px: its foot on the track line''s baseline', [H]),
+          H - 10 - Ceil(Bn.MetaFont.LineHeight) - 2 + Round(Bn.MetaFont.Baseline), Bn.Spectrum.Top + Bn.Spectrum.Height);
+        if H = 200 then Tallest := Bn.Spectrum.Height;
+        AssertTrue(Format('%d px: not higher than at the default height', [H]), Bn.Spectrum.Height <= Tallest);
+        Lowest := H;
+      end
+      else
+      begin
+        Hidden := True;
+        AssertFalse(Format('%d px: no peak meter in its place', [H]), Bn.Meter.Visible);
+        AssertFalse(Format('%d px: the window is not too narrow', [H]), Bn.SpectrumSqueezed);
+      end;
+      Dec(H, 5);
+    end;
+    AssertTrue(Format('It stays down to a low banner (gone below %d px)', [Lowest]), Lowest <= 120);
+    AssertTrue('A small banner has none', Hidden);
+  finally
+    Bn.Free;
+  end;
+end;
+
+{ from wide to narrow: never wider than before, then not shown - the menus
+  can say the window is too narrow }
+procedure TTestSpectrumBars.TheBannersSpectrumGivesWayInANarrowWindow;
+var
+  Bn: TNowPlayingBanner;
+  W, Last, MetaR: Integer;
+  Gone: Boolean;
+begin
+  Bn := PlayingBanner(1600, 200);
+  try
+    Last := MaxInt;
+    Gone := False;
+    W := 1600;
+    while W >= 500 do
+    begin
+      Bn.SetBounds(0, 0, W, 200);
+      if Bn.Spectrum.Visible then
+      begin
+        AssertFalse(Format('%d px: shown again after it went', [W]), Gone);
+        AssertTrue(Format('%d px: not wider than before', [W]), Bn.Spectrum.Width <= Last);
+        AssertTrue(Format('%d px: within the text column', [W]),
+          Bn.Spectrum.Left + Bn.Spectrum.Width <= Bn.TextRight);
+        AssertTrue(Format('%d px: before the badge', [W]),
+          Bn.Spectrum.Left + Bn.Spectrum.Width <= Bn.BadgeRowLeft - 12);
+        MetaR := Bn.TextLeft + Ceil(TextWidth(Bn.Meta, Bn.MetaFont));
+        AssertTrue(Format('%d px: after the track line', [W]), Bn.Spectrum.Left >= MetaR + 12);
+        AssertEquals(Format('%d px: right after the track line', [W]), MetaR + 20, Bn.Spectrum.Left);
+
+        Last := Bn.Spectrum.Width;
+      end
+      else
+      begin
+        Gone := True;
+        AssertTrue(Format('%d px: the menus can say so', [W]), Bn.SpectrumSqueezed);
+        AssertFalse(Format('%d px: no peak meter in its place', [W]), Bn.Meter.Visible);
+      end;
+      Dec(W, 10);
+    end;
+    AssertTrue('A narrow window has none', Gone);
+    Bn.SetBounds(0, 0, 1600, 200);
+    AssertTrue('Wide again', Bn.Spectrum.Visible);
+    AssertFalse(Bn.SpectrumSqueezed);
   finally
     Bn.Free;
   end;

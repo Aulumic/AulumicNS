@@ -263,8 +263,8 @@ begin
   FList.TabOrder := 1;
   FBtnAgain.TabOrder := 2;
   FBtnFolder.TabOrder := 3;
-  FBtnOpen.TabOrder := 4;
-  FBtnClose.TabOrder := 5;
+  FBtnClose.TabOrder := 4;
+  FBtnOpen.TabOrder := 5;
   Layout;
   UpdateState;
 end;
@@ -290,8 +290,8 @@ begin
   FNote.SetBounds(S(24), FList.Top + FList.Height + S(6), W - S(48), S(22));
   FBtnAgain.SetBounds(S(24), BY, S(140), S(34));
   FBtnFolder.SetBounds(S(24) + S(140) + S(10), BY, S(150), S(34));
-  FBtnClose.SetBounds(W - S(24) - S(110), BY, S(110), S(34));
-  FBtnOpen.SetBounds(FBtnClose.Left - S(10) - S(190), BY, S(190), S(34));
+  FBtnOpen.SetBounds(W - S(24) - S(190), BY, S(190), S(34));
+  FBtnClose.SetBounds(FBtnOpen.Left - S(10) - S(110), BY, S(110), S(34));
 end;
 
 procedure TLibraryCheckForm.Resize;

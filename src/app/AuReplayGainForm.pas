@@ -601,7 +601,8 @@ begin
     2: if Ok then AText := FmtPeak(R^.TrackPeak) else AText := LBL_RG_EMPTY_CELL;
     3: if HasAlbum then AText := FmtDb(R^.AlbumGain) else AText := LBL_RG_EMPTY_CELL;
     4: if HasAlbum then AText := FmtPeak(R^.AlbumPeak) else AText := LBL_RG_EMPTY_CELL;
-    5: AText := RGStatusText(R^.Status);
+    { only what differs from the usual: a row ready to save shows nothing }
+    5: if R^.Status = rsReadyToSave then AText := '' else AText := RGStatusText(R^.Status);
   end;
 end;
 

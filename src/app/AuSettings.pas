@@ -66,6 +66,12 @@ procedure ReleaseDataLock(var AHandle: THandle);
 
 function AppDataDir: string;
 function CacheDir: string;
+
+var
+  { False (set before the folders are first asked for, by a program that
+    keeps no data of its own in them): the folders are named as they would
+    be beside the program, and nothing is made, tested or written there }
+  DataFolderWanted: Boolean = True;
 { the choice of this start }
 function AppDataFolder: TDataFolder;
 { the lock of this program's data folder, held until the program ends }
@@ -198,7 +204,15 @@ end;
 
 procedure ResolveDirs;
 begin
-  GFolder := ChooseDataFolder(ExtractFilePath(ParamStr(0)), RoamingDataDir);
+  if DataFolderWanted then
+    GFolder := ChooseDataFolder(ExtractFilePath(ParamStr(0)), RoamingDataDir)
+  else
+  begin
+    GFolder := Default(TDataFolder);
+    GFolder.Kind := dfkPortable;
+    GFolder.Data := ExtractFilePath(ParamStr(0)) + 'Data' + PathDelim;
+    GFolder.Cache := ExtractFilePath(ParamStr(0)) + 'Cache' + PathDelim;
+  end;
   GResolved := True;
 end;
 

@@ -9,6 +9,8 @@ unit AuHelp;
 
   Supported Markdown:
     # / ## / ###           headings (# and ## appear in the topic list)
+    <!-- group: Name -->   alone on its line: the group of the topics that
+                           follow in the topic list, up to the next such line
     paragraphs             consecutive lines are joined; blank line = new paragraph
     - item / * item        bullets;  "  - item" = second level
     1. item                numbered items
@@ -102,7 +104,18 @@ type
     Title: string;
     Block: Integer;
     Level: Integer;
+    Group: Integer;             // its place in TMdView.Groups; -1: in no group
   end;
+
+  { A row of the topic list: a group, or a topic or section (Index: the
+    place in the topics). Level: how far it is indented, 0 .. 2. }
+  THelpRowKind = (hrGroup, hrTopic);
+  THelpRow = record
+    Kind: THelpRowKind;
+    Index: Integer;
+    Level: Integer;
+  end;
+  THelpRows = array of THelpRow;
 
   { TMdView }
 
@@ -141,6 +154,9 @@ type
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
   public
     Topics: array of TMdTopic;
+    { the groups of the topic list, in the order of the text (none: a text
+      without group lines, whose list shows every topic and section) }
+    Groups: array of string;
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure LoadMarkdown(const Md: string);
@@ -199,6 +215,24 @@ function HelpImageResName(const AName: string): string;
 function RunHelpProbe(const AReport: string): Integer;
 {$ENDIF}
 
+{ The topic (level 1) that entry AIndex of the topics belongs to: itself, or
+  the topic a section stands under (-1: none) }
+function HelpTopicOf(const ATopics: array of TMdTopic; AIndex: Integer): Integer;
+{ The only topic of group AGroup when it has the group's own name (the row of
+  such a group stands for the topic, and its sections come right under it);
+  -1: a group of several topics, or of one with another name }
+function HelpSoloTopic(const ATopics: array of TMdTopic; const AGroups: array of string; AGroup: Integer): Integer;
+{ The rows of the topic list. A text with groups is a tree: every group, the
+  topics of the open group (AOpenGroup; -1: none), and the sections of the
+  topic being read (ACurTopic, a level 1 entry; -1: none). A text without
+  groups lists every topic and section. }
+function HelpListRows(const ATopics: array of TMdTopic; const AGroups: array of string;
+  AOpenGroup, ACurTopic: Integer): THelpRows;
+{ the row of entry AIndex of the topics in ARows (the group's row for the
+  topic a group stands for); -1: not shown }
+function HelpRowOf(const ARows: THelpRows; const ATopics: array of TMdTopic; const AGroups: array of string;
+  AIndex: Integer): Integer;
+
 var
   { the title of the help window; a second program that is built with this
     unit sets its own }
@@ -208,6 +242,105 @@ implementation
 
 const
   HELP_TEXT_SIZE = 14;      // the standard size of the help text
+  { a double click on a group's row is two clicks and then "activate": the
+    activate that follows a click this soon is not a third one }
+  GROUP_CLICK_MS = 600;
+
+function HelpTopicOf(const ATopics: array of TMdTopic; AIndex: Integer): Integer;
+begin
+  Result := AIndex;
+  if (Result < 0) or (Result > High(ATopics)) then Exit(-1);
+  while (Result > 0) and (ATopics[Result].Level <> 1) do Dec(Result);
+  if ATopics[Result].Level <> 1 then Result := -1;
+end;
+
+function HelpSoloTopic(const ATopics: array of TMdTopic; const AGroups: array of string; AGroup: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if (AGroup < 0) or (AGroup > High(AGroups)) then Exit;
+  for I := 0 to High(ATopics) do
+    if (ATopics[I].Group = AGroup) and (ATopics[I].Level = 1) then
+    begin
+      if Result >= 0 then Exit(-1);
+      Result := I;
+    end;
+  if (Result >= 0) and not SameText(ATopics[Result].Title, AGroups[AGroup]) then Result := -1;
+end;
+
+function HelpListRows(const ATopics: array of TMdTopic; const AGroups: array of string;
+  AOpenGroup, ACurTopic: Integer): THelpRows;
+var
+  N: Integer;
+
+  procedure Add(AKind: THelpRowKind; AIndex, ALevel: Integer);
+  begin
+    if N >= Length(Result) then SetLength(Result, N * 2 + 32);
+    Result[N].Kind := AKind;
+    Result[N].Index := AIndex;
+    Result[N].Level := ALevel;
+    Inc(N);
+  end;
+
+  { the topics of group AGroup (-1: those in front of the first group) }
+  procedure AddTopics(AGroup, ASolo, ATopicLevel: Integer);
+  var
+    I, H1: Integer;
+  begin
+    H1 := -1;
+    for I := 0 to High(ATopics) do
+    begin
+      if ATopics[I].Group <> AGroup then Continue;
+      if ATopics[I].Level = 1 then
+      begin
+        H1 := I;
+        if I <> ASolo then Add(hrTopic, I, ATopicLevel);
+      end
+      else if H1 = ASolo then
+        { the sections of the topic the group stands for come as its topics }
+        Add(hrTopic, I, ATopicLevel)
+      else if H1 = ACurTopic then
+        Add(hrTopic, I, ATopicLevel + 1);
+    end;
+  end;
+
+var
+  G, I: Integer;
+begin
+  Result := nil;
+  N := 0;
+  if Length(AGroups) = 0 then
+  begin
+    for I := 0 to High(ATopics) do
+      Add(hrTopic, I, IfThen(ATopics[I].Level = 1, 0, 1));
+  end
+  else
+  begin
+    AddTopics(-1, -2, 0);
+    for G := 0 to High(AGroups) do
+    begin
+      Add(hrGroup, G, 0);
+      if G = AOpenGroup then AddTopics(G, HelpSoloTopic(ATopics, AGroups, G), 1);
+    end;
+  end;
+  SetLength(Result, N);
+end;
+
+function HelpRowOf(const ARows: THelpRows; const ATopics: array of TMdTopic; const AGroups: array of string;
+  AIndex: Integer): Integer;
+var
+  I, G: Integer;
+begin
+  Result := -1;
+  if (AIndex < 0) or (AIndex > High(ATopics)) then Exit;
+  for I := 0 to High(ARows) do
+    if (ARows[I].Kind = hrTopic) and (ARows[I].Index = AIndex) then Exit(I);
+  G := ATopics[AIndex].Group;
+  if (G >= 0) and (HelpSoloTopic(ATopics, AGroups, G) = AIndex) then
+    for I := 0 to High(ARows) do
+      if (ARows[I].Kind = hrGroup) and (ARows[I].Index = G) then Exit(I);
+end;
 
 type
   { The picture panel above the help text: the screenshot of the section
@@ -278,6 +411,12 @@ type
     FTopics: TAuListView;
     FSearch: TAuEdit;
     FSyncing: Boolean;
+    { the topic list as a tree: its rows, the group that is open (-1: none)
+      and the topic being read, whose sections are shown (-1: none) }
+    FRows: THelpRows;
+    FOpenGroup, FCurTopic: Integer;
+    FGroupClickRow: Integer;
+    FGroupClickAt: QWord;
     FRight: TAuPanel;
     FPic: TMdPicture;
     FPicFrac: Single;             // the most of the pane's height the picture takes
@@ -297,8 +436,15 @@ type
     procedure PicStep(Sender: TObject);
     procedure PicDragBy(Sender: TObject);    procedure TopicDraw(Sender: TObject; G: TGfx; Row, Col: Integer; X, Y, W, H: Single; var Handled: Boolean);
     procedure TopicClick(Sender: TObject; Row: Integer);
+    procedure TopicCellClick(Sender: TObject; Row, Col, XInCell: Integer);
     function TopicName(Sender: TObject; Row: Integer): string;
     procedure TopicSel(Sender: TObject);
+    procedure RebuildRows;
+    procedure SelectRow(ARow: Integer);
+    procedure SyncList(ATopic: Integer; AForce: Boolean);
+    procedure GoTopicIndex(ATopic: Integer);
+    procedure ToggleGroup(AGroup: Integer);
+    function RowTitle(ARow: Integer): string;
     procedure ViewScrolled(Sender: TObject);
     procedure SearchEnter(Sender: TObject);
     procedure SearchChange(Sender: TObject);
@@ -625,6 +771,7 @@ var
   SL: TStringList;
   I, NB, J, NT: Integer;
   Raw, T, Body: UnicodeString;
+  GroupFrom: array of Integer;   // the block each group line stands in front of
   InComment: Boolean;
   Num, PE: Integer;
   Cells: TStringList;
@@ -706,6 +853,8 @@ begin
   FreeImages;
   SetLength(FBlocks, 0);
   SetLength(Topics, 0);
+  SetLength(Groups, 0);
+  GroupFrom := nil;
   NB := 0;
   InComment := False;
   Pending := '';
@@ -729,7 +878,19 @@ begin
       if Copy(T, 1, 4) = '<!--' then
       begin
         FlushPending;
-        if Pos('-->', T) = 0 then InComment := True;
+        if Pos('-->', T) = 0 then InComment := True
+        else
+        begin
+          { "group: Name" alone in a comment: the group of the topics that follow }
+          Body := Trim(Copy(T, 5, Pos('-->', T) - 5));
+          if LowerCase(Copy(Body, 1, 6)) = 'group:' then
+          begin
+            SetLength(Groups, Length(Groups) + 1);
+            Groups[High(Groups)] := UTF8Encode(Trim(Copy(Body, 7, MaxInt)));
+            SetLength(GroupFrom, Length(Groups));
+            GroupFrom[High(GroupFrom)] := NB;
+          end;
+        end;
         Continue;
       end;
       if T = '' then
@@ -859,6 +1020,10 @@ begin
       Topics[NT].Title := UTF8Encode(Body);
       Topics[NT].Block := I;
       if FBlocks[I].Kind = mkH1 then Topics[NT].Level := 1 else Topics[NT].Level := 2;
+      { the group whose line stands last in front of it }
+      Topics[NT].Group := -1;
+      for J := 0 to High(GroupFrom) do
+        if GroupFrom[J] <= I then Topics[NT].Group := J;
       NT := NT + 1;
     end;
 end;
@@ -2062,6 +2227,10 @@ begin
   FTopics.OnTypeText := @TopicName;
   FTopics.OnSelChange := @TopicSel;
   FTopics.OnActivate := @TopicClick;
+  FTopics.OnCellClick := @TopicCellClick;
+  FOpenGroup := -1;
+  FCurTopic := -1;
+  FGroupClickRow := -1;
 
   { the right side: the picture of the section being read stays at the top,
     the text scrolls under it }
@@ -2085,8 +2254,13 @@ begin
   FView.LoadMarkdown(LoadHelpText);
   FPic.WheelTarget := FView;
   ArrangeRight;
-  FTopics.RowCount := Length(FView.Topics);
-  if FTopics.RowCount > 0 then FTopics.SelectOnly(0);
+  { the list at the first topic, its group open }
+  FSyncing := True;
+  try
+    SyncList(0, True);
+  finally
+    FSyncing := False;
+  end;
   { Tab goes as the window reads: the search box, the topics, the text, then
     the line at the bottom with Close last (it is made first, for its place
     in the layout) }
@@ -2095,38 +2269,158 @@ begin
   ActiveControl := FView;
 end;
 
+function THelpWindow.RowTitle(ARow: Integer): string;
+begin
+  Result := '';
+  if (ARow < 0) or (ARow > High(FRows)) then Exit;
+  if FRows[ARow].Kind = hrGroup then Result := FView.Groups[FRows[ARow].Index]
+  else Result := FView.Topics[FRows[ARow].Index].Title;
+end;
+
+{ A group: an arrow (down while it is open) and its name in bold. A topic
+  and a section: indented by their level, the section dimmer. A text without
+  groups keeps its topics in bold at the left edge. }
 procedure THelpWindow.TopicDraw(Sender: TObject; G: TGfx; Row, Col: Integer; X, Y, W, H: Single; var Handled: Boolean);
+var
+  Indent: Integer;
+  Ic: TAuIcon;
 begin
   Handled := True;
-  if Row > High(FView.Topics) then Exit;
-  if FView.Topics[Row].Level = 1 then
-    G.Text(FView.Topics[Row].Title, X + S(10), Y, W - S(16), H, UIFont(13, True), clText, 0, 1)
-  else
-    G.Text(FView.Topics[Row].Title, X + S(26), Y, W - S(32), H, UIFont(13), clTextDim, 0, 1);
+  if (Row < 0) or (Row > High(FRows)) then Exit;
+  if FRows[Row].Kind = hrGroup then
+  begin
+    if FRows[Row].Index = FOpenGroup then Ic := icChevronDown else Ic := icChevronRight;
+    DrawIcon(G, Ic, X + S(14), Y + H / 2, S(12), clTextDim);
+    G.Text(RowTitle(Row), X + S(28), Y, W - S(34), H, UIFont(13, True), clText, 0, 1);
+    Exit;
+  end;
+  if Length(FView.Groups) = 0 then
+  begin
+    if FRows[Row].Level = 0 then
+      G.Text(RowTitle(Row), X + S(10), Y, W - S(16), H, UIFont(13, True), clText, 0, 1)
+    else
+      G.Text(RowTitle(Row), X + S(26), Y, W - S(32), H, UIFont(13), clTextDim, 0, 1);
+    Exit;
+  end;
+  Indent := S(22) + FRows[Row].Level * S(18);
+  G.Text(RowTitle(Row), X + Indent, Y, W - Indent - S(6), H, UIFont(13),
+    IfC(FRows[Row].Level >= 2, clTextDim, clText), 0, 1);
 end;
 
-{ what typing the first letters is matched against: the topic's title }
+{ what typing the first letters is matched against: the row's title }
 function THelpWindow.TopicName(Sender: TObject; Row: Integer): string;
 begin
-  if (Row >= 0) and (Row <= High(FView.Topics)) then Result := FView.Topics[Row].Title else Result := '';
+  Result := RowTitle(Row);
 end;
 
-procedure THelpWindow.TopicSel(Sender: TObject);
+{ the rows as the open group and the topic being read give them }
+procedure THelpWindow.RebuildRows;
 begin
-  if FSyncing then Exit;
-  if (FTopics.FocusedRow >= 0) and FTopics.Selected[FTopics.FocusedRow] then TopicClick(nil, FTopics.FocusedRow);
+  FRows := HelpListRows(FView.Topics, FView.Groups, FOpenGroup, FCurTopic);
+  FTopics.RowCount := Length(FRows);
+  FTopics.Changed;
 end;
-procedure THelpWindow.TopicClick(Sender: TObject; Row: Integer);
+
+procedure THelpWindow.SelectRow(ARow: Integer);
+var
+  Was: Boolean;
 begin
-  if Row > High(FView.Topics) then Exit;
-  FView.Highlight := -1;
+  if (ARow < 0) or (ARow >= FTopics.RowCount) then Exit;
+  Was := FSyncing;
   FSyncing := True;
   try
-    JumpToBlock(FView.Topics[Row].Block);
-    if not FTopics.Selected[Row] then FTopics.SelectOnly(Row);
+    if not FTopics.Selected[ARow] or (FTopics.FocusedRow <> ARow) then FTopics.SelectOnly(ARow);
+    FTopics.EnsureVisible(ARow);
   finally
-    FSyncing := False;
+    FSyncing := Was;
   end;
+end;
+
+{ The list follows the text: entry ATopic of the topics is being read. When
+  that is another topic than before (or AForce), its group opens and its
+  sections are shown; then its row is selected - unless its group was closed
+  by hand, which stays as it is while the same topic is read. }
+procedure THelpWindow.SyncList(ATopic: Integer; AForce: Boolean);
+var
+  H1, R: Integer;
+begin
+  if (ATopic < 0) or (ATopic > High(FView.Topics)) then
+  begin
+    if AForce then RebuildRows;
+    Exit;
+  end;
+  H1 := HelpTopicOf(FView.Topics, ATopic);
+  if AForce or (H1 <> FCurTopic) then
+  begin
+    FCurTopic := H1;
+    if (H1 >= 0) and (FView.Topics[H1].Group >= 0) then FOpenGroup := FView.Topics[H1].Group;
+    RebuildRows;
+  end;
+  R := HelpRowOf(FRows, FView.Topics, FView.Groups, ATopic);
+  if R >= 0 then SelectRow(R);
+end;
+
+{ to entry ATopic of the topics: the text jumps there, the list shows it }
+procedure THelpWindow.GoTopicIndex(ATopic: Integer);
+var
+  Was: Boolean;
+begin
+  if (ATopic < 0) or (ATopic > High(FView.Topics)) then Exit;
+  FView.Highlight := -1;
+  Was := FSyncing;
+  FSyncing := True;
+  try
+    JumpToBlock(FView.Topics[ATopic].Block);
+    SyncList(ATopic, True);
+  finally
+    FSyncing := Was;
+  end;
+end;
+
+{ opens a group and closes the one that was open, or closes it; a group
+  that stands for one topic also goes there when it opens }
+procedure THelpWindow.ToggleGroup(AGroup: Integer);
+var
+  I, Solo: Integer;
+begin
+  if (AGroup < 0) or (AGroup > High(FView.Groups)) then Exit;
+  if FOpenGroup = AGroup then FOpenGroup := -1 else FOpenGroup := AGroup;
+  RebuildRows;
+  for I := 0 to High(FRows) do
+    if (FRows[I].Kind = hrGroup) and (FRows[I].Index = AGroup) then SelectRow(I);
+  Solo := HelpSoloTopic(FView.Topics, FView.Groups, AGroup);
+  if (FOpenGroup = AGroup) and (Solo >= 0) then GoTopicIndex(Solo);
+end;
+
+{ a row chosen with the keys or the mouse: a topic or a section is gone to;
+  a group is only passed over (a click opens it: TopicCellClick) }
+procedure THelpWindow.TopicSel(Sender: TObject);
+var
+  R: Integer;
+begin
+  if FSyncing then Exit;
+  R := FTopics.FocusedRow;
+  if (R < 0) or (R > High(FRows)) or not FTopics.Selected[R] then Exit;
+  if FRows[R].Kind = hrTopic then GoTopicIndex(FRows[R].Index);
+end;
+
+{ a left click: on a group's row it opens or closes the group }
+procedure THelpWindow.TopicCellClick(Sender: TObject; Row, Col, XInCell: Integer);
+begin
+  if (Row < 0) or (Row > High(FRows)) or (FRows[Row].Kind <> hrGroup) then Exit;
+  FGroupClickRow := Row;
+  FGroupClickAt := GetTickCount64;
+  ToggleGroup(FRows[Row].Index);
+end;
+
+{ Enter or a double click: a topic is gone to, a group opens or closes (the
+  second click of a double click has done that already) }
+procedure THelpWindow.TopicClick(Sender: TObject; Row: Integer);
+begin
+  if (Row < 0) or (Row > High(FRows)) then Exit;
+  if FRows[Row].Kind = hrTopic then GoTopicIndex(FRows[Row].Index)
+  else if (Row <> FGroupClickRow) or (GetTickCount64 - FGroupClickAt > GROUP_CLICK_MS) then
+    ToggleGroup(FRows[Row].Index);
 end;
 
 { Shows the picture that belongs to the text being read, and gives it its
@@ -2293,16 +2587,7 @@ begin
   Sel := 0;
   for I := 0 to High(FView.Topics) do
     if FView.Topics[I].Block <= B then Sel := I;
-  if not FTopics.Selected[Sel] then
-  begin
-    FSyncing := True;
-    try
-      FTopics.SelectOnly(Sel);
-      FTopics.EnsureVisible(Sel);
-    finally
-      FSyncing := False;
-    end;
-  end;
+  SyncList(Sel, False);
 end;
 
 procedure THelpWindow.SearchEnter(Sender: TObject);
@@ -2383,6 +2668,15 @@ begin
   begin
     FView.Zoom(0);
     Key := 0;
+  end
+  { in the topic list, on a group: Arrow Right opens it, Arrow Left closes it }
+  else if (Shift = []) and (Key in [VK_LEFT, VK_RIGHT]) and (ActiveControl = FTopics) and
+    (FTopics.FocusedRow >= 0) and (FTopics.FocusedRow <= High(FRows)) and
+    (FRows[FTopics.FocusedRow].Kind = hrGroup) then
+  begin
+    if (Key = VK_RIGHT) <> (FRows[FTopics.FocusedRow].Index = FOpenGroup) then
+      ToggleGroup(FRows[FTopics.FocusedRow].Index);
+    Key := 0;
   end;
 end;
 
@@ -2402,7 +2696,7 @@ begin
 end;
 
 { the exact title first, then one that starts with Topic, then
-  one that contains it ("Artist Info" is not "Shortcuts in Artist Info") }
+  one that contains it ("EQ" is not "Parametric EQ") }
 procedure THelpWindow.GoTopic(const Topic: string);
 var
   I, Pass: Integer;
@@ -2416,7 +2710,7 @@ begin
       T := LowerCase(FView.Topics[I].Title);
       if ((Pass = 0) and (T = U)) or ((Pass = 1) and (Pos(U, T) = 1)) or ((Pass = 2) and (Pos(U, T) > 0)) then
       begin
-        TopicClick(nil, I);
+        GoTopicIndex(I);
         Exit;
       end;
     end;
@@ -2849,9 +3143,17 @@ begin
   { every topic: its heading under the picture, the picture of the topic }
   for I := 0 to High(FView.Topics) do
   begin
-    TopicClick(nil, I);
+    GoTopicIndex(I);
     Pump;
     CheckState('topic "' + FView.Topics[I].Title + '"');
+    { the list: the topic's row is there and selected, its group is open }
+    Want := HelpRowOf(FRows, FView.Topics, FView.Groups, I);
+    Check('the topic has its row in the list', (Want >= 0) and (FTopics.RowCount = Length(FRows)),
+      Format('"%s": row %d of %d', [FView.Topics[I].Title, Want, FTopics.RowCount]));
+    Check('that row is the selected one', (Want >= 0) and FTopics.Selected[Want] and (FTopics.FocusedRow = Want),
+      Format('"%s": row %d, the focus is on %d', [FView.Topics[I].Title, Want, FTopics.FocusedRow]));
+    Check('the group of the topic is open', (Length(FView.Groups) = 0) or (FOpenGroup = FView.Topics[I].Group),
+      Format('"%s": group %d, open %d', [FView.Topics[I].Title, FView.Topics[I].Group, FOpenGroup]));
     Check('the heading of the topic is at the top of the text',
       (FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset >= 0) and
       (FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset <= S(60)) or

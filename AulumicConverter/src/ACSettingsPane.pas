@@ -102,6 +102,9 @@ const
   the standard look (dark, the first accent). }
 procedure ChooseStartTheme(const AThemeOpt, AAccentOpt: string; AStoredMode, AStoredAccent: Integer;
   out AMode, AAccent: Integer);
+{ The hue of the custom accent a start uses: --accent-hue (Aulumic hands over
+  its own) wins over the stored one; -1 when neither is a hue (0 .. 359). }
+function ChooseStartHue(const AHueOpt: string; AStoredHue: Integer): Integer;
 
 implementation
 
@@ -137,6 +140,13 @@ const
   QUALITY_STANDARD = 0;
   DSD_GAINS: array[0..2] of Integer = (0, 3, 6);
 
+function ChooseStartHue(const AHueOpt: string; AStoredHue: Integer): Integer;
+begin
+  Result := StrToIntDef(AHueOpt, -1);
+  if (Result < 0) or (Result > 359) then Result := AStoredHue;
+  if (Result < 0) or (Result > 359) then Result := -1;
+end;
+
 procedure ChooseStartTheme(const AThemeOpt, AAccentOpt: string; AStoredMode, AStoredAccent: Integer;
   out AMode, AAccent: Integer);
 
@@ -147,7 +157,7 @@ procedure ChooseStartTheme(const AThemeOpt, AAccentOpt: string; AStoredMode, ASt
 
   function AccentOk(A: Integer): Boolean;
   begin
-    Result := (A >= 0) and (A < AccentCount);
+    Result := (A >= 0) and (A < AccentKinds);
   end;
 
 var

@@ -6,6 +6,51 @@ Coming in the next version
 -------------------------------------------------------------------------------
 
 
+Version 1.1.0.35 (20 December 2026)
+-------------------------------------------------------------------------------
+
+Appearance
+  - The accent colour can now also follow the accent colour of Windows, or
+    be any colour, picked on a strip in Preferences > Appearance. Both are
+    also in Main menu > View > Theme.
+
+Check files
+  - A new tool finds damaged music files. It reads each file from
+    beginning to end and lists the ones with damaged parts, the ones that
+    stop too early and the ones that can't be read at all. For FLAC files
+    it also checks the fingerprint stored inside the file. Right-click an
+    album, a folder or some tracks and choose Tools > Check files, or check
+    the whole library from Main menu > Tools. The files themselves are
+    never changed.
+
+General
+  - The tree and tile buttons of the library are now one switch.
+  - Some layout and design improvements: fainter empty rating stars, and
+    buttons, margins and columns that line up better.
+  - The help's topic list is now grouped: eight groups that open and
+    close, with the sections of a topic shown while it is read.
+  - Some stability improvements in the waveform, the spectrum and Artist
+    Info.
+  - A ReplayGain scan and a conversion of FLAC files are now faster.
+  - A ReplayGain scan of DSD128 files and higher is now about twice as
+    fast. Its values can differ by 0.01 dB from those of an earlier scan.
+  - Some speed improvements in the library scan and in auto-playlists with
+    a codec rule.
+  - Fixed: a damaged FLAC file could play shorter than its length.
+  - Fixed: some output device names were shown with an open bracket.
+  - The mini player's right-click menu now opens wherever it is clicked,
+    not only on the seek bar.
+  - The right-click menus of the full screen view and the mini player now
+    have Back to the main window.
+  - Fixed: the seek bar could jump back to the old position for a moment
+    after a click.
+  - The spectrum in the banner now lies in the banner's bottom row, after
+    the track line: wider, with finer bars. It gets lower with the banner
+    and isn't shown when the banner is too low or the window too narrow.
+    The banner and the full screen view no longer show resting lines
+    while nothing plays.
+
+
 Version 1.1.0.34 (18 December 2026)
 -------------------------------------------------------------------------------
 

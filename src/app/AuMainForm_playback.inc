@@ -357,8 +357,7 @@ var
 begin
   if FSpecAn = nil then
   begin
-    FSpecAn := TSpectrumAnalyser.Create(3);
-    FSpecAnFine := TSpectrumAnalyser.Create(6);
+    FSpecAn := TSpectrumAnalyser.Create(6);
     SetLength(FSpecBuf, SPECTRUM_N);
   end;
   if FSpecGate = nil then FSpecGate := TSpectrumGate.Create;
@@ -371,26 +370,18 @@ begin
     if FSpecGate.Allows(ATap) then
       Ok := FPlayback.Engine.ReadSpectrum(ATap, SPECTRUM_N, @FSpecBuf[0], Rate);
   end;
-  { the banner's thirds and the full screen's sixths of an octave come from
-    the same samples }
-  if ABanner then
+  { the banner and the full screen view show the same sixths of an octave:
+    one analysis, moved once per tick, handed to each spectrum shown }
+  if ABanner or (AFull <> nil) then
   begin
     if Ok then FSpecAn.Analyse(@FSpecBuf[0], Rate)
     else if not AHave then FSpecAn.AnalyseNothing;
     FSpecAn.Step(AElapsedMs);
-    PassBands(FSpecAn, FBanner.Spectrum);
+    if ABanner then PassBands(FSpecAn, FBanner.Spectrum);
+    if AFull <> nil then PassBands(FSpecAn, AFull);
   end
   else
     FSpecAn.Reset;        // not shown: nothing old is left to fall when it comes back
-  if AFull <> nil then
-  begin
-    if Ok then FSpecAnFine.Analyse(@FSpecBuf[0], Rate)
-    else if not AHave then FSpecAnFine.AnalyseNothing;
-    FSpecAnFine.Step(AElapsedMs);
-    PassBands(FSpecAnFine, AFull);
-  end
-  else
-    FSpecAnFine.Reset;
 end;
 
 procedure TMainForm.PassBands(An: TSpectrumAnalyser; ABars: TAuSpectrumBars);
@@ -452,6 +443,7 @@ var
   HasL, HasR, CL, CR: Boolean;
   PL, PR: Single;
   NowTick, Elapsed: QWord;
+  TapNow: LongInt;
   FullMeter: TAuPeakMeter;       // the full screen view's, while it shows one
   FullSpec: TAuSpectrumBars;     // the same for the spectrum
   BannerSpec: Boolean;
@@ -470,13 +462,16 @@ begin
     if FSpecGate <> nil then FSpecGate.Reset;
     { hidden: nothing old is left to fall when it is shown again }
     if (FPlayback.State = psPlaying) and (FSpecAn <> nil) then
-    begin
       FSpecAn.Reset;
-      FSpecAnFine.Reset;
-    end;
   end
-  else
+  else if not SpectrumTapOn then
+  begin
+    { switched on: a window counts once it lies behind this place - a slice
+      still on its way from before the spectrum was hidden does not }
     SpectrumTapOn := True;
+    if FSpecGate = nil then FSpecGate := TSpectrumGate.Create;
+    if FPlayback.Engine.SpectrumPos(TapNow) then FSpecGate.StartAt(TapNow);
+  end;
   if not ((FBanner.ShowMeter and FBanner.Meter.Visible) or (FullMeter <> nil) or
     BannerSpec or (FullSpec <> nil)) then Exit;
   {$IFDEF DEBUG}
@@ -583,7 +578,6 @@ begin
     FBanner.Spectrum.Active := False;
     if FullSpec <> nil then FullSpec.Active := False;
     if FSpecAn <> nil then FSpecAn.Reset;
-    if FSpecAnFine <> nil then FSpecAnFine.Reset;
     FMeterFifoLen := 0;
     FMeterLastTick := 0;
     FMeterAccMs := 0;
@@ -1533,23 +1527,30 @@ begin
   else FToneMenu.PopupAtCursor;
 end;
 
-{ the right-click menu of the seek bars (main window, full screen view, mini
-  player): Stop after current track, and two switches of how the bar shows
-  the track }
-procedure TMainForm.SeekContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
+{ the seek bar's entries: Stop after current track, and two switches of how
+  the bar shows the track. The main window's seek bar has them alone, the
+  menus of the full screen view and the mini player have them too - a new
+  entry of the seek bar goes in here and reaches all three }
+procedure TMainForm.AddSeekEntries(AMenu: TAuMenu);
 var
   It: TAuMenuItem;
+begin
+  It := AMenu.Add('Stop after current track', @MnStopAfter, icNone, 'Ctrl+E');
+  It.Checked := (FPlayback <> nil) and FPlayback.StopAfterCurrent;
+  AMenu.AddSeparator;
+  It := AMenu.Add('Waveform in the seek bar', @MnViewWaveform);
+  It.Checked := AppSettings.Data.WaveformSeekBar;
+  It := AMenu.Add('Show remaining time', @MnSeekRemaining);
+  It.Checked := AppSettings.Data.ShowRemainingTime;
+end;
+
+{ the right-click menu of the main window's seek bar }
+procedure TMainForm.SeekContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
 begin
   Handled := True;
   FreeAndNil(FSeekMenu);
   FSeekMenu := TAuMenu.Create;
-  It := FSeekMenu.Add('Stop after current track', @MnStopAfter, icNone, 'Ctrl+E');
-  It.Checked := (FPlayback <> nil) and FPlayback.StopAfterCurrent;
-  FSeekMenu.AddSeparator;
-  It := FSeekMenu.Add('Waveform in the seek bar', @MnViewWaveform);
-  It.Checked := AppSettings.Data.WaveformSeekBar;
-  It := FSeekMenu.Add('Show remaining time', @MnSeekRemaining);
-  It.Checked := AppSettings.Data.ShowRemainingTime;
+  AddSeekEntries(FSeekMenu);
   { the menu key or Shift+F10: below the bar }
   if (MousePos.X < 0) and (MousePos.Y < 0) and (Sender is TControl) then
     FSeekMenu.PopupBelow(TControl(Sender))

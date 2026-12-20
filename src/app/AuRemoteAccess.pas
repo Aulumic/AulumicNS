@@ -99,9 +99,10 @@ type
     function Version: Integer;
   end;
 
-{ a device's name as it is kept: no control characters, trimmed, at most
-  REMOTE_NAME_MAX characters, 'Device' when nothing is left }
-function CleanDeviceName(const AName: string): string;
+{ the name of a phone or tablet as it is kept: no control characters,
+  trimmed, at most REMOTE_NAME_MAX characters, 'Device' when nothing is left
+  (not uAudioUtils.CleanDeviceName, which shortens an output device's name) }
+function CleanRemoteName(const AName: string): string;
 { six random digits ('' when Windows gives no random bytes) }
 function MakeRemoteCode: string;
 function IsRemoteCode(const S: string): Boolean;
@@ -114,7 +115,7 @@ uses
 const
   TIME_FORMAT = 'yyyymmddhhnnss';
 
-function CleanDeviceName(const AName: string): string;
+function CleanRemoteName(const AName: string): string;
 var
   I, Chars: Integer;
 begin
@@ -260,7 +261,7 @@ begin
       D.Id := Copy(L, 1, P1 - 1);
       D.KeyHash := Copy(L, P1 + 1, P2 - P1 - 1);
       D.LastUsed := TextToTime(Copy(L, P2 + 1, P3 - P2 - 1));
-      D.Name := CleanDeviceName(Copy(L, P3 + 1, MaxInt));
+      D.Name := CleanRemoteName(Copy(L, P3 + 1, MaxInt));
       D.Connections := 0;
       if not IsHex(D.Id, 8) or not IsHex(D.KeyHash, 64) then Continue;
       N := Length(NewList);
@@ -398,7 +399,7 @@ begin
   if not RandomBytes(32, KeyBytes) or not RandomBytes(4, IdBytes) then Exit(prFailed);
   Hash := HexOf(Sha256Bytes(HexOf(KeyBytes)));
   if Length(Hash) <> 64 then Exit(prFailed);
-  Name := CleanDeviceName(AName);
+  Name := CleanRemoteName(AName);
 
   EnterCriticalSection(FLock);
   try

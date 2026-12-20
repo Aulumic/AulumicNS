@@ -534,6 +534,8 @@ type
     FWantX: Single;             // the x the caret keeps on Up / Down (-1 none)
     FTextSize: Single;
     FPlain: Boolean;
+    FHeadings: array of UnicodeString;
+    FDimLabels: Boolean;
     { the scroll bar, shown while the text is taller than the box. FScrollY
       is the offset the text is drawn at; the two are kept in step by
       UpdateBar / SetScrollY and BarScrolled. }
@@ -592,6 +594,10 @@ type
     function LineStartOf(ALine: Integer): Integer;
     { no box: the text on the parent's background (a text to read) }
     property Plain: Boolean read FPlain write SetPlain;
+    { lines that are headings of a text to read: drawn in the accent colour }
+    procedure SetHeadings(const AHeadings: array of string);
+    { a line 'Label: value' is drawn with its label dim (a text to read) }
+    property DimLabels: Boolean read FDimLabels write FDimLabels;
   end;
 
   { a window that fades in when it opens (menus, popups,
@@ -680,6 +686,7 @@ type
   private
     FItems: TStringList;
     FItemIndex: Integer;
+    FEmptyIndex: Integer;
     FOnChange: TNotifyEvent;
     FPopup: TAuPopup;
     FList: TAuPopupList;
@@ -702,6 +709,9 @@ type
     property Items: TStringList read FItems;
     property ItemIndex: Integer read FItemIndex write SetItemIndex;
     property Text: string read GetText;
+    { the choice that means 'none': the closed box shows it as a faint dash
+      (the list still names it); -1 = no such choice }
+    property EmptyIndex: Integer read FEmptyIndex write FEmptyIndex;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
   end;
 
@@ -874,7 +884,9 @@ type
     property Shadow: Boolean read FShadow write FShadow;
   end;
 
-  { TAuSwatches - accent colour picker }
+  { TAuSwatches - accent colour picker: the six accents, the accent of
+    Windows (a window mark on it) and the custom one (a ring of colours
+    until it has a hue) }
 
   TAuSwatches = class(TAuControl)
   private
@@ -891,6 +903,21 @@ type
     constructor Create(AOwner: TComponent); override;
     property ItemIndex: Integer read FIndex write SetIndex;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
+  end;
+
+  { TAuHueSlider - the hue of the custom accent, 0 .. 359: the track shows
+    the accent each hue gives in the theme shown }
+  TAuHueSlider = class(TAuSlider)
+  private
+    FCols: array[0..359] of TARGB;
+    FColsMade: Boolean;
+    FColsDark: Boolean;
+  protected
+    procedure DrawTrack(G: TGfx; FX: Single; AFill: TARGB); override;
+  public
+    constructor Create(AOwner: TComponent); override;
+    // the colour the track shows at a hue
+    function ColourAt(AHue: Integer): TARGB;
   end;
 
   { TAuHintWindow - themed tool tips (replaces the native hint window) }
@@ -3737,6 +3764,15 @@ begin
   FAnchor := FCaret;
 end;
 
+procedure TAuMemo.SetHeadings(const AHeadings: array of string);
+var
+  I: Integer;
+begin
+  SetLength(FHeadings, Length(AHeadings));
+  for I := 0 to High(AHeadings) do FHeadings[I] := UTF8Decode(AHeadings[I]);
+  Invalidate;
+end;
+
 procedure TAuMemo.DoPaint(G: TGfx);
 var
   Bd: TARGB;
@@ -3746,6 +3782,8 @@ var
   Fg: TARGB;
   Line: UnicodeString;
   St: UINT;
+  K, Colon: Integer;
+  Head: Boolean;
 begin
   Layout;
   G.FillRect(0, 0, Width, Height, EffBack);
@@ -3783,7 +3821,24 @@ begin
       end;
     end;
     Line := Copy(FText, FLines[I].Start + 1, FLines[I].Len);
-    if Line <> '' then G.TextW(Line, PadX, Y, Width - PadX, LineH, F, Fg, 0, 1, tfNoEllipsis);
+    if Line <> '' then
+    begin
+      Head := False;
+      for K := 0 to High(FHeadings) do
+        if Line = FHeadings[K] then Head := True;
+      Colon := 0;
+      if FDimLabels and not Head then Colon := Pos(': ', Line);
+      if Head then
+        G.TextW(Line, PadX, Y, Width - PadX, LineH, F, clAccentText, 0, 1, tfNoEllipsis)
+      else if Colon > 0 then
+      begin
+        G.TextW(Copy(Line, 1, Colon + 1), PadX, Y, Width - PadX, LineH, F, clTextDim, 0, 1, tfNoEllipsis);
+        X1 := PadX + TextWidthW(Copy(Line, 1, Colon + 1), F);
+        G.TextW(Copy(Line, Colon + 2, MaxInt), X1, Y, Width - X1, LineH, F, Fg, 0, 1, tfNoEllipsis);
+      end
+      else
+        G.TextW(Line, PadX, Y, Width - PadX, LineH, F, Fg, 0, 1, tfNoEllipsis);
+    end;
   end;
   if Focused and CaretOn and not FReadOnly then
   begin
@@ -4475,6 +4530,7 @@ begin
   TabStop := True;
   FItems := TStringList.Create;
   FItemIndex := -1;
+  FEmptyIndex := -1;
   Width := S(200);
   Height := S(32);
 end;
@@ -4529,7 +4585,10 @@ begin
   if Open or ShowFocus then G.StrokeRound(0, 0, Width, Height, S(7), FocusLineW, Bd)
   else G.StrokeRound(0, 0, Width, Height, S(7), 1, Bd);
   if Enabled then Fg := clText else Fg := clTextFaint;
-  G.Text(GetText, S(12), 0, Width - S(40), Height, UIFont(13), Fg, 0, 1);
+  if (FEmptyIndex >= 0) and (FItemIndex = FEmptyIndex) then
+    G.Text(#$E2#$80#$93, S(12), 0, Width - S(40), Height, UIFont(13), clTextFaint, 0, 1)
+  else
+    G.Text(GetText, S(12), 0, Width - S(40), Height, UIFont(13), Fg, 0, 1);
   if Open then DrawIcon(G, icChevronUp, Width - S(18), Height / 2, S(14), clTextDim)
   else DrawIcon(G, icChevronDown, Width - S(18), Height / 2, S(14), clTextDim);
 end;
@@ -5434,7 +5493,7 @@ constructor TAuSwatches.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   Height := S(36);
-  Width := S(AccentCount * 40);
+  Width := S(AccentKinds * 40);
   FHoverIdx := -1;
   TabStop := True;
   FWantKeys := True;
@@ -5442,7 +5501,7 @@ end;
 
 procedure TAuSwatches.SetIndex(V: Integer);
 begin
-  if (V < 0) or (V >= AccentCount) or (V = FIndex) then Exit;
+  if (V < 0) or (V >= AccentKinds) or (V = FIndex) then Exit;
   FIndex := V;
   Invalidate;
   if Assigned(FOnChange) then FOnChange(Self);
@@ -5451,27 +5510,49 @@ end;
 function TAuSwatches.ItemAt(X: Integer): Integer;
 begin
   Result := X div S(40);
-  if (Result < 0) or (Result >= AccentCount) then Result := -1;
+  if (Result < 0) or (Result >= AccentKinds) then Result := -1;
 end;
 
 procedure TAuSwatches.DoPaint(G: TGfx);
+const
+  RING_PARTS = 12;
 var
-  I: Integer;
-  CX, CY: Single;
+  I, K: Integer;
+  CX, CY, Q: Single;
+  C, Mark: TARGB;
+  Wheel: Boolean;
 begin
   G.FillRect(0, 0, Width, Height, EffBack);
   CY := Height / 2;
-  for I := 0 to AccentCount - 1 do
+  for I := 0 to AccentKinds - 1 do
   begin
     CX := I * S(40) + S(18);
+    C := AccentSample(I);
+    { the custom circle before it has a hue: a ring of the colours it offers }
+    Wheel := (I = ACCENT_CUSTOM) and ((AccentHue < 0) or (AccentHue > 359));
     if I = FIndex then
     begin
-      G.StrokeCircle(CX, CY, S(15), SF(2), AccentSample(I));
+      G.StrokeCircle(CX, CY, S(15), SF(2), C);
       if ShowFocus then G.StrokeCircle(CX, CY, SF(17.5), SF(1.2), clText);
     end
     else if I = FHoverIdx then G.StrokeCircle(CX, CY, S(15), SF(1.5), clBorderHi);
-    G.FillCircle(CX, CY, S(11), AccentSample(I));
-    if I = FIndex then DrawIcon(G, icCheck, CX, CY, S(12), $FFFFFFFF);
+    if Wheel then
+      for K := 0 to RING_PARTS - 1 do
+        G.Arc(CX, CY, SF(7.25), K * 360 / RING_PARTS - 90, 360 / RING_PARTS + 1, SF(7.5),
+          AccentForHue(K * 360 / RING_PARTS, ThemeIsDark))
+    else
+      G.FillCircle(CX, CY, S(11), C);
+    Mark := OnAccentFor(C);
+    if I = FIndex then DrawIcon(G, icCheck, CX, CY, S(12), Mark)
+    else if I = ACCENT_WINDOWS then
+    begin
+      { the mark of Windows: four panes }
+      Q := SF(3);
+      G.FillRect(CX - Q - SF(0.5), CY - Q - SF(0.5), Q, Q, Mark);
+      G.FillRect(CX + SF(0.5), CY - Q - SF(0.5), Q, Q, Mark);
+      G.FillRect(CX - Q - SF(0.5), CY + SF(0.5), Q, Q, Mark);
+      G.FillRect(CX + SF(0.5), CY + SF(0.5), Q, Q, Mark);
+    end;
   end;
 end;
 
@@ -5507,6 +5588,51 @@ begin
     Exit;
   end;
   Key := 0;
+end;
+
+{ ---- TAuHueSlider ---- }
+
+constructor TAuHueSlider.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  SetRange(0, 359);
+  Step := 1;
+  BigStep := 10;
+  AlwaysThumb := True;
+end;
+
+function TAuHueSlider.ColourAt(AHue: Integer): TARGB;
+var
+  H: Integer;
+begin
+  if (not FColsMade) or (FColsDark <> ThemeIsDark) then
+  begin
+    for H := 0 to 359 do FCols[H] := AccentForHue(H, ThemeIsDark);
+    FColsDark := ThemeIsDark;
+    FColsMade := True;
+  end;
+  Result := FCols[EnsureRange(AHue, 0, 359)];
+end;
+
+procedure TAuHueSlider.DrawTrack(G: TGfx; FX: Single; AFill: TARGB);
+var
+  TY, TH, X, W, PartW: Single;
+  I, N: Integer;
+begin
+  TH := S(10);
+  TY := (Height - TH) / 2;
+  W := TrackWidth;
+  if W <= 0 then Exit;
+  { the ends round, in the colours of the first and the last hue }
+  G.FillCircle(TrackLeft, Height / 2, TH / 2, ColourAt(0));
+  G.FillCircle(TrackLeft + W, Height / 2, TH / 2, ColourAt(359));
+  N := Math.Max(1, Round(W / SF(2)));
+  PartW := W / N;
+  for I := 0 to N - 1 do
+  begin
+    X := TrackLeft + I * PartW;
+    G.FillRect(X, TY, PartW + SF(0.5), TH, ColourAt(Round(359 * (I + 0.5) / N)));
+  end;
 end;
 
 { ---- TAuHintWindow ---- }

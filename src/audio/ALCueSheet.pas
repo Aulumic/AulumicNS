@@ -103,10 +103,14 @@ type
     FSheets: array of TCueSheet;
     FTimes: array of Int64;
     function Names(const ASheet: TCueSheet; const AMusicFile: string): Integer;
+    procedure LoadSheets(ATimes: TStringList);
   public
     // The folder with no sheet read (the start of Create and of Clone)
     constructor CreateEmpty(const ADir: string);
     constructor Create(const ADir: string);
+    // The folder from a listing the caller has made: the names of its .cue
+    // files, each with its file time as the object
+    constructor CreateFromList(const ADir: string; ACueFiles: TStrings);
     destructor Destroy; override;
     // The same sheets as an object of its own, without reading the disk
     function Clone: TCueFolder;
@@ -710,17 +714,40 @@ begin
         SysUtils.FindClose(SR);
       end;
     end;
-    Times.Sort;
-    SetLength(FSheets, Times.Count);
-    SetLength(FTimes, Times.Count);
-    for I := 0 to Times.Count - 1 do
-    begin
-      FNames.Add(Times[I]);
-      FTimes[I] := PtrInt(Times.Objects[I]);
-      LoadCueFile(FDir + Times[I], FSheets[I]);
-    end;
+    LoadSheets(Times);
   finally
     Times.Free;
+  end;
+end;
+
+constructor TCueFolder.CreateFromList(const ADir: string; ACueFiles: TStrings);
+var
+  Times: TStringList;
+begin
+  CreateEmpty(ADir);
+  Times := TStringList.Create;
+  try
+    Times.AddStrings(ACueFiles);
+    LoadSheets(Times);
+  finally
+    Times.Free;
+  end;
+end;
+
+// Reads the sheets named in ATimes (each with its file time as the object),
+// in the order of their names
+procedure TCueFolder.LoadSheets(ATimes: TStringList);
+var
+  I: Integer;
+begin
+  ATimes.Sort;
+  SetLength(FSheets, ATimes.Count);
+  SetLength(FTimes, ATimes.Count);
+  for I := 0 to ATimes.Count - 1 do
+  begin
+    FNames.Add(ATimes[I]);
+    FTimes[I] := PtrInt(ATimes.Objects[I]);
+    LoadCueFile(FDir + ATimes[I], FSheets[I]);
   end;
 end;
 

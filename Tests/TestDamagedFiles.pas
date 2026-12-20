@@ -82,6 +82,13 @@ type
     procedure AFlacWithoutItsLengthGetsIt;
     procedure AFlacSeekTableOfAnotherFileIsNotBelieved;
     procedure AFlacOfOnlyDamagedFramesEnds;
+    procedure ARiceFrameThatReadsTooFarLosesNoOtherFrame;
+    procedure AFlacCutInsideAFrameHeaderEnds;
+    procedure AFalseFlacHeaderOfAnotherChannelCountIsPassedOver;
+    procedure FlacFramesWithoutHeadersAreSilenceOfTheirLength;
+    procedure AFlacWhoseFramesDoNotCountFromZeroGetsNoSilence;
+    procedure AByteBetweenTwoFlacFramesLosesNoFrame;
+    procedure ARiceCodedFlacCutShortGivesItsWholeFrames;
     procedure ADamagedApeFrameIsSilenceOfItsLength;
     procedure DamagedApeFilesAreReadWithoutAFault;
     procedure AnApeTagThatDoesNotFitIsNotRewritten;
@@ -99,12 +106,21 @@ type
     procedure DamagedOpusFiles;
     procedure DamagedWmaFiles;
     procedure ALostVorbisPageIsSilenceCountedByTheSource;
+    { the file check (AuFileCheck) }
+    procedure AGoodFileIsFine;
+    procedure TheFlacMd5IsComparedWithTheSamples;
+    procedure ADamagedFlacFrameIsNamedWithItsPlace;
+    procedure AFileCutOffIsShorterThanItSays;
+    procedure AFileThatCannotBeOpenedSaysSo;
+    procedure AStoppedOrBusyCheckIsNotAResult;
+    procedure TheJobChecksEveryFileOnceAndStepsAside;
+    procedure TheFindingsReadAsTheListShowsThem;
   end;
 
 implementation
 
 uses
-  Windows, base64, AuAudioTypes, ALReaderFLAC, ALReaderALAC, ALReaderAPE, ALMp4, ALAudioTypes, ALReaders, ALSourceFactory, ALMetadata, AudioTag, baseTag, tag_id3v2,
+  Windows, base64, md5, AuAudioTypes, AuFileCheck, ALReaderWAV, ALReaderFLAC, ALReaderALAC, ALReaderAPE, ALMp4, ALAudioTypes, ALReaders, ALSourceFactory, ALMetadata, AudioTag, baseTag, tag_id3v2,
   tag_vorbis, file_ape, file_ogg, file_wma, AuWaveform, TestApe, TestOggTags, TestWmaTags, TestWma, TestHelpers;
 
 {$I AlacFixtures.inc}
@@ -2268,6 +2284,306 @@ end;
 
 { A file whose frames are all damaged is not played as silence from end to
   end: after a number of them in a row the track ends there }
+{ small numbers with a larger one now and then, for Rice-coded test frames }
+function RiceSample(AFrame, AChannel, ABits: Integer): Integer;
+begin
+  Result := ((AFrame * 7 + AChannel * 3) mod 11) - 5;
+  if AFrame mod 97 = 13 then Result := 300 - 600 * AChannel;
+end;
+
+type
+  TSmallInts = array of SmallInt;
+
+{ a 16-bit stereo FLAC file in memory, read to its end }
+function ReadFlac16(const AName: string; out ADamaged: Integer): TSmallInts;
+var
+  R: TFlacReader;
+  Total, Got: Integer;
+begin
+  Result := nil;
+  SetLength(Result, 65536);
+  Total := 0;
+  R := TFlacReader.Create(AName);
+  try
+    repeat
+      if Length(Result) - Total < 16384 then SetLength(Result, Length(Result) * 2);
+      Got := R.ReadData(@Result[Total], 16384 * 2);
+      if Got > 0 then Inc(Total, Got div 2);
+    until Got <= 0;
+    ADamaged := R.DamagedFrames;
+  finally
+    R.Free;
+  end;
+  SetLength(Result, Total);
+end;
+
+{ a damaged Rice parameter makes the second channel of frame 1 read on into
+  frame 2: frame 1 is silence, and frame 2 and those after it are still there }
+procedure TTestDamagedFiles.ARiceFrameThatReadsTooFarLosesNoOtherFrame;
+const
+  BLOCK = 4096;
+  FRAMES = 6;
+  PARAM = 3;
+
+  function ChannelBits(AFirst, ACh: Integer): Integer;
+  var
+    I, V: Integer;
+    U: Cardinal;
+  begin
+    Result := 8 + 2 + 4 + 4;
+    for I := 0 to BLOCK - 1 do
+    begin
+      V := RiceSample(AFirst + I, ACh, 16);
+      if V >= 0 then U := Cardinal(V) shl 1 else U := (Cardinal(-(V + 1)) shl 1) or 1;
+      Inc(Result, Integer(U shr PARAM) + 1 + PARAM);
+    end;
+  end;
+
+var
+  B: TBytes;
+  D: TSmallInts;
+  Frame1, Bit, I, Ch, Damaged, V: Integer;
+begin
+  WriteRiceFlac(FDir + 'good.flac', FRAMES * BLOCK, @RiceSample, BLOCK, 0, PARAM);
+  B := ReadFileBytes(FDir + 'good.flac');
+  Frame1 := 42 + 8 + (ChannelBits(0, 0) + ChannelBits(0, 1) + 7) div 8 + 2;
+  AssertTrue('Frame 1 begins with its sync code', (B[Frame1] = $FF) and (B[Frame1 + 1] = $F8));
+  { the second bit of the second channel's Rice parameter: 3 becomes 7 }
+  Bit := 64 + ChannelBits(BLOCK, 0) + 14 + 1;
+  B[Frame1 + Bit div 8] := B[Frame1 + Bit div 8] or ($80 shr (Bit mod 8));
+  PutMemFile(MEM + 'far.flac', B);
+  D := ReadFlac16(MEM + 'far.flac', Damaged);
+  AssertEquals('The track keeps its length', FRAMES * BLOCK * 2, Length(D));
+  AssertEquals('One frame is counted as damaged', 1, Damaged);
+  for I := 0 to FRAMES * BLOCK - 1 do
+    for Ch := 0 to 1 do
+    begin
+      V := D[I * 2 + Ch];
+      if (I >= BLOCK) and (I < 2 * BLOCK) then
+      begin
+        if V <> 0 then Fail(Format('Frame %d of the damaged block is not silent: %d', [I, V]));
+      end
+      else if V <> RiceSample(I, Ch, 16) then
+        Fail(Format('Frame %d, channel %d: %d instead of %d', [I, Ch, V, RiceSample(I, Ch, 16)]));
+    end;
+end;
+
+{ a file that ends inside the header of a frame ends there, without an error }
+procedure TTestDamagedFiles.AFlacCutInsideAFrameHeaderEnds;
+const
+  BLOCK = 4096;
+var
+  B: TBytes;
+  D: TSmallInts;
+  FrameLen, Cut, I, Ch, Damaged: Integer;
+begin
+  WritePatternFlac(FDir + 'good.flac', 3 * BLOCK);
+  B := ReadFileBytes(FDir + 'good.flac');
+  FrameLen := (Length(B) - 42) div 3;
+  for Cut := 6 to 7 do
+  begin
+    PutMemFile(MEM + 'cuthdr.flac', Copy(B, 0, 42 + 2 * FrameLen + Cut));
+    D := ReadFlac16(MEM + 'cuthdr.flac', Damaged);
+    AssertEquals(Format('%d bytes of the header left: the two whole frames', [Cut]),
+      2 * BLOCK * 2, Length(D));
+    for I := 0 to 2 * BLOCK - 1 do
+      for Ch := 0 to 1 do
+        if D[I * 2 + Ch] <> PatternSample(I, Ch, 16) then
+          Fail(Format('Frame %d, channel %d is not the pattern', [I, Ch]));
+  end;
+end;
+
+{ bytes that look like the header of a frame with one channel, right checksum
+  included, in a stereo file: passed over, the stream goes on }
+procedure TTestDamagedFiles.AFalseFlacHeaderOfAnotherChannelCountIsPassedOver;
+const
+  BLOCK = 4096;
+var
+  B, H: TBytes;
+  D: TSmallInts;
+  FrameLen, I, Ch, Damaged, Base: Integer;
+begin
+  WritePatternFlac(FDir + 'good.flac', 3 * BLOCK);
+  B := ReadFileBytes(FDir + 'good.flac');
+  FrameLen := (Length(B) - 42) div 3;
+  H := nil;
+  SetLength(H, 7);
+  H[0] := $FF; H[1] := $F8; H[2] := $70; H[3] := $08; H[4] := $01; H[5] := $0F; H[6] := $FF;
+  Move(H[0], B[42 + FrameLen], 7);
+  B[42 + FrameLen + 7] := FlacCrc8(H, 7);
+  PutMemFile(MEM + 'mono.flac', B);
+  D := ReadFlac16(MEM + 'mono.flac', Damaged);
+  { the frame that lost its header is silence of its length }
+  AssertEquals('The track keeps its length', 3 * BLOCK * 2, Length(D));
+  AssertEquals('The lost frame is counted as damaged', 1, Damaged);
+  Base := 2 * BLOCK;
+  for I := 0 to BLOCK - 1 do
+    for Ch := 0 to 1 do
+    begin
+      if D[I * 2 + Ch] <> PatternSample(I, Ch, 16) then
+        Fail(Format('Frame %d, channel %d is not the pattern', [I, Ch]));
+      if D[(BLOCK + I) * 2 + Ch] <> 0 then
+        Fail(Format('The lost block, frame %d, channel %d is not silent', [I, Ch]));
+      if D[(Base + I) * 2 + Ch] <> PatternSample(2 * BLOCK + I, Ch, 16) then
+        Fail(Format('The last block, frame %d, channel %d is not the pattern', [I, Ch]));
+    end;
+end;
+
+{ frames whose headers are destroyed, in several places and several in a row:
+  silence of their length stands for them, also when the stream is read again
+  from a place in front of them }
+procedure TTestDamagedFiles.FlacFramesWithoutHeadersAreSilenceOfTheirLength;
+const
+  BLOCK = 4096;
+  FRAMES = 10;
+  LOST: array[0..3] of Integer = (2, 5, 6, 8);
+var
+  B: TBytes;
+  D: TSmallInts;
+  FrameLen, I, K, Ch, Damaged, V, Got: Integer;
+  Gone: Boolean;
+  R: TFlacReader;
+  Buf: array of SmallInt;
+begin
+  WritePatternFlac(FDir + 'good.flac', FRAMES * BLOCK);
+  B := ReadFileBytes(FDir + 'good.flac');
+  FrameLen := (Length(B) - 42) div FRAMES;
+  for K := 0 to High(LOST) do
+    B[42 + LOST[K] * FrameLen] := 0;      // the first byte of the sync code
+  PutMemFile(MEM + 'nohdr.flac', B);
+  D := ReadFlac16(MEM + 'nohdr.flac', Damaged);
+  AssertEquals('The track keeps its length', FRAMES * BLOCK * 2, Length(D));
+  AssertEquals('Each stretch of lost frames is counted once', 3, Damaged);
+  for I := 0 to FRAMES * BLOCK - 1 do
+  begin
+    Gone := False;
+    for K := 0 to High(LOST) do
+      if I div BLOCK = LOST[K] then Gone := True;
+    for Ch := 0 to 1 do
+    begin
+      V := D[I * 2 + Ch];
+      if Gone then
+      begin
+        if V <> 0 then Fail(Format('Frame %d of a lost block is not silent: %d', [I, V]));
+      end
+      else if V <> PatternSample(I, Ch, 16) then
+        Fail(Format('Frame %d, channel %d: %d instead of the pattern', [I, Ch, V]));
+    end;
+  end;
+
+  { after a seek to the frame in front of a lost one }
+  Buf := nil;
+  SetLength(Buf, 3 * BLOCK * 2);
+  R := TFlacReader.Create(MEM + 'nohdr.flac');
+  try
+    R.Seek(4 * BLOCK / (FRAMES * BLOCK));
+    Got := 0;
+    repeat
+      I := R.ReadData(@Buf[Got div 2], 3 * BLOCK * 4 - Got);
+      if I > 0 then Inc(Got, I);
+    until (I <= 0) or (Got >= 3 * BLOCK * 4);
+  finally
+    R.Free;
+  end;
+  AssertEquals('Three blocks from the seek on', 3 * BLOCK * 4, Got);
+  for I := 0 to 3 * BLOCK - 1 do
+    for Ch := 0 to 1 do
+    begin
+      V := Buf[I * 2 + Ch];
+      if I < BLOCK then
+      begin
+        if V <> PatternSample(4 * BLOCK + I, Ch, 16) then
+          Fail(Format('After the seek, frame %d, channel %d: %d instead of the pattern', [I, Ch, V]));
+      end
+      else if V <> 0 then
+        Fail(Format('After the seek, frame %d of a lost block is not silent: %d', [I, V]));
+    end;
+end;
+
+{ a file cut out of a longer one, whose frames do not count from zero: nothing
+  is taken for lost in front of its first frame }
+procedure TTestDamagedFiles.AFlacWhoseFramesDoNotCountFromZeroGetsNoSilence;
+const
+  BLOCK = 4096;
+var
+  B, N: TBytes;
+  D: TSmallInts;
+  FrameLen, I, Ch, Damaged: Integer;
+begin
+  WritePatternFlac(FDir + 'good.flac', 4 * BLOCK);
+  B := ReadFileBytes(FDir + 'good.flac');
+  FrameLen := (Length(B) - 42) div 4;
+  { the header and frames 1 .. 3 }
+  N := nil;
+  SetLength(N, 42 + 3 * FrameLen);
+  Move(B[0], N[0], 42);
+  Move(B[42 + FrameLen], N[42], 3 * FrameLen);
+  PutMemFile(MEM + 'part.flac', N);
+  D := ReadFlac16(MEM + 'part.flac', Damaged);
+  AssertEquals('No frame is counted as damaged', 0, Damaged);
+  AssertTrue('The three frames are read', Length(D) >= 3 * BLOCK * 2);
+  for I := 0 to 3 * BLOCK - 1 do
+    for Ch := 0 to 1 do
+      if D[I * 2 + Ch] <> PatternSample(BLOCK + I, Ch, 16) then
+        Fail(Format('Frame %d, channel %d is not the pattern', [I, Ch]));
+end;
+
+{ one stray byte between two frames: the frame behind it is found }
+procedure TTestDamagedFiles.AByteBetweenTwoFlacFramesLosesNoFrame;
+const
+  BLOCK = 4096;
+var
+  B, N: TBytes;
+  D: TSmallInts;
+  FrameLen, I, Ch, Damaged, Stray: Integer;
+begin
+  WritePatternFlac(FDir + 'good.flac', 3 * BLOCK);
+  B := ReadFileBytes(FDir + 'good.flac');
+  FrameLen := (Length(B) - 42) div 3;
+  for Stray := 0 to 1 do
+  begin
+    N := nil;
+    SetLength(N, Length(B) + 1);
+    Move(B[0], N[0], 42 + FrameLen);
+    N[42 + FrameLen] := Stray * $FF;
+    Move(B[42 + FrameLen], N[42 + FrameLen + 1], Length(B) - 42 - FrameLen);
+    PutMemFile(MEM + 'stray.flac', N);
+    D := ReadFlac16(MEM + 'stray.flac', Damaged);
+    AssertEquals(Format('Stray byte %d: the track keeps its length', [Stray * $FF]),
+      3 * BLOCK * 2, Length(D));
+    for I := 0 to 3 * BLOCK - 1 do
+      for Ch := 0 to 1 do
+        if D[I * 2 + Ch] <> PatternSample(I, Ch, 16) then
+          Fail(Format('Stray byte %d: frame %d, channel %d is not the pattern', [Stray * $FF, I, Ch]));
+  end;
+end;
+
+{ a Rice-coded file that ends in the middle of its last frame: the frames
+  before it are whole, and reading ends without a fault }
+procedure TTestDamagedFiles.ARiceCodedFlacCutShortGivesItsWholeFrames;
+const
+  FRAMES = 20000;
+  WHOLE = 4 * 4096;
+var
+  Cut, I, Ch, Damaged: Integer;
+  B: TBytes;
+  D: TSmallInts;
+begin
+  WriteRiceFlac(FDir + 'good.flac', FRAMES, @RiceSample, 4096, 4, 2);
+  B := ReadFileBytes(FDir + 'good.flac');
+  for Cut := 1 to 12 do
+  begin
+    PutMemFile(MEM + 'cut.flac', Copy(B, 0, Length(B) - Cut * Cut));
+    D := ReadFlac16(MEM + 'cut.flac', Damaged);
+    AssertTrue(Format('%d bytes cut: the whole frames are read', [Cut * Cut]), Length(D) >= WHOLE * 2);
+    for I := 0 to WHOLE - 1 do
+      for Ch := 0 to 1 do
+        if D[I * 2 + Ch] <> RiceSample(I, Ch, 16) then
+          Fail(Format('%d bytes cut: frame %d channel %d is %d, not %d',
+            [Cut * Cut, I, Ch, D[I * 2 + Ch], RiceSample(I, Ch, 16)]));
+  end;
+end;
+
 procedure TTestDamagedFiles.AFlacOfOnlyDamagedFramesEnds;
 const
   BLOCK = 4096;
@@ -2713,6 +3029,414 @@ begin
   Put32(B, 28, 0);
   PutMemFile(MEM + 'tag.ape', B);
   AssertTrue('Written', ApeRetitle(MEM + 'tag.ape'));
+end;
+
+{ ---- the file check ---- }
+
+const
+  FLAC_MD5_AT = 26;           // where STREAMINFO keeps the MD5 of the sound
+
+function TwentyBitSample(AFrame, AChannel, ABits: Integer): Integer;
+begin
+  { both signs, every bit of the 20 in use }
+  Result := ((AFrame * 7919 + AChannel * 104729) and $FFFFF) - $80000;
+end;
+
+{ the MD5 of the samples of a FLAC file as the format counts it }
+function FlacMd5Of(AFrames, AChannels, ABits: Integer; ASample: TChannelSampleFunc): TMD5Digest;
+var
+  Ctx: TMD5Context;
+  B: TBytes;
+  I, Ch, K, N, V: Integer;
+begin
+  N := (ABits + 7) div 8;
+  B := nil;
+  SetLength(B, AFrames * AChannels * N);
+  for I := 0 to AFrames - 1 do
+    for Ch := 0 to AChannels - 1 do
+    begin
+      V := ASample(I, Ch, ABits);
+      for K := 0 to N - 1 do
+        B[(I * AChannels + Ch) * N + K] := Byte((V shr (8 * K)) and $FF);
+    end;
+  MD5Init(Ctx);
+  MD5Update(Ctx, B[0], Length(B));
+  MD5Final(Ctx, Result);
+end;
+
+function WithMd5(const AFile: TBytes; const AMd5: TMD5Digest): TBytes;
+begin
+  Result := Copy(AFile, 0, Length(AFile));
+  Move(AMd5[0], Result[FLAC_MD5_AT], 16);
+end;
+
+function Checked(const AName: string): TFileCheckResult;
+begin
+  if not CheckMusicFile(AName, nil, Result) then Result.Kind := fcNotChecked;
+end;
+
+procedure TTestDamagedFiles.AGoodFileIsFine;
+begin
+  WritePatternFlac(FDir + 'good.flac', 9000);
+  PutMemFile(MEM + 'good.flac', ReadFileBytes(FDir + 'good.flac'));
+  AssertEquals('A FLAC file without an MD5', Ord(fcFine), Ord(Checked(MEM + 'good.flac').Kind));
+  WritePatternWav(FDir + 'good.wav', 3000);
+  PutMemFile(MEM + 'good.wav', ReadFileBytes(FDir + 'good.wav'));
+  AssertEquals('A WAV file', Ord(fcFine), Ord(Checked(MEM + 'good.wav').Kind));
+  WriteTestDsf(FDir + 'good.dsf', 8192);
+  PutMemFile(MEM + 'good.dsf', ReadFileBytes(FDir + 'good.dsf'));
+  AssertEquals('A DSF file', Ord(fcFine), Ord(Checked(MEM + 'good.dsf').Kind));
+  WriteTestDff(FDir + 'good.dff', 8192);
+  PutMemFile(MEM + 'good.dff', ReadFileBytes(FDir + 'good.dff'));
+  AssertEquals('A DFF file', Ord(fcFine), Ord(Checked(MEM + 'good.dff').Kind));
+end;
+
+procedure TTestDamagedFiles.TheFlacMd5IsComparedWithTheSamples;
+const
+  FRAMES = 9000;
+var
+  B, C: TBytes;
+  Md: TMD5Digest;
+  Bits: Integer;
+begin
+  { 16 and 24 bit: the samples as the reader hands them out; 20 bit: in a
+    container of 24, counted as the 20 bits stored }
+  for Bits in [16, 24] do
+  begin
+    WritePatternFlac(FDir + 'p.flac', FRAMES, 44100, 0, Bits);
+    B := ReadFileBytes(FDir + 'p.flac');
+    Md := FlacMd5Of(FRAMES, 2, Bits, @PatternSample);
+    PutMemFile(MEM + 'md5.flac', WithMd5(B, Md));
+    AssertEquals(Format('%d bit: the right MD5', [Bits]), Ord(fcFine), Ord(Checked(MEM + 'md5.flac').Kind));
+    Md[5] := Md[5] xor 1;
+    PutMemFile(MEM + 'md5.flac', WithMd5(B, Md));
+    AssertEquals(Format('%d bit: another MD5', [Bits]), Ord(fcMd5Differs), Ord(Checked(MEM + 'md5.flac').Kind));
+  end;
+  WriteChannelFlac(FDir + 'p20.flac', FRAMES, 2, @TwentyBitSample, 44100, 20);
+  B := ReadFileBytes(FDir + 'p20.flac');
+  Md := FlacMd5Of(FRAMES, 2, 20, @TwentyBitSample);
+  PutMemFile(MEM + 'md5.flac', WithMd5(B, Md));
+  AssertEquals('20 bit: the right MD5', Ord(fcFine), Ord(Checked(MEM + 'md5.flac').Kind));
+  Md[0] := Md[0] xor $80;
+  PutMemFile(MEM + 'md5.flac', WithMd5(B, Md));
+  AssertEquals('20 bit: another MD5', Ord(fcMd5Differs), Ord(Checked(MEM + 'md5.flac').Kind));
+  { three channels }
+  WriteChannelFlac(FDir + 'p3.flac', 5000, 3, @TwentyBitSample, 48000, 16);
+  B := ReadFileBytes(FDir + 'p3.flac');
+  C := WithMd5(B, FlacMd5Of(5000, 3, 16, @TwentyBitSample));
+  PutMemFile(MEM + 'md5.flac', C);
+  AssertEquals('Three channels: the right MD5', Ord(fcFine), Ord(Checked(MEM + 'md5.flac').Kind));
+  { a damaged frame is said as damage, not as an MD5 that differs }
+  C[Length(C) - 300] := C[Length(C) - 300] xor $55;
+  PutMemFile(MEM + 'md5.flac', C);
+  AssertEquals('Damage comes first', Ord(fcDamaged), Ord(Checked(MEM + 'md5.flac').Kind));
+end;
+
+procedure TTestDamagedFiles.ADamagedFlacFrameIsNamedWithItsPlace;
+const
+  BLOCK = 4096;
+  FRAMES = 30;
+var
+  B: TBytes;
+  FrameLen: Integer;
+  R: TFileCheckResult;
+begin
+  WritePatternFlac(FDir + 'good.flac', FRAMES * BLOCK);
+  B := ReadFileBytes(FDir + 'good.flac');
+  FrameLen := (Length(B) - 42) div FRAMES;
+  B[42 + 20 * FrameLen + 100] := B[42 + 20 * FrameLen + 100] xor $FF;
+  B[42 + 25 * FrameLen + 100] := B[42 + 25 * FrameLen + 100] xor $FF;
+  PutMemFile(MEM + 'bad.flac', B);
+  R := Checked(MEM + 'bad.flac');
+  AssertEquals('Damaged', Ord(fcDamaged), Ord(R.Kind));
+  AssertEquals('Two frames', 2, R.DamagedFrames);
+  { the place of the first one, to the block the check reads in }
+  AssertTrue(Format('The place is that of frame 20: %.3f s', [R.DamageAt]),
+    (R.DamageAt >= 0) and (R.DamageAt <= 20 * BLOCK / 44100 + 0.001) and
+    (R.DamageAt > (20 * BLOCK - 16384) / 44100 - 0.001));
+  AssertEquals('Damaged: 2 frames at 0:01', FileCheckText(R));
+end;
+
+procedure TTestDamagedFiles.AFileCutOffIsShorterThanItSays;
+var
+  B: TBytes;
+  R: TFileCheckResult;
+begin
+  { WAV: 3000 frames named, the last 250 are not there }
+  WritePatternWav(FDir + 'good.wav', 3000);
+  B := ReadFileBytes(FDir + 'good.wav');
+  PutMemFile(MEM + 'cut.wav', Copy(B, 0, Length(B) - 1000));
+  R := Checked(MEM + 'cut.wav');
+  AssertEquals('A WAV file cut off', Ord(fcCutShort), Ord(R.Kind));
+  AssertEquals('Where it ends', 2750 / 44100, R.EndsAt, 0.0001);
+  AssertEquals('How long it says it is', 3000 / 44100, R.Length, 0.0001);
+  { a size left open says nothing }
+  B[40] := $FF; B[41] := $FF; B[42] := $FF; B[43] := $FF;
+  PutMemFile(MEM + 'open.wav', Copy(B, 0, Length(B) - 1000));
+  AssertEquals('A WAV file with its size left open', Ord(fcFine), Ord(Checked(MEM + 'open.wav').Kind));
+  AssertEquals('Named beyond the end', 1000, WavMissingBytes(12000, 44, 11044, 0));
+  AssertEquals('All there', 0, WavMissingBytes(12000, 44, 12044, 0));
+  AssertEquals('Left open', 0, WavMissingBytes($FFFFFFFF, 44, 11044, 0));
+  AssertEquals('Nothing named', 0, WavMissingBytes(0, 44, 11044, 0));
+  AssertEquals('RF64: its own size counts', 500, WavMissingBytes($FFFFFFFF, 80, 1080, 1500));
+  AssertEquals('Above 4 GB an ordinary size says nothing', 0, WavMissingBytes(1000, 44, Int64($100000100), 0));
+
+  { FLAC: the length is in the header, the last frames are not there }
+  WritePatternFlac(FDir + 'good.flac', 10 * 4096);
+  B := ReadFileBytes(FDir + 'good.flac');
+  PutMemFile(MEM + 'cut.flac', Copy(B, 0, 42 + ((Length(B) - 42) div 10) * 6));
+  R := Checked(MEM + 'cut.flac');
+  AssertEquals('A FLAC file cut off', Ord(fcCutShort), Ord(R.Kind));
+  AssertEquals('Where it ends', 6 * 4096 / 44100, R.EndsAt, 0.0001);
+  AssertEquals('How long it says it is', 10 * 4096 / 44100, R.Length, 0.0001);
+
+  { DSF and DFF }
+  WriteTestDsf(FDir + 'good.dsf', 5 * 4096);
+  B := ReadFileBytes(FDir + 'good.dsf');
+  PutMemFile(MEM + 'cut.dsf', Copy(B, 0, Length(B) - 2 * 4096));
+  R := Checked(MEM + 'cut.dsf');
+  AssertEquals('A DSF file cut off', Ord(fcCutShort), Ord(R.Kind));
+  AssertTrue('It names more than it holds', R.Length > R.EndsAt);
+  WriteTestDff(FDir + 'good.dff', 5 * 4096);
+  B := ReadFileBytes(FDir + 'good.dff');
+  PutMemFile(MEM + 'cut.dff', Copy(B, 0, Length(B) - 2 * 4096));
+  R := Checked(MEM + 'cut.dff');
+  AssertEquals('A DFF file cut off', Ord(fcCutShort), Ord(R.Kind));
+  AssertTrue('It names more than it holds', R.Length > R.EndsAt);
+end;
+
+procedure TTestDamagedFiles.AFileThatCannotBeOpenedSaysSo;
+var
+  B: TBytes;
+  R: TFileCheckResult;
+begin
+  B := nil;
+  SetLength(B, 5000);
+  FillChar(B[0], Length(B), $5A);
+  PutMemFile(MEM + 'noise.flac', B);
+  R := Checked(MEM + 'noise.flac');
+  AssertEquals('Bytes that are no FLAC file', Ord(fcCannotOpen), Ord(R.Kind));
+  AssertTrue('With the reader''s words', R.Detail <> '');
+  R := Checked(FDir + 'not there.flac');
+  AssertTrue('A file that is not there', R.Kind in [fcCannotRead, fcCannotOpen]);
+  R := Checked(MEM + 'text.txt');
+  AssertEquals('Not a music file', Ord(fcCannotOpen), Ord(R.Kind));
+end;
+
+type
+  TStopper = class
+    Calls, After: Integer;
+    function Stop: Boolean;
+  end;
+
+function TStopper.Stop: Boolean;
+begin
+  Inc(Calls);
+  Result := Calls > After;
+end;
+
+var
+  BusyName: string = '';
+  BusyCalls: Integer = 0;
+  BusyFrom: Integer = 0;        // free for this many questions,
+  BusyUntil: Integer = 0;       // then busy up to this one, then free
+
+function TestBusy(const AFile: string): Boolean;
+begin
+  Result := False;
+  if SameText(AFile, BusyName) then
+  begin
+    InterlockedIncrement(BusyCalls);
+    Result := (BusyCalls > BusyFrom) and (BusyCalls <= BusyUntil);
+  end;
+end;
+
+procedure TTestDamagedFiles.AStoppedOrBusyCheckIsNotAResult;
+var
+  S: TStopper;
+  R: TFileCheckResult;
+  P: Single;
+begin
+  WritePatternFlac(FDir + 'good.flac', 40 * 4096);
+  PutMemFile(MEM + 'long.flac', ReadFileBytes(FDir + 'good.flac'));
+  S := TStopper.Create;
+  try
+    S.After := 3;
+    AssertFalse('Stopped in the middle', CheckMusicFile(MEM + 'long.flac', @S.Stop, R, @P));
+    AssertEquals(Ord(fcNotChecked), Ord(R.Kind));
+    AssertTrue('It was on its way', (P > 0) and (P < 1));
+    S.Calls := 0;
+    S.After := 1000;
+    AssertTrue('Not stopped: checked', CheckMusicFile(MEM + 'long.flac', @S.Stop, R, @P));
+    AssertEquals(Ord(fcFine), Ord(R.Kind));
+    AssertEquals('To its end', 1.0, P, 0.0001);
+  finally
+    S.Free;
+  end;
+  FileCheckBusy := @TestBusy;
+  try
+    BusyName := MEM + 'long.flac';
+    BusyCalls := 0;
+    BusyUntil := 1000;
+    AssertFalse('Wanted by something else: not opened', CheckMusicFile(MEM + 'long.flac', nil, R));
+    AssertEquals(Ord(fcNotChecked), Ord(R.Kind));
+    AssertEquals('Asked once, before the file is opened', 1, BusyCalls);
+    { free at first, wanted while it is read: let go between two blocks }
+    BusyCalls := 0;
+    BusyFrom := 3;
+    BusyUntil := MaxInt;
+    AssertFalse('Wanted in the middle: let go', CheckMusicFile(MEM + 'long.flac', nil, R));
+    AssertEquals(Ord(fcNotChecked), Ord(R.Kind));
+    AssertEquals('At the first block after it was wanted', 4, BusyCalls);
+  finally
+    FileCheckBusy := nil;
+    BusyName := '';
+    BusyFrom := 0;
+  end;
+end;
+
+procedure TTestDamagedFiles.TheJobChecksEveryFileOnceAndStepsAside;
+var
+  Paths: TStringList;
+  Job: TFileCheckJob;
+  B: TBytes;
+  I, Waited: Integer;
+  Kinds: string;
+  P: Single;
+begin
+  WritePatternFlac(FDir + 'good.flac', 12 * 4096);
+  B := ReadFileBytes(FDir + 'good.flac');
+  Paths := TStringList.Create;
+  try
+    for I := 1 to 12 do
+    begin
+      PutMemFile(MEM + Format('f%d.flac', [I]), B);
+      Paths.Add(MEM + Format('f%d.flac', [I]));
+    end;
+    { one damaged, one cut off, one named three times as cue tracks }
+    B[42 + 3 * ((Length(B) - 42) div 12) + 50] := B[42 + 3 * ((Length(B) - 42) div 12) + 50] xor $FF;
+    PutMemFile(MEM + 'f4.flac', B);
+    PutMemFile(MEM + 'f9.flac', Copy(B, 0, 42));
+    Paths.Add(CueTrackPath(MEM + 'f2.flac', 1));
+    Paths.Add(CueTrackPath(MEM + 'f2.flac', 2));
+    Paths.Add(MEM + 'F2.FLAC');
+    { f7 is wanted by something else until it was asked about five times }
+    FileCheckBusy := @TestBusy;
+    BusyName := MEM + 'f7.flac';
+    BusyCalls := 0;
+    BusyUntil := 5;
+    Job := TFileCheckJob.Create(Paths, 3);
+    try
+      AssertEquals('Each file once', 12, Job.Total);
+      AssertFalse('Not finished before it is started', Job.Finished);
+      Job.Start;
+      Waited := 0;
+      while (not Job.Finished) and (Waited < 20000) do
+      begin
+        Sleep(20);
+        Inc(Waited, 20);
+        Job.CurrentFile(P);
+      end;
+      AssertTrue('The job ends', Job.Finished);
+      AssertEquals('Every file was checked', 12, Job.Done);
+      AssertEquals('Ten are fine', 10, Job.Fine);
+      AssertEquals('Two findings', 2, Job.FindingCount);
+      Kinds := '';
+      for I := 0 to Job.FindingCount - 1 do
+        Kinds := Kinds + ExtractFileName(Job.Finding(I).Path) + '=' + IntToStr(Ord(Job.Finding(I).Res.Kind)) + ' ';
+      AssertTrue('The damaged one: ' + Kinds, Pos(Format('f4.flac=%d ', [Ord(fcDamaged)]), Kinds) > 0);
+      AssertTrue('The one cut off: ' + Kinds, Pos(Format('f9.flac=%d ', [Ord(fcCutShort)]), Kinds) > 0);
+      AssertTrue('The file in use was asked about again and then checked', BusyCalls > 5);
+      AssertFalse('Not stopped', Job.Stopped);
+    finally
+      Job.Free;
+    end;
+
+    { stopped: it ends at once, and what it had found stays }
+    BusyUntil := 0;
+    Job := TFileCheckJob.Create(Paths, 2);
+    try
+      Job.Start;
+      Job.Stop;
+      Waited := 0;
+      while (not Job.Finished) and (Waited < 20000) do
+      begin
+        Sleep(10);
+        Inc(Waited, 10);
+      end;
+      AssertTrue('A stopped job ends', Job.Finished);
+      AssertTrue('Stopped', Job.Stopped);
+      AssertTrue('It did not go on to the end', Job.Done <= Job.Total);
+    finally
+      Job.Free;
+    end;
+
+    { freed while it runs: no worker is left behind (the memory report) }
+    Job := TFileCheckJob.Create(Paths, 4);
+    Job.Start;
+    Job.Free;
+
+    { a file in use to the end is said as not checked }
+    BusyUntil := MaxInt;
+    BusyCalls := 0;
+    Paths.Clear;
+    Paths.Add(MEM + 'f7.flac');
+    Job := TFileCheckJob.Create(Paths, 1);
+    try
+      Job.Start;
+      Sleep(300);
+      AssertFalse('It waits for the file', Job.Finished);
+      BusyUntil := 0;
+      Waited := 0;
+      while (not Job.Finished) and (Waited < 20000) do
+      begin
+        Sleep(20);
+        Inc(Waited, 20);
+      end;
+      AssertTrue('Free again: checked', Job.Finished);
+      AssertEquals(1, Job.Fine);
+    finally
+      Job.Free;
+    end;
+  finally
+    FileCheckBusy := nil;
+    BusyName := '';
+    Paths.Free;
+  end;
+end;
+
+procedure TTestDamagedFiles.TheFindingsReadAsTheListShowsThem;
+var
+  R: TFileCheckResult;
+begin
+  AssertEquals('0:00', FileCheckTime(0));
+  AssertEquals('12:41', FileCheckTime(761.9));
+  AssertEquals('1:02:03', FileCheckTime(3723));
+  AssertEquals('0:00', FileCheckTime(-5));
+  R := Default(TFileCheckResult);
+  R.DamageAt := -1;
+  R.Kind := fcDamaged;
+  R.DamagedFrames := 1;
+  AssertEquals('Damaged: 1 frame', FileCheckText(R));
+  R.DamagedFrames := 2;
+  R.DamageAt := 761;
+  AssertEquals('Damaged: 2 frames at 12:41', FileCheckText(R));
+  R.DamagedFrames := 0;
+  AssertEquals('Damaged at 12:41', FileCheckText(R));
+  R.Kind := fcCutShort;
+  R.EndsAt := 192;
+  R.Length := 245;
+  AssertEquals('Shorter than it says: ends at 3:12 of 4:05', FileCheckText(R));
+  R.Kind := fcCannotRead;
+  R.DamageAt := -1;
+  AssertEquals('Cannot be read', FileCheckText(R));
+  R.Kind := fcCannotOpen;
+  R.Detail := 'Not a FLAC file';
+  AssertEquals('Cannot be played: Not a FLAC file', FileCheckText(R));
+  R.Kind := fcMd5Differs;
+  AssertEquals('The sound differs from what was stored (MD5)', FileCheckText(R));
+  R.Kind := fcFine;
+  AssertEquals('Fine', FileCheckText(R));
 end;
 
 initialization

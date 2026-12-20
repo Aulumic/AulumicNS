@@ -140,13 +140,18 @@ end;
   the mini player is left }
 procedure TMainForm.EnterMini;
 var
-  L, T, W, H: Integer;
+  L, T, W, H, I: Integer;
   WA: TRect;
 begin
   if FMini <> nil then Exit;
   if FFull <> nil then LeaveFullScreen;
   FMini := TMiniPlayerForm.CreateView(Self);
   SetupNowView(FMini);
+  { one right-click menu anywhere on the mini player, as in full screen }
+  FMini.Face.OnContextPopup := @MiniContextPopup;
+  for I := 0 to FMini.Face.ControlCount - 1 do
+    if FMini.Face.Controls[I] is TAuControl then
+      TAuControl(FMini.Face.Controls[I]).OnContextPopup := @MiniContextPopup;
   W := FMini.Width;
   H := FMini.Height;
   L := AppSettings.Data.MiniLeft;

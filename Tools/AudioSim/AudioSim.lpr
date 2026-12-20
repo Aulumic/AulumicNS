@@ -55,6 +55,8 @@ program AudioSim;
     resmeasure [up|cross|down|all]  the resampler measured with test tones (ResMeasure.inc):
                              pass band, images and aliasing, noise; q=0,2 (the qualities)
                              phase=-1 (all three) bw=91.3 aa=100
+    filecheck <file|folder>  the program's file check on these files (FileCheckMeasure.inc):
+                             one line per file that is not fine; threads=2. Read only.
     wave <file>              what a waveform of the file costs (WaveMeasure.inc): the
                              loudness shape in cols=400 columns from every sample,
                              from a slice=0.1 of every column behind a seek, and for
@@ -117,7 +119,7 @@ uses
   ALAudioTypes, ALSourceFactory, ALReaders, ALAudioThread, ALAudioEngine, ALOutputRing, ALOutputAsio, ALOutputWasapi,
   AuDemoLibrary, AuLog, SimOutputs, AuResample, uAppConsts, AuLoudness, ALReaderFLAC, ALReaderWAV,
   uAudioUtils, ALMetadata, uMetaUtils, RegExpr, uToneControl, uReplayGainScan, uReplayGainThread,
-  AuDsdModulator, AuParamEq, ALReaderDSF, AuWaveform;
+  AuDsdModulator, AuParamEq, ALReaderDSF, AuWaveform, AuFileCheck;
 
 function Opt(const AName, ADefault: string): string;
 var
@@ -2476,6 +2478,8 @@ begin
     if R^.Status = rsReadyToSave then
     begin
       Sum := Sum + R^.TrackGain * (I + 1) + R^.AlbumGain + R^.TrackPeak;
+      WriteLn(Format('RGTRACK %d track_gain=%.4f track_peak=%.6f album_gain=%.4f',
+        [I + 1, R^.TrackGain, R^.TrackPeak, R^.AlbumGain]));
       Inc(Count);
     end;
     Dispose(R);
@@ -2555,6 +2559,7 @@ end;
 {$I ResMeasure.inc}
 {$I WaveMeasure.inc}
 {$I SpecMeasure.inc}
+{$I FileCheckMeasure.inc}
 
 var
   Mode, F: string;
@@ -2602,6 +2607,7 @@ begin
       else if Mode = 'resmeasure' then ResMeasure(F)
       else if Mode = 'wave' then WaveMeasure(F)
       else if Mode = 'specbench' then SpecBench(StrToIntDef(F, 44100))
+      else if Mode = 'filecheck' then FileCheckMeasure(F)
       else WriteLn('unknown mode ', Mode);
     except
       on E: Exception do

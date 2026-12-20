@@ -160,6 +160,8 @@ type
     // The samples of a spectrum display that end at a slice's TapPos (see
     // TPlayThread.ReadSpectrum); False when nothing plays
     function ReadSpectrum(AEnd: LongInt; ACount: Integer; ADest: PSingle; out ARate: Double): Boolean;
+    // Where the spectrum's samples stand now; False when nothing plays
+    function SpectrumPos(out APos: LongInt): Boolean;
 
     function IsPlaying         : boolean;
     function IsPaused          : boolean;
@@ -831,6 +833,13 @@ begin
     FCurrentThread.ReadMeterSlices(Dest, Count)
   else
     Count := 0;
+end;
+
+function TAudioEngine.SpectrumPos(out APos: LongInt): Boolean;
+begin
+  APos := 0;
+  Result := Assigned(FCurrentThread);
+  if Result then APos := FCurrentThread.SpectrumPos;
 end;
 
 function TAudioEngine.ReadSpectrum(AEnd: LongInt; ACount: Integer; ADest: PSingle; out ARate: Double): Boolean;

@@ -305,7 +305,6 @@ type
     property EqualizerProfile: TEqProfile read FEqProfile;
     property EqualizerName: string read FEqName;
 
-    function  GetEngineStats: TAudioStats;
     // The stages of the signal path (the badge popup)
     function  GetSignalInfo: TSignalInfo;
     // True while a track open or track-info request is outstanding
@@ -2499,22 +2498,6 @@ begin
     Result.EqCrossfeed := EqCrossfeedFor(FEqProfile.Crossfeed, PCM_TO_DSD_INPUT_RATE, Ch)
   else
     Result.EqCrossfeed := EqCrossfeedFor(FEqProfile.Crossfeed, Result.OutRate, Ch);
-end;
-
-function TPlaybackManager.GetEngineStats: TAudioStats;
-begin
-  Result := Default(TAudioStats);
-  if Assigned(FAudioEngine) then
-  begin
-    Result.IsPlaying         := FAudioEngine.IsPlaying;
-    Result.BitDepth          := FAudioEngine.GetBitDepth;
-    Result.Channels          := FAudioEngine.GetChannels;
-    Result.InputRate         := FAudioEngine.GetInputRate;
-    Result.OutputRate        := FAudioEngine.GetOutputRate;
-    Result.BufferSizeMs      := FAudioEngine.BufferSizeMs;
-    Result.AppliedReplayGain := FAudioEngine.GetAppliedReplayGain;
-    Result.IsBitPerfect      := FAudioEngine.IsBitPerfect;
-  end;
 end;
 
 class procedure TPlaybackManager.EnumerateDevices(List: TStrings; out DefaultIdx: Integer);

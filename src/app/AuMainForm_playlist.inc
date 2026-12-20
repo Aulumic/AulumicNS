@@ -921,6 +921,8 @@ begin
   It.Enabled := HasSel;
   It := Sub.Add('Check tag consistency...', @MnPlCheckTags, icDocument);
   It.Enabled := HasSel;
+  It := Sub.Add('Check files...', @MnPlCheckFiles, icSearch);
+  It.Enabled := HasSel;
   if ConverterAvailable then
   begin
     It := Sub.Add('Convert to another format...', @MnPlConvert, icExport);

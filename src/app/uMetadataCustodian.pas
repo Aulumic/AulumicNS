@@ -120,6 +120,11 @@ var
   { A save that has taken this long shows how much of the file is written;
     a shorter one shows the file's number alone. }
   SavePercentAfterMs: QWord = 1000;
+  { How many copies of tags (SaveTagBackup) are kept: above it the oldest go }
+  TagBackupsKept: Integer = 200;
+  { False: files that could not be saved are logged and no window asks about
+    them (a program without anyone to answer) }
+  TagSaveFailedDialog: Boolean = True;
 
 { Writes ARaw, a tag as it stood in AFile before a repair, into AFolder as
   "<file name>.<date-time>.id3" and adds a line (time, copy, the file's path)
@@ -179,6 +184,79 @@ begin
       Exit;
     end;
   finally
+    SL.Free;
+  end;
+end;
+
+{ Keeps the newest TagBackupsKept copies the list names: the copies of the
+  older lines are deleted and the list is written anew without them (and
+  without lines whose copy is gone or that name none). Only files the list
+  names, with the copies' extension, are ever deleted. Nothing is changed
+  when the list cannot be read or written. }
+procedure PruneTagBackups(const ADir: string);
+var
+  SL, Keep: TStringList;
+  FS: TFileStream;
+  I, P1, P2, Have: Integer;
+  Line, CopyName: string;
+  MS: TMemoryStream;
+begin
+  if TagBackupsKept < 1 then Exit;
+  SL := TStringList.Create;
+  Keep := TStringList.Create;
+  try
+    try
+      FS := TFileStream.Create(LongPath(ADir + 'index.txt'), fmOpenRead or fmShareDenyWrite);
+      try
+        SL.LoadFromStream(FS);
+      finally
+        FS.Free;
+      end;
+      if SL.Count <= TagBackupsKept then Exit;
+      // from the newest (last) line back: the first TagBackupsKept whose copy is there stay
+      Have := 0;
+      for I := SL.Count - 1 downto 0 do
+      begin
+        Line := SL[I];
+        P1 := Pos(#9, Line);
+        if P1 = 0 then Continue;
+        P2 := Pos(#9, Copy(Line, P1 + 1, MaxInt));
+        if P2 = 0 then Continue;
+        CopyName := ExtractFileName(Copy(Line, P1 + 1, P2 - 1));
+        if (CopyName = '') or not SameText(ExtractFileExt(CopyName), '.id3') then Continue;
+        if not FileExists(LongPath(ADir + CopyName)) then Continue;
+        if Have < TagBackupsKept then
+        begin
+          Inc(Have);
+          Keep.Insert(0, Line);
+        end
+        else
+          SL.Objects[I] := TObject(PtrUInt(1));     // its copy goes
+      end;
+      // the new list first: a copy is only deleted once no line names it
+      Keep.LineBreak := LineEnding;
+      Line := Keep.Text;
+      MS := TMemoryStream.Create;
+      try
+        if Line <> '' then MS.WriteBuffer(Line[1], Length(Line));
+        MS.Position := 0;
+        if not SaveStreamAtomic(MS, ADir + 'index.txt') then Exit;
+      finally
+        MS.Free;
+      end;
+      for I := 0 to SL.Count - 1 do
+        if SL.Objects[I] <> nil then
+        begin
+          Line := SL[I];
+          P1 := Pos(#9, Line);
+          P2 := Pos(#9, Copy(Line, P1 + 1, MaxInt));
+          SysUtils.DeleteFile(LongPath(ADir + ExtractFileName(Copy(Line, P1 + 1, P2 - 1))));
+        end;
+    except
+      // the copies stay as they are
+    end;
+  finally
+    Keep.Free;
     SL.Free;
   end;
 end;
@@ -245,6 +323,7 @@ begin
       FS.Free;
     end;
     Result := True;
+    PruneTagBackups(Dir);
   except
     Result := False;
   end;
@@ -617,7 +696,7 @@ begin
     if Assigned(FLibraryManager) then
       FLibraryManager.ProcessPendingScans;
 
-    if (Failed > 0) and (not Terminated) and (not Application.Terminated) then
+    if (Failed > 0) and TagSaveFailedDialog and (not Terminated) and (not Application.Terminated) then
     begin
       // List the failed files (at most SAVE_FAILED_MAX_LINES,
       // the log keeps all of them) and offer Retry / Discard

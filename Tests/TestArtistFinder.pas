@@ -27,11 +27,15 @@ type
     FParts, FAnswers: TStringList;   // a part of an address and its answer
     FDir: string;
     FWorkerAnswers: Integer;
+    FCancelled: Boolean;
     FWorkerBio, FWorkerImage: string;
     function Fetch(const AUrl: string): string;
     procedure Answer(const AUrlPart, AJson: string);
     function AskedCount(const AUrlPart: string): Integer;
     function LiveFetch(const AUrl: string): string;
+    function IsCancelledNow: Boolean;
+    procedure WriteBytes(const AName, AText: string);
+    function ReadText(const AName: string): string;
     procedure WorkerAnswer(const AArtistName, ABioText, AImagePath: string);
   protected
     procedure SetUp; override;
@@ -77,6 +81,8 @@ type
     procedure TheDescriptionStandsInOnlyWithoutAnArticle;
     procedure ARequestWithoutAnAnswerIsToldFromNotFound;
     procedure AnEmptyLookupIsRememberedPerLanguage;
+    procedure ACancelledLookupPutsNoPictureInPlace;
+    procedure TheUsersPictureComesAfterADownload;
     procedure TheRealServicesWhenAsked;
     procedure TheRealWorkerWhenAsked;
   end;
@@ -1049,6 +1055,116 @@ begin
     AssertTrue('The first one is still known', ArtistLookupWasEmpty('Some Band', '', T));
   finally
     ForgetEmptyArtistLookups;
+  end;
+end;
+
+function TTestArtistFinder.IsCancelledNow: Boolean;
+begin
+  Result := FCancelled;
+end;
+
+procedure TTestArtistFinder.WriteBytes(const AName, AText: string);
+var
+  FS: TFileStream;
+begin
+  FS := TFileStream.Create(FDir + AName, fmCreate);
+  try
+    if AText <> '' then FS.WriteBuffer(AText[1], Length(AText));
+  finally
+    FS.Free;
+  end;
+end;
+
+function TTestArtistFinder.ReadText(const AName: string): string;
+var
+  FS: TFileStream;
+begin
+  Result := '';
+  FS := TFileStream.Create(FDir + AName, fmOpenRead or fmShareDenyNone);
+  try
+    SetLength(Result, FS.Size);
+    if FS.Size > 0 then FS.ReadBuffer(Result[1], FS.Size);
+  finally
+    FS.Free;
+  end;
+end;
+
+procedure TTestArtistFinder.ACancelledLookupPutsNoPictureInPlace;
+begin
+  try
+    WriteBytes(FILE_ARTIST_IMAGE, 'the user''s own picture');
+    WriteBytes(FILE_ARTIST_IMAGE_USER, '');
+    WriteBytes('down.tmp.jpg', 'a downloaded picture');
+    FCancelled := True;
+    AssertFalse(PutDownloadedPicture(FDir + 'down.tmp.jpg', FDir + FILE_ARTIST_IMAGE, FDir, @IsCancelledNow));
+    AssertEquals('the user''s own picture', ReadText(FILE_ARTIST_IMAGE));
+    AssertTrue('Still marked as the user''s', FileExists(FDir + FILE_ARTIST_IMAGE_USER));
+    // not cancelled: in place, and the marks of the picture before are gone
+    WriteBytes(FILE_ARTIST_IMAGE_SOURCE, 'an older credit');
+    FCancelled := False;
+    AssertTrue(PutDownloadedPicture(FDir + 'down.tmp.jpg', FDir + FILE_ARTIST_IMAGE, FDir, @IsCancelledNow));
+    AssertEquals('a downloaded picture', ReadText(FILE_ARTIST_IMAGE));
+    AssertFalse(FileExists(FDir + FILE_ARTIST_IMAGE_USER));
+    AssertFalse(FileExists(FDir + FILE_ARTIST_IMAGE_SOURCE));
+  finally
+    SysUtils.DeleteFile(FDir + 'down.tmp.jpg');
+    SysUtils.DeleteFile(FDir + FILE_ARTIST_IMAGE);
+    SysUtils.DeleteFile(FDir + FILE_ARTIST_IMAGE_USER);
+    SysUtils.DeleteFile(FDir + FILE_ARTIST_IMAGE_SOURCE);
+  end;
+end;
+
+type
+  // the lookup's thread, about to put its download in place
+  TPutThread = class(TThread)
+  public
+    Temp, Target, Dir: string;
+    Cancelled: TPictureCancelled;
+    Placed: Boolean;
+    procedure Execute; override;
+  end;
+
+procedure TPutThread.Execute;
+begin
+  Placed := PutDownloadedPicture(Temp, Target, Dir, Cancelled);
+end;
+
+{ The window cancels the lookup, then takes the lock for its own picture. A
+  download that arrives at that very moment waits for the lock and then
+  sees that it was cancelled: the user's picture is the one that stays. }
+procedure TTestArtistFinder.TheUsersPictureComesAfterADownload;
+var
+  T: TPutThread;
+begin
+  WriteBytes('down.tmp.jpg', 'a downloaded picture');
+  FCancelled := False;
+  T := TPutThread.Create(True);
+  try
+    T.FreeOnTerminate := False;
+    T.Temp := FDir + 'down.tmp.jpg';
+    T.Target := FDir + FILE_ARTIST_IMAGE;
+    T.Dir := FDir;
+    T.Cancelled := @IsCancelledNow;
+    // the window: cancel first, then the lock
+    FCancelled := True;
+    LockArtistPictures;
+    try
+      T.Start;
+      Sleep(100);                       // the download waits at the lock
+      WriteBytes(FILE_ARTIST_IMAGE, 'the user''s own picture');
+      WriteBytes(FILE_ARTIST_IMAGE_USER, '');
+    finally
+      UnlockArtistPictures;
+    end;
+    T.WaitFor;
+    AssertFalse('The download was not put in place', T.Placed);
+    AssertEquals('the user''s own picture', ReadText(FILE_ARTIST_IMAGE));
+    AssertTrue(FileExists(FDir + FILE_ARTIST_IMAGE_USER));
+  finally
+    T.Free;
+    SysUtils.DeleteFile(FDir + 'down.tmp.jpg');
+    SysUtils.DeleteFile(FDir + FILE_ARTIST_IMAGE);
+    SysUtils.DeleteFile(FDir + FILE_ARTIST_IMAGE_USER);
   end;
 end;
 

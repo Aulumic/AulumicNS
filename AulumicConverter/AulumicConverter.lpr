@@ -21,6 +21,8 @@ program AulumicConverter;
     --make-icon=<file.ico> writes the application icon and exits
   Debug build only:
     --shot=<file.png>      renders the main window into a picture and exits
+    --shot-dpi=<dpi>       with it: every window at this DPI (144 = 150 %, the
+                           picture in Aulumic's help), whatever the monitor
     --shot-format=<0..4>   with it: FLAC, WAV, AIFF, DSF or APE chosen
     --shot-options         with it: the Options tab
     --shot-select=<row>    with it: that row chosen (the line under the list)
@@ -35,6 +37,8 @@ program AulumicConverter;
 {$mode objfpc}{$H+}
 
 uses
+  { first: no data folder of the player is made or touched }
+  ACNoData,
   SysUtils, Classes, Windows,
   { the drawing layer (Direct2D) before the LCL: units are closed in the
     reverse order, so it is still there while the LCL destroys the windows }
@@ -270,6 +274,14 @@ begin
   { the log of a crash gets a name of this program's own: the player's may lie
     in the same folder }
   CrashTraceFileName := 'AulumicConverter_trace.txt';
+  {$IFDEF DEBUG}
+  if Application.HasOption('shot') and Application.HasOption('shot-dpi') then
+  begin
+    ForcedDpi := StrToIntDef(Application.GetOptionValue('shot-dpi'), 0);
+    if (ForcedDpi < 48) or (ForcedDpi > 480) then ForcedDpi := 0;
+    if ForcedDpi > 0 then CurDpi := ForcedDpi;
+  end;
+  {$ENDIF}
   HelpWindowTitle := APP_NAME + ' - Help';
   MakeDpiAware;
   Application.Scaled := False;          // all sizes are scaled by AuTheme.S()

@@ -227,11 +227,6 @@ end;
 
 {$push}{$R-}{$Q-}
 
-function Sar32(A, S: Integer): Integer; inline;
-begin
-  Result := SarLongint(A, S);
-end;
-
 function SMULWB(A, B: Integer): Integer; inline;
 begin
   Result := Integer(SarInt64(Int64(A) * SmallInt(B), 16));

@@ -468,6 +468,7 @@ var
     sources }
   ChainSource        : TAudioSource;
   MixBits            : Integer;
+  DsdNatural         : Cardinal;
   MixScale, Makeup   : Double;
   BytesRead, FramesRead, I, Channels, SampleRate, BitsPerSample, SampleCount, FrameSize, ReqBytes, ReqSamples: Integer;
   TotalFramesDecoded : Int64;
@@ -601,7 +602,15 @@ begin
         if DsdFileChannels(FilePath) > 2 then
           ChainSource   := TDsdMixSource.Create(FilePath, True)
         else
+        begin
           ChainSource   := TDsdToPcmSource.Create(FilePath, 0, True);
+          // the lowest rate the converter gives without aliasing: fewer samples
+          // to make and to measure, the same loudness
+          DsdNatural := ChainSource.GetSampleRate;
+          if not TDsdToPcmSource(ChainSource).SetOutputRate(DsdNatural div 8) then
+            if not TDsdToPcmSource(ChainSource).SetOutputRate(DsdNatural div 4) then
+              TDsdToPcmSource(ChainSource).SetOutputRate(DsdNatural div 2);
+        end;
         Channels      := ChainSource.GetChannels;
         SampleRate    := ChainSource.GetSampleRate;
         BitsPerSample := ChainSource.GetBitsPerSample;

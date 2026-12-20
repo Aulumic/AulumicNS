@@ -410,9 +410,10 @@ begin
   if FFull <> nil then FFull.CoverBackdrop := AppSettings.Data.FullScreenCoverColours;
 end;
 
-{ the full screen view's one right-click menu, wherever it is clicked: the
-  seek bar's entries and the meter's three choices (where the view shows a
-  meter it has room for the spectrum, so it is plain Spectrum there) }
+{ the full screen view's one right-click menu, wherever it is clicked: back to
+  the main window, the seek bar's entries and the meter's three choices (where
+  the view shows a meter it has room for the spectrum, so it is plain
+  Spectrum there) }
 procedure TMainForm.FullContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
 var
   It: TAuMenuItem;
@@ -420,23 +421,45 @@ begin
   Handled := True;
   FCtxMenu.Free;
   FCtxMenu := TAuMenu.Create;
-  It := FCtxMenu.Add('Stop after current track', @MnStopAfter, icNone, 'Ctrl+E');
-  It.Checked := (FPlayback <> nil) and FPlayback.StopAfterCurrent;
+  FCtxMenu.Add('Back to the main window', @MnLeaveView, icNone, 'Esc');
   FCtxMenu.AddSeparator;
-  It := FCtxMenu.Add('Waveform in the seek bar', @MnViewWaveform);
-  It.Checked := AppSettings.Data.WaveformSeekBar;
-  It := FCtxMenu.Add('Show remaining time', @MnSeekRemaining);
-  It.Checked := AppSettings.Data.ShowRemainingTime;
+  AddSeekEntries(FCtxMenu);
   It := FCtxMenu.Add('Cover colours in the background', @MnFullCoverColours);
   It.Checked := AppSettings.Data.FullScreenCoverColours;
   FCtxMenu.AddSeparator;
   AddMeterChoices(FCtxMenu);
   FCtxMenu.Item(FCtxMenu.Count - 1).Caption := 'Spectrum';
-  { the menu key or Shift+F10: below the control that has the focus }
+  PopupViewMenu(Sender, MousePos);
+end;
+
+{ the mini player's one right-click menu, wherever it is clicked: back to the
+  main window and the seek bar's entries }
+procedure TMainForm.MiniContextPopup(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
+begin
+  Handled := True;
+  FCtxMenu.Free;
+  FCtxMenu := TAuMenu.Create;
+  FCtxMenu.Add('Back to the main window', @MnLeaveView, icNone, 'Esc');
+  FCtxMenu.AddSeparator;
+  AddSeekEntries(FCtxMenu);
+  PopupViewMenu(Sender, MousePos);
+end;
+
+{ FCtxMenu at the pointer; for the menu key or Shift+F10 below the control
+  that has the focus }
+procedure TMainForm.PopupViewMenu(Sender: TObject; MousePos: TPoint);
+begin
   if (MousePos.X < 0) and (MousePos.Y < 0) and (Sender is TControl) then
     FCtxMenu.PopupBelow(TControl(Sender))
   else
     FCtxMenu.PopupAtCursor;
+end;
+
+{ the views' menu entry Back to the main window (queued: the view is freed) }
+procedure TMainForm.MnLeaveView(Sender: TObject);
+begin
+  if FFull <> nil then Application.QueueAsyncCall(@NowViewAsync, NOW_LEAVE_FULL)
+  else if FMini <> nil then Application.QueueAsyncCall(@NowViewAsync, NOW_LEAVE_MINI);
 end;
 
 procedure TMainForm.MnBannerOpenFolder(Sender: TObject);

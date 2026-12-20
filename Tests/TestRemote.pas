@@ -566,12 +566,12 @@ end;
 
 procedure TTestRemoteAccess.ADeviceNameIsCleaned;
 begin
-  AssertEquals('Device', CleanDeviceName(''));
-  AssertEquals('Device', CleanDeviceName('  '#9#13#10));
-  AssertEquals('My phone', CleanDeviceName(' My'#10' phone'#0' '));
-  AssertEquals(StringOfChar('a', REMOTE_NAME_MAX), CleanDeviceName(StringOfChar('a', 200)));
+  AssertEquals('Device', CleanRemoteName(''));
+  AssertEquals('Device', CleanRemoteName('  '#9#13#10));
+  AssertEquals('My phone', CleanRemoteName(' My'#10' phone'#0' '));
+  AssertEquals(StringOfChar('a', REMOTE_NAME_MAX), CleanRemoteName(StringOfChar('a', 200)));
   { whole characters, never half of one }
-  AssertEquals(40 * Length('é'), Length(CleanDeviceName(StringOfChar('x', 0) + 'éééééééééééééééééééééééééééééééééééééééééééééééééé')));
+  AssertEquals(40 * Length('é'), Length(CleanRemoteName(StringOfChar('x', 0) + 'éééééééééééééééééééééééééééééééééééééééééééééééééé')));
 end;
 
 procedure TTestRemoteAccess.NoMoreDevicesThanTheLimit;

@@ -342,7 +342,9 @@ begin
   if FIsEditing or FSourceLbl.Visible then Bottom := S(44) else Bottom := S(16);
   if HasPicture or FIsEditing then
   begin
-    if not HasPicture then PicH := S(120)
+    { without a picture a low band: room for its placeholder, not a fifth of
+    the window }
+  if not HasPicture then PicH := S(64)
     else if BioVisible then PicH := Math.Min(W - S(40), S(300))
     else PicH := H - Y - S(30) - Bottom;
     { the credit line takes its room from a picture that fills the window }
@@ -524,6 +526,7 @@ function TArtistInfoForm.SaveImageBytes(const ABytes: TBytes): Boolean;
 var
   B, Check: TGfxBitmap;
   ImgFile, Tmp: string;
+  Placed: Boolean;
 begin
   Result := False;
   if (Length(ABytes) < 8) or (Trim(FCurrentArtist) = '') or FDemo then Exit;
@@ -540,10 +543,21 @@ begin
     Check := ImageFromFile(Tmp, 0);
     if Check = nil then Exit;
     DisposeBitmap(Check);
-    if CommitAtomicFile(Tmp, ImgFile, False) then
+    { the lookup was cancelled above; under the pictures' lock a download
+      that was already on its way cannot come after this one }
+    LockArtistPictures;
+    try
+      Placed := CommitAtomicFile(Tmp, ImgFile, False);
+      if Placed then
+      begin
+        WriteUserMarker(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_USER);
+        SysUtils.DeleteFile(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_SOURCE);
+      end;
+    finally
+      UnlockArtistPictures;
+    end;
+    if Placed then
     begin
-      WriteUserMarker(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_USER);
-      SysUtils.DeleteFile(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_SOURCE);
       SetPicture(B);
       B := nil;
       Result := True;
@@ -755,10 +769,16 @@ begin
   ImgFile := ImageFilePath;
   if ImgFile <> '' then
   begin
-    if FileExists(ImgFile) then SysUtils.DeleteFile(ImgFile);
-    { without a picture, Refresh may download one again }
-    SysUtils.DeleteFile(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_USER);
-    SysUtils.DeleteFile(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_SOURCE);
+    { the lookup was cancelled above: under the lock no download comes after }
+    LockArtistPictures;
+    try
+      if FileExists(ImgFile) then SysUtils.DeleteFile(ImgFile);
+      { without a picture, Refresh may download one again }
+      SysUtils.DeleteFile(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_USER);
+      SysUtils.DeleteFile(ExtractFilePath(ImgFile) + FILE_ARTIST_IMAGE_SOURCE);
+    finally
+      UnlockArtistPictures;
+    end;
   end;
   SetPicture(nil);
   if (not FIsEditing) and (not FBioIsPlaceholder) and (Trim(FBioText) = '') then

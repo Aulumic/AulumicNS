@@ -24,7 +24,7 @@ program ACCli;
   =============================================================================}
 
 uses
-  Interfaces, Classes, SysUtils, uOSUtils, ACConvert, ACFileList, ACJobs;
+  ACNoData, Interfaces, Classes, SysUtils, uOSUtils, ACConvert, ACFileList, ACJobs;
 
 var
   Opt: TConvertOptions;

@@ -221,6 +221,7 @@ begin
       if (Id = 'DSD ') and (FDataStart < 0) then
       begin
         FDataStart := Start;
+        AuNoteCutShort(Int64(Size - QWord(FR.Size - Start)));
         DataSize := QWord(FR.Size - Start);
       end;
       Break;

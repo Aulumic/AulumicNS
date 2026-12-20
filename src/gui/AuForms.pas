@@ -406,6 +406,14 @@ begin
     begin
       FCreateExtra96 := Round((R.Bottom - R.Top - H0) * 96 / PixelsPerInch);
       FCreateExtraKnown := True;
+      { a window of a fixed size gets the height it was built for: its
+        controls are placed from that height, and what Windows added would
+        be an empty band under its buttons }
+      if (FCreateExtra96 > 0) and not (BorderStyle in [bsSizeable, bsSizeToolWin]) then
+      begin
+        ClientHeight := H0;
+        FCreateExtra96 := 0;
+      end;
     end;
   end;
   { the window may have been created on a monitor with another DPI than the
@@ -807,24 +815,25 @@ begin
     L.Height := S(H - 90);
     L.WordWrap := True;
     L.VAlign := 0;
+    { made from the right: the default button at the right end }
     X := 456;
     case Buttons of
       abOK: F.DefaultButton := Btn('OK', mrOK, True);
       abOKCancel:
         begin
-          Btn('Cancel', mrCancel, False);
           F.DefaultButton := Btn('OK', mrOK, True);
+          Btn('Cancel', mrCancel, False);
         end;
       abYesNo:
         begin
-          Btn('No', mrNo, False);
           F.DefaultButton := Btn('Yes', mrYes, True);
+          Btn('No', mrNo, False);
         end;
       abYesNoCancel:
         begin
+          F.DefaultButton := Btn('Yes', mrYes, True);
           Btn('Cancel', mrCancel, False);
           Btn('No', mrNo, False);
-          F.DefaultButton := Btn('Yes', mrYes, True);
         end;
     end;
     F.TabOrderLeftToRight(F.Body);
