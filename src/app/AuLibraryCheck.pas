@@ -639,6 +639,7 @@ begin
   for I := 0 to High(SORT_NAMES) do
   begin
     It := Sub.Add(SORT_NAMES[I], @SortItemClick, icNone, '', I);
+    It.Radio := True;
     It.Checked := I = FSortCol;
   end;
   FRowMenu.Popup(ScreenPt.X, ScreenPt.Y);

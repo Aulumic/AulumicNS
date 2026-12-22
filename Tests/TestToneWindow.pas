@@ -44,6 +44,7 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure NothingIsCutOffAtTheBottom;
     procedure TheModeChoosesWhatIsShown;
     procedure TheCrossfeedIsChosenSavedAndHeard;
     procedure ADroppedProfileIsImportedAndPlays;
@@ -65,7 +66,7 @@ type
 implementation
 
 uses
-  Math, LCLType, uOSUtils, TestHelpers, AuExtra;
+  Math, LCLType, uOSUtils, TestHelpers, AuExtra, AuTheme;
 
 type
   TAuToneFormAccess = class(TAuToneForm);
@@ -984,6 +985,29 @@ begin
   { the tone control off: no points }
   ModeSwitch.ItemIndex := SOUND_OFF;
   AssertEquals('Off: no points', 0, Length(C.Handles));
+end;
+
+{ in both views: every control ends inside the window with a margin under it,
+  and the window fits the lowest screen (566 lines with the title bar) }
+procedure TTestToneWindow.NothingIsCutOffAtTheBottom;
+var
+  M, I, Low: Integer;
+  C: TControl;
+begin
+  for M := SOUND_TONE to SOUND_EQ do
+  begin
+    FForm.SetSound(M, '');
+    Low := 0;
+    for I := 0 to FForm.Body.ControlCount - 1 do
+    begin
+      C := FForm.Body.Controls[I];
+      if not C.Visible then Continue;
+      if C.Top + C.Height > Low then Low := C.Top + C.Height;
+    end;
+    AssertTrue(Format('view %d: %d of %d', [M, Low, FForm.BodyHeight]), Low <= FForm.BodyHeight - S(10));
+    AssertTrue(Format('view %d: no empty band', [M]), Low >= FForm.BodyHeight - S(26));
+  end;
+  AssertTrue(Format('it fits: %d', [FForm.ClientHeight]), FForm.ClientHeight <= S(566));
 end;
 
 initialization

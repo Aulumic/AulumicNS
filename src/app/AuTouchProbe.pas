@@ -908,7 +908,9 @@ begin
   Sp := nil;
   if (APane <> nil) and (APane.Parent <> nil) then
     for I := 0 to APane.Parent.ControlCount - 1 do
-      if (APane.Parent.Controls[I] is TAuSplitter) and (TAuSplitter(APane.Parent.Controls[I]).Target = APane) then
+      { (a hidden one belongs to the library as a rail) }
+      if (APane.Parent.Controls[I] is TAuSplitter) and APane.Parent.Controls[I].Visible and
+        (TAuSplitter(APane.Parent.Controls[I]).Target = APane) then
         Sp := TAuSplitter(APane.Parent.Controls[I]);
   if Sp = nil then
   begin
@@ -917,7 +919,9 @@ begin
   end;
   K := WindowDpi(Sp.Handle) / 96;
   if K <= 0 then K := 1;
-  { 40 px: inside the limits (the playlist keeps at least 400 px) }
+  { from the middle of its limits: there is room for 40 px both ways }
+  APane.Width := (Sp.MinSize + Sp.MaxSize) div 2;
+  Application.ProcessMessages;
   D := Round(40 * K);
   P0 := Sp.ClientToScreen(Point(Sp.ClientWidth div 2, Sp.ClientHeight div 2));
   P1 := Point(P0.X + D, P0.Y);

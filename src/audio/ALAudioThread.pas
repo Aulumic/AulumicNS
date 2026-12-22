@@ -22,7 +22,7 @@ unit ALAudioThread;
 interface
 
 uses
-  Classes, SysUtils, Windows, ActiveX, ComObj, Dialogs, ALReaders, ALPcmToDsdSource,
+  Classes, SysUtils, Windows, ActiveX, ComObj, Dialogs, ALReaders, ALPcmToDsdSource, ALDeemphSource,
   Math, ALAudioTypes, AuLog, uToneControl, AuParamEq, AuSpectrum,
   ALSourceFactory,  // TPlayThreadConfig, source building
   ALAudioOutput,    // TAudioOutputFactory
@@ -259,6 +259,7 @@ type
     function  ToneLevelsOf(AKind: TGainKind; ABuffer: Pointer; AFrames, AChannels, ABits: Integer): Double;
 
     procedure FadeOutLastBlock(Buffer: Pointer; BytesRead: integer; BitDepth: integer);
+    procedure StartSeekFadeIn;
 
     function  CreateSource(const Filename: string; out InRate, OutRate: integer): TAudioSource;
     procedure FillDsdSilence(Buffer: Pointer; ByteCount, BitDepth: integer; var ADoPMarker: byte);
@@ -2121,7 +2122,8 @@ begin
     ValidBits := Bits;
   // Kept in Untouched for the rounding to the valid bits below
   Untouched := IsBitPerfectBypass and (not FCurrentIsDSD) and (SrcBits <= ValidBits) and
-               (FSource.FindLayer(TDownmixSource) = nil);   // (a DSD mix is DSD)
+               (FSource.FindLayer(TDownmixSource) = nil) and   // (a DSD mix is DSD)
+               (FSource.FindLayer(TDeemphasisSource) = nil);
   if Untouched then
     InterlockedExchange(FBitPerfect, 1)
   else
@@ -2767,6 +2769,22 @@ begin
     TResamplerSource(R).OnFloatDSP := @ApplyToDsdIntDSP;
 end;
 
+// The music after a seek begins in the middle of a wave: a step from
+// silence, which a DAC plays as a click. The gain stage is put at nothing,
+// so its glide brings the first GAIN_RAMP_MS of the new place in; after that
+// the samples are untouched again. A stream sent as DSD has no gain stage
+// and is not faded.
+procedure TPlayThread.StartSeekFadeIn;
+begin
+  if not FConfig.SeekFadeIn then
+    Exit;
+  FGainCur  := 0.0;
+  FRampFrom := 0.0;
+  FRampTo   := 0.0;
+  FRampLen  := 0;
+  FRampPos  := 0;
+end;
+
 procedure TPlayThread.FadeOutLastBlock(Buffer: Pointer; BytesRead: integer;
   BitDepth: integer);
 var
@@ -3314,7 +3332,8 @@ begin
           end;
           FRGFactor := CalculateRGFactor(FReplayGainDB, FReplayGainPeak);
           // Automatic headroom: the album's peak so far
-          HeadroomForTrack(CalcHeadroomKey(FConfig, FFileName, FInputSampleRate, FOutputSampleRate));
+          HeadroomForTrack(CalcHeadroomKey(FConfig, FFileName, FInputSampleRate, FOutputSampleRate,
+            FSource.FindLayer(TDeemphasisSource) <> nil));
 
           try
             RunOutput;
@@ -4200,6 +4219,7 @@ begin
             FOutputFramesWritten := Trunc(LocalSeekPos * FTotalFrames);
           FProgressCache := LocalSeekPos;
           SeekShownDone(LocalSeekSerial);
+          StartSeekFadeIn;
         end;
 
         if not Output.GetBuffer(PData, HR) then
@@ -4312,6 +4332,7 @@ begin
               else
                 FProgressCache := LocalSeekPos;
               SeekShownDone(LocalSeekSerial);
+              StartSeekFadeIn;
 
               if not Output.GetBuffer(PData, HR) then
               begin
@@ -4522,6 +4543,7 @@ function TPlayThread.GetSignalInfo: TSignalInfo;
 var
   Conv: TAudioSource;
   Makeup: Double;
+  DeemphBits: Integer;
 begin
   Result := Default(TSignalInfo);
   EnterCriticalSection(FLock);
@@ -4549,6 +4571,10 @@ begin
       Result.SourceBits := TResamplerSource(Conv).GetSourceBitsPerSample;
     Result.Channels := FSource.GetChannels;
     Result.MonoSource := FSource.FindLayer(TMonoToStereoSource) <> nil;
+    // through the de-emphasis filter: the file's own depth is that of the
+    // filter's source (a mix names its own below)
+    Result.Deemphasis := DeemphasisOf(FSource, DeemphBits);
+    if Result.Deemphasis and (DeemphBits > 0) then Result.SourceBits := DeemphBits;
     Result.DownmixFrom := DownmixOf(FSource, Result.DownmixBits, Makeup);
     // What the mix is played at before volume and headroom: its safe level,
     // or that given back

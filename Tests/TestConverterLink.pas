@@ -159,6 +159,9 @@ begin
     ConverterCommandLine('', Ord(tmDark), ACCENT_CUSTOM, -1));
   AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=7',
     ConverterCommandLine('', Ord(tmDark), ACCENT_CUSTOM, 360));
+  { the colour profile and the font, when they are not the first }
+  AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=1 --profile=4 --ui-font=3',
+    ConverterCommandLine('', Ord(tmDark), 1, -1, 4, 3));
 end;
 
 procedure TTestConverterLink.StartingWithoutTheConverterSaysWhy;

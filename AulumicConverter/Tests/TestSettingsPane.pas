@@ -29,6 +29,7 @@ type
     procedure Load(const AFormat, APlace: Integer; const AFolder: string = ''; ARate: Integer = 0;
       ABits: Integer = 0; ADsd: Integer = 0);
     function CharWidth(const S: string): Single;
+    procedure PutOne(AIni: TCustomIniFile);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -39,6 +40,10 @@ type
     procedure APathIsShortenedFromItsStart;
     procedure TheResamplerIsAtItsBestWhenNothingWasChosen;
     procedure AulumicsThemeWinsOverTheStoredOne;
+    procedure EverySettingIsSavedAndReadBack;
+    procedure DamagedValuesGiveTheUsualOnes;
+    procedure AWindowLargerThanTheScreenIsMadeToFit;
+    procedure TheFileIsReplacedAsAWhole;
   end;
 
 implementation
@@ -72,6 +77,168 @@ begin
   FIni.WriteInteger(SEC, 'Bits', ABits);
   FIni.WriteInteger(SEC, 'DsdRate', ADsd);
   FPane.LoadFrom(FIni);
+end;
+
+{ every setting with every value it can have: read and saved, it is the same,
+  and none of the others changed }
+procedure TTestSettingsPane.EverySettingIsSavedAndReadBack;
+const
+  MOST: array[0..15] of string = ('Format=4', 'Rate=99', 'Bits=3', 'FlacLevel=8', 'ApeLevel=3', 'DsdRate=3', 'Place=2',
+    'PreventClipping=1', 'CopyTags=1', 'Stereo=1', 'DsdGain=99', 'IfExists=2', 'Quality=4', 'Threads=99', 'Folder', 'SubFolder');
+var
+  Base, L: TStringList;
+  I, V, J, Last: Integer;
+  Key, Bad: string;
+begin
+  Base := TStringList.Create;
+  L := TStringList.Create;
+  Bad := '';
+  try
+    { WAV: it can have every bit depth }
+    FIni.WriteInteger(SEC, 'Format', 1);
+    FPane.LoadFrom(FIni);
+    FPane.SaveTo(FIni);
+    FIni.WriteString(SEC, 'Folder', 'E:\Bj'#$C3#$B6'rk = "live"; [1]\');
+    FPane.LoadFrom(FIni);
+    FPane.SaveTo(FIni);
+    FIni.ReadSectionValues(SEC, Base);
+    AssertEquals('All settings are in the list above', Length(MOST), Base.Count);
+    AssertEquals('The folder', 'E:\Bj'#$C3#$B6'rk = "live"; [1]\', FIni.ReadString(SEC, 'Folder', ''));
+    for I := 0 to High(MOST) do
+    begin
+      if Pos('=', MOST[I]) = 0 then Continue;
+      Key := Copy(MOST[I], 1, Pos('=', MOST[I]) - 1);
+      Last := StrToInt(Copy(MOST[I], Pos('=', MOST[I]) + 1, 9));
+      for V := 0 to Last do
+      begin
+        for J := 0 to Base.Count - 1 do FIni.WriteString(SEC, Base.Names[J], Base.ValueFromIndex[J]);
+        FIni.WriteInteger(SEC, Key, V);
+        FPane.LoadFrom(FIni);
+        FPane.SaveTo(FIni);
+        if FIni.ReadInteger(SEC, Key, -1) <> V then
+        begin
+          { the end of a list whose length is not known here }
+          if (Last = 99) and (V > 2) then Break;
+          Bad := Bad + Key + '=' + IntToStr(V) + ' comes back as ' + FIni.ReadString(SEC, Key, '') + '; ';
+        end;
+        FIni.ReadSectionValues(SEC, L);
+        for J := 0 to Base.Count - 1 do
+          if (Base.Names[J] <> Key) and (L.Values[Base.Names[J]] <> Base.ValueFromIndex[J]) then
+            Bad := Bad + Key + '=' + IntToStr(V) + ' changes ' + Base.Names[J] + '; ';
+      end;
+    end;
+    AssertEquals('Settings that do not come back', '', Bad);
+  finally
+    L.Free;
+    Base.Free;
+  end;
+end;
+
+procedure TTestSettingsPane.DamagedValuesGiveTheUsualOnes;
+const
+  JUNK: array[0..5] of string = ('', 'abc', '-2147483648', '2147483647', '99999999999999999999', '-5');
+var
+  Usual, L: TStringList;
+  I, J: Integer;
+begin
+  Usual := TStringList.Create;
+  L := TStringList.Create;
+  try
+    FPane.LoadFrom(FIni);
+    FPane.SaveTo(FIni);
+    FIni.ReadSectionValues(SEC, Usual);
+    for I := 0 to High(JUNK) do
+    begin
+      for J := 0 to Usual.Count - 1 do
+        if (Usual.Names[J] <> 'Folder') and (Usual.Names[J] <> 'SubFolder') then FIni.WriteString(SEC, Usual.Names[J], JUNK[I]);
+      FPane.LoadFrom(FIni);
+      FPane.SaveTo(FIni);
+      FIni.ReadSectionValues(SEC, L);
+      for J := 0 to Usual.Count - 1 do
+        { (a switch is on or off, whatever stood there) }
+        if (Pos('|' + Usual.Names[J] + '|', '|PreventClipping|CopyTags|Stereo|') = 0) or (JUNK[I] = '') then
+          AssertEquals(Usual.Names[J] + '=' + JUNK[I], Usual.ValueFromIndex[J], L.Values[Usual.Names[J]])
+        else
+          AssertTrue(Usual.Names[J] + '=' + JUNK[I], Pos(L.Values[Usual.Names[J]], '01') > 0);
+    end;
+  finally
+    L.Free;
+    Usual.Free;
+  end;
+end;
+
+procedure TTestSettingsPane.AWindowLargerThanTheScreenIsMadeToFit;
+var
+  L, T, W, H: Integer;
+
+  function Fit(AL, AT, AW, AH: Integer): string;
+  begin
+    L := AL; T := AT; W := AW; H := AH;
+    if PlaceOnScreen([Rect(0, 0, 1366, 728), Rect(1366, 0, 3286, 1040)], 120, 60, L, T, W, H) then
+      Result := Format('%d %d %d %d', [L, T, W, H])
+    else
+      Result := 'no';
+  end;
+
+begin
+  AssertEquals('One that fits stays', '100 50 1000 600', Fit(100, 50, 1000, 600));
+  AssertEquals('Hanging over an edge it stays too', '-300 50 1000 600', Fit(-300, 50, 1000, 600));
+  AssertEquals('From a larger screen', '0 0 1366 728', Fit(200, 100, 3000, 1800));
+  AssertEquals('Too wide only', '0 40 1366 600', Fit(20, 40, 1800, 600));
+  AssertEquals('On the second screen', '1500 20 1200 900', Fit(1500, 20, 1200, 900));
+  AssertEquals('A screen that is gone', 'no', Fit(4000, 50, 1000, 600));
+  AssertEquals('Damaged numbers', 'no', Fit(MaxInt, MaxInt, MaxInt, MaxInt));
+  AssertEquals('Damaged numbers', 'no', Fit(Low(Integer), 0, 1000, 600));
+  AssertEquals('No size', 'no', Fit(0, 0, -1, 600));
+end;
+
+procedure TTestSettingsPane.PutOne(AIni: TCustomIniFile);
+begin
+  AIni.WriteString(SEC, 'Folder', 'E:\Bj'#$C3#$B6'rk\');
+  AIni.WriteInteger(SEC, 'Rate', 2);
+end;
+
+{ what is in the file and not changed stays; a file that cannot be replaced
+  stays as it was, and nothing is left beside it }
+procedure TTestSettingsPane.TheFileIsReplacedAsAWhole;
+var
+  Dir_, F: string;
+  L: TStringList;
+  Ini: TMemIniFile;
+begin
+  Dir_ := IncludeTrailingPathDelimiter(GetTempDir) + 'acini' + IntToStr(GetProcessID);
+  AssertTrue(ForceDirectories(Dir_));
+  F := Dir_ + PathDelim + 'Test.ini';
+  L := TStringList.Create;
+  try
+    AssertTrue('A first save', ChangeIniFile(F, @PutOne));
+    L.LoadFromFile(F);
+    L.Insert(0, '[Later]');
+    L.Insert(1, 'Unknown=7');
+    L.SaveToFile(F);
+    AssertTrue('A second one', ChangeIniFile(F, @PutOne));
+    Ini := TMemIniFile.Create(F);
+    try
+      AssertEquals('What is not known stays', 7, Ini.ReadInteger('Later', 'Unknown', 0));
+      AssertEquals(2, Ini.ReadInteger(SEC, 'Rate', 0));
+      AssertEquals('E:\Bj'#$C3#$B6'rk\', Ini.ReadString(SEC, 'Folder', ''));
+    finally
+      Ini.Free;
+    end;
+    L.Text := '[Convert]' + LineEnding + 'Rate=5';
+    L.SaveToFile(F);
+    AssertTrue(FileSetAttr(F, faReadOnly) = 0);
+    AssertFalse('A file that cannot be replaced', ChangeIniFile(F, @PutOne));
+    AssertTrue(FileSetAttr(F, 0) = 0);
+    L.LoadFromFile(F);
+    AssertEquals('It is as it was', 'Rate=5', L[1]);
+    AssertEquals(2, L.Count);
+    AssertFalse('Nothing is left beside it', FileExists(F + '.tmp'));
+  finally
+    L.Free;
+    DeleteFile(F);
+    RemoveDir(Dir_);
+  end;
 end;
 
 function TTestSettingsPane.CharWidth(const S: string): Single;
@@ -233,6 +400,10 @@ begin
   AssertEquals('Out of range: the stored one', 40, ChooseStartHue('360', 40));
   AssertEquals('No number: the stored one', 0, ChooseStartHue('x', 0));
   AssertEquals('Neither: none', -1, ChooseStartHue('-5', 999));
+  AssertEquals('Aulumic''s font', 3, ChooseStartKind('3', 1, 4));
+  AssertEquals('Started by hand: the stored one', 1, ChooseStartKind('', 1, 4));
+  AssertEquals('Out of range: the stored one', 1, ChooseStartKind('4', 1, 4));
+  AssertEquals('Neither: the first', 0, ChooseStartKind('x', 9, 4));
   ChooseStartTheme('0', '', Ord(tmLight), 2, M, A);
   AssertEquals('A mode without an accent', Ord(tmDark), M);
   AssertEquals('keeps the stored accent', 2, A);

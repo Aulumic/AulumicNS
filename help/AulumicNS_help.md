@@ -43,7 +43,7 @@ The whole program is one file, `AulumicNS.exe`. The NS stands for Native Sound, 
 
 ## WASAPI or ASIO?
 
-![Preferences: Output](24-prefs-4)
+![Preferences: Output](24-prefs-3)
 
 - **WASAPI exclusive:** Works with any DAC that has a Windows driver. It's the one to start with.
 - **ASIO:** Needs the ASIO driver from the DAC's maker. Choose it to have DSD sent as native DSD instead of DoP, or when WASAPI gives dropouts.
@@ -58,6 +58,7 @@ Both skip the Windows mixer, so neither changes the audio.
 - **Sample rate switching:** The DAC is switched to the sample rate of each track (from 44.1 kHz to 192 kHz, for example), so Windows never has to convert it.
 - **File formats:** FLAC, WAV, AIFF, Apple Lossless, Monkey's Audio, WMA Lossless, DSD (DSF and DFF), MP3, AAC, Ogg Vorbis and Opus, and albums split by a cue file. The details are in Supported files.
 - **Gapless playback:** No pauses or clicks between tracks that run into each other, as on live albums, concept albums or classical works.
+- **De-emphasis:** Some older CDs were made with pre-emphasis. Aulumic plays them as they should sound, not too bright.
 - **Volume:** Leave the volume to the DAC for bit-perfect playback, or use the built-in volume control.
 - **Library:** Browse by folder, artist, album, genre or composer, in a tree or as album tiles. Search, edit tags and covers, and combine folders with Virtual Folders. New and changed files show up by themselves.
 - **Classical music:** The movements of a work are grouped under the name of the work, and the library can be browsed by composer.
@@ -66,7 +67,7 @@ Both skip the Windows mixer, so neither changes the audio.
 - **Resampling:** Optional, with linear, intermediate or minimum phase filters. With Headroom set to Automatic, an album whose peaks wouldn't fit after resampling is lowered just far enough.
 - **PCM to DSD:** Optional. PCM files, and DSD files converted to PCM, can go to the DAC as DSD64 to DSD512.
 - **Playback priority:** Windows is asked to give the audio priority, so dropouts are less likely when the PC is busy.
-- **Look and feel:** Dark and light theme (or follow Windows), an accent colour (one of six, the accent colour of Windows, or a colour picked freely), icons that stay sharp at every screen scaling, and one text size for all windows.
+- **Look and feel:** Three layouts of the main window, a dark and a light theme (or follow Windows), six colour profiles, an accent colour (one of six, the accent colour of Windows, or a colour picked freely), four fonts, and one text size for all windows. Icons stay sharp at every screen scaling.
 - **Waveform:** The seek bar shows the loud and quiet parts of the playing track.
 - **Spectrum:** A spectrum of the playing music in place of the peak meter, in the banner and in full screen.
 - **Full screen and mini player:** Now Playing over the whole screen, for a TV across the room, and a small player that stays on top of other programs.
@@ -123,7 +124,7 @@ Aulumic plays music files from local and network drives; there's no internet rad
 
 # The main interface
 
-![The main window](02-dark-playing){1=mainmenu 2=preferences 3=banner 4=search 5=libview 6=selector 7=sortdir 8=view 9=manager 10=tree 11=playlist 12=transport}
+![The main window](02-dark-playing){1=mainmenu 2=preferences 3=banner 4=search 5=libview 6=selector 7=sortdir 8=view 9=plsearch 10=manager 11=tree 12=playlist 13=transport}
 
 From top to bottom; the numbers are those in the picture:
 
@@ -133,22 +134,22 @@ From top to bottom; the numbers are those in the picture:
 - **Playback:** Play, stop, previous and next, the shuffle and repeat modes, the EQ, and Jump to Now Playing. Stop after current track stops playback when the playing track ends; the Stop button is marked until then, and Play goes on with the next track.
 - **Now playing:** The Cover Art Viewer, Artist Info, the Booklet Viewer, the Signal Path and Favourite for the playing track: what a click in the Now Playing banner does, without the mouse.
 - **Library:** Search, refresh, rescan and the library folders.
-- **Playlist:** New playlist, the Playlist Manager, import and export, expand or collapse all albums, remove dead items and clear the playlist.
-- **View:** The switches that are changed now and then, without opening Preferences: dark or light mode and the accent colour under Theme, Compact rows, Meter (off, the peak meter or the spectrum), Waveform in the seek bar, Keep album headers in view, Cursor follows playback and Library as tiles. Below them: Full screen and Mini player.
+- **Playlist:** Search, new playlist, the Playlist Manager, import and export, expand or collapse all albums, remove dead items and clear the playlist.
+- **View:** The look of the window and the switches that are changed now and then, without opening Preferences: the theme and the accent colour under Theme, Layout, Font, Compact rows, Meter (off, the peak meter or the spectrum), Waveform in the seek bar, Keep album headers in view, Cursor follows playback, Library as tiles and Library as a rail. Below them: Full screen and Mini player.
 - **Tools:** Properties, Calculate ReplayGain for the library, Check tag consistency of the library, Check the files of the library, the log and the Debug Play Queue. The three library tools work on the whole library; for a selection they're in the right-click menus. Convert audio files opens Aulumic Converter with an empty list. To convert an album, some tracks or a whole folder, right-click them in the library or the playlist and choose Tools > Convert to another format. The converter has its own help (F1).
 - **Below these:** Preferences, Help, About and Quit.
 - **About:** Check for updates asks GitHub for the latest version and, when there's a newer one, offers to open its download page.
 
 {2} **Preferences:** The gear at the right of the title bar opens Preferences (also with Ctrl+P), where all settings are.
 
-{3} **Now Playing banner:** Shows the cover, title, album, genre, the credited artists, performers and composers, and the audio format of the playing track, with the peak meter at the right or the spectrum in its bottom row. Right-click it for Open folder and the choice of meter.
+{3} **Now Playing banner:** Shows the cover, title, album, genre, the credited artists, performers and composers, and the audio format of the playing track, with the peak meter at the right or the spectrum in its bottom row. Right-click it for Open folder, Full screen, Mini player, Layout and the choice of meter.
 
 - **Cover & album title:** Click the cover or the album title to open the Cover Art Viewer.
 - **Artists, performers & composers:** Click a name to open Artist Info.
 - **Signal path badge:** Green with a tick while the DAC gets the file's samples unchanged, amber with a dot otherwise. Click it to see the Signal Path.
 - **Booklet & favourite:** If the album folder contains a PDF booklet, a Booklet icon appears; click it to read the booklet. Click the Heart to mark the playing album as a favourite.
 - **Output sample rate:** Click the output rate on the right of the banner to choose another resampling target rate.
-- **Sizes:** Drag the lower edge of the banner to make it smaller or larger, and the border between the library and the playlist to change their widths.
+- **Sizes:** Drag the lower edge of the banner to make it smaller or larger, and the border between the library and the playlist to change their widths. In the layout Cover column, drag the left edge of the column.
 
 {4} **Search bar:** Filters the library on title, artist, album artist, composer, performer, album, genre and folder. Accents are ignored (searching for *Dvorak* also finds *Dvořák*), and so are full stops and commas (*op 27* finds *Op. 27*, *js bach* finds *J.S. Bach*).
 
@@ -166,21 +167,27 @@ From top to bottom; the numbers are those in the picture:
 - **While sorted or reversed:** Albums can't be dragged to another place, and added music goes to its place in the order.
 - **Remembered:** Each playlist keeps its choice.
 
-{8} **View & edit:** The playlist's View button changes how the playlist is grouped and shown; the pencil {9} opens the Playlist Manager. In the View menu:
+{8} **View & edit:** The playlist's View button changes how the playlist is grouped and shown; the pencil {10} opens the Playlist Manager. In the View menu:
 
 - **Grouping:** By album, By folder or Flat list.
 - **Album header format, Track format:** A few common formats, and Choose fields, which opens the boxes described under Playlist Editor. The album header format applies only while the playlist is grouped By album, and the track format not in a flat list.
 - **Work headings:** Switches the headings of works on or off for all playlists.
 - **Text size:** The minus and plus buttons make the text of the playlist smaller or larger, and the button beside them puts the standard size back. The same line is in the playlist's right-click menu, and `Ctrl + Plus` and `Ctrl + Minus` do the same.
 
-{10} **Library pane:** The music collection, grouped by folder, artist, album or genre, as a tree or as album tiles {5}. A library folder on a drive that isn't connected keeps its tracks in the library.
+{9} **Search the playlist:** The magnifier opens a search line under these buttons; Ctrl+Shift+F, Main menu > Playlist > Search and the playlist's right-click menu do the same. Type a few letters or words: the tracks whose title, artist, album or album artist hold them all get a bar at their left edge, and the first one is selected. The playlist itself stays as it is.
 
-- **Groups:** The Show entry of the right-click menu switches the groups Artists, Composers, Albums and Genres on or off at once. The same four switches are in Preferences > Main window.
+- **Next and previous:** Enter or F3 goes to the next track found, Shift+Enter or Shift+F3 to the one before, as do the two arrows in the line. The count in the line shows which one is selected, for example 2 of 5.
+- **What counts:** Accents, capitals, full stops and commas are ignored, as in the library's search bar.
+- **Closing:** Escape, the cross in the line or the magnifier closes the line and takes the marks away. Showing another playlist closes it too.
+
+{11} **Library pane:** The music collection, grouped by folder, artist, album or genre, as a tree or as album tiles {5}. A library folder on a drive that isn't connected keeps its tracks in the library.
+
+- **Groups:** The Show entry of the right-click menu switches the groups Artists, Composers, Albums and Genres on or off at once. The same four switches are in Preferences > Library > Tree.
 - **Composers:** This group is off at first. It lists the composers from the composer tag, each with their albums; a track with several composers appears under each of them. Albums are named with their artist there, so different recordings of the same work stay apart.
 - **Virtual Folders:** A folder includes the Virtual Folders inside it; see Virtual Folders.
 - **Refresh:** F5 reads the selected folder again from the library and brings the playlist up to date.
 
-{11} **Playlist pane:** The tracks of the selected playlist. Click the stars to rate a track or a whole album; click the cover in an album header to open the Cover Art Viewer.
+{12} **Playlist pane:** The tracks of the selected playlist. Click the stars to rate a track or a whole album; click the cover in an album header to open the Cover Art Viewer.
 
 - **Album headers:** While scrolling through a long album, its header stays at the top of the list. Keep album headers in view (Main menu > View, or Preferences > Playlists) switches this off.
 - **Flat list:** The view Flat list shows the tracks as a table.
@@ -193,7 +200,7 @@ Drag tracks or folders here from the library or from Windows Explorer; they are 
 
 Remove dead items (right-click menu) takes out the tracks whose files are gone. Tracks on a drive that isn't connected, or on a NAS that doesn't answer, are kept.
 
-{12} **Transport controls:** Shuffle, Stop, Previous, Play/Pause, Next, Jump to Now Playing and Repeat, with the seek bar above them. The seek bar shows the waveform of the playing track: it fills in from the left a moment after the track starts. Click or drag in it to go to another place. Right-click it for Stop after current track, Waveform in the seek bar and Show remaining time, which makes the time at its end count down.
+{13} **Transport controls:** Shuffle, Stop, Previous, Play/Pause, Next, Jump to Now Playing and Repeat, with the seek bar above them. The seek bar shows the waveform of the playing track: it fills in from the left a moment after the track starts. Click or drag in it to go to another place. Right-click it for Stop after current track, Waveform in the seek bar and Show remaining time, which makes the time at its end count down.
 
 **Output & audio controls:** Click the device name to choose the output device, the sliders icon to open the EQ (the arrow beside it chooses between off, the 5-band EQ and the parametric EQ's profiles), or the speaker icon to change or mute the volume.
 
@@ -209,7 +216,7 @@ While typing in the search bar, the library shows only what matches, with the al
 - **The path:** A line above the tiles shows where they come from (*Folders > Music > Jazz*), or All albums. Click a part to go up to it; the first part and the cross at the end show all albums. With the keyboard: Tab to the path, Left and Right to choose a part, Enter to go there.
 - **Order:** Two buttons at the right end of the line above the tiles, as above the playlist. The button with the name chooses the order: Artist, Composer, Album, Year (the oldest first), Added to library (the newest first) or Folder (as in the tree). The arrow next to it reverses the order.
 - **Buttons on a tile:** One plays the album, the one with the three dots opens the tile's menu. With several tiles selected, they act on all of them.
-- **Size:** Tile size in the right-click menu of a tile, `Ctrl + Plus` and `Ctrl + Minus`, or Preferences > Appearance > Pane sizes.
+- **Size:** Tile size in the right-click menu of a tile, `Ctrl + Plus` and `Ctrl + Minus`, or Preferences > Appearance > Fonts and sizes.
 - **Using a tile:** A tile stands for all tracks of its album. Double-click plays it (or shows it in the tree, as set for the double click in Preferences), drag it onto the playlist to add it, right-click for the menu: Play, Add to and Replace current playlist, Add to playlist, Open folder, Show in tree, Tools (ReplayGain, the tag consistency check and the conversion), Tile size and Properties. Several tiles can be selected with Ctrl and Shift.
 - **Search:** The search bar fills the tiles with the albums found. For an album found by some of its tracks, the menu entry Show in tree shows those tracks.
 - **Typing a letter:** Jumps to the next tile that starts with it - the artist when the tiles are sorted by artist, the composer when sorted by composer, else the album.
@@ -220,6 +227,30 @@ While typing in the search bar, the library shows only what matches, with the al
 - **Where the work comes from:** From the Work field of the tags (see Properties). Without it, from the titles, when two or more tracks in a row begin with the same text and a colon.
 - **Select work:** In the right-click menu of a track, it selects all tracks of its work, to play, rate or add them together.
 - **Switching it off:** Work headings in the playlist's View menu. The flat list never has these headings.
+
+## Layouts
+
+![The layout Cover column](62-cover-column)
+
+The parts of the main window can be placed in three ways. Choose one in Preferences > Appearance > Layout, in Main menu > View > Layout or in the banner's right-click menu.
+
+- **Classic:** The banner at the top, the seek bar and the buttons at the bottom, the library and the playlist between them.
+- **Cover column:** The playing track in a tall column at the right, with a large cover. The library and the playlist get the full height. In a narrow window there is no room for the column, and the window shows Classic until it is wider; the menu then says "window too narrow".
+
+![The layout Top bar](63-top-bar)
+
+- **Top bar:** As Classic, with the seek bar and the buttons right under the banner.
+
+## Library as a rail
+
+![The library as a rail, opened at the artists](64-library-rail)
+
+The library as a narrow strip of icons, so the playlist gets the room. It works in every layout. Switch it on with the button at the left of the library's search bar, Ctrl+B, Main menu > View > Library as a rail or in Preferences > Appearance > Layout.
+
+- **Opening the library:** Click an icon: search, one of the library's groups (folders, artists, albums, genres; composers when that group is switched on) or the album tiles. The library opens over the playlist. Ctrl+F opens it at the search bar.
+- **Closing it:** Click the playlist, the same icon again, or press Escape.
+- **Width:** Drag the right edge of the open library.
+- **Back to the whole library:** The top icon of the rail, or Ctrl+B.
 
 # Full screen and mini player
 
@@ -248,7 +279,7 @@ Two other views of what plays: one for a screen across the room, one that takes 
 
 # Remote control
 
-![Preferences: the remote control](24-prefs-10){1=85,15 2=57,27.8 3=65.5,36 4=70,40 5=59,63 6=70,74.8}
+![Preferences: the remote control](24-prefs-9){1=88,16.2 2=57,27.8 3=65.5,36.9 4=70,41.3 5=59,63 6=70,81.2}
 
 A phone, a tablet or another computer on the home network controls Aulumic in its web browser; nothing is installed on it.
 
@@ -286,7 +317,7 @@ A phone, a tablet or another computer on the home network controls Aulumic in it
 
 # Keyboard shortcuts
 
-![Preferences: Shortcuts lists them all](24-prefs-11)
+![Preferences: Shortcuts lists them all](24-prefs-10)
 
 All shortcuts are also listed in Preferences > Shortcuts.
 
@@ -309,8 +340,10 @@ All shortcuts are also listed in Preferences > Shortcuts.
 ## Application controls
 
 - **Main menu:** `F10` or `Alt`
-- **Search:** `Ctrl + F`
+- **Search the library:** `Ctrl + F`
+- **Search the playlist:** `Ctrl + Shift + F`; `F3` and `Shift + F3` go to the next and the previous track found
 - **Library as tree or album tiles:** `Ctrl + G`
+- **Library as a rail on / off:** `Ctrl + B`
 - **Full screen on / off:** `F11`
 - **Mini player on / off:** `F12`
 - **Switch between library and playlist:** `Ctrl + Tab`
@@ -386,11 +419,11 @@ Click the Signal path badge in the banner to see every stage between the file an
 - **Amber:** The stage changes the signal (for example ReplayGain, the EQ, the resampler or a volume below 100 %).
 - **Grey:** The source file and the output device.
 
-The stages are the source file, the decoder or the DSD transport (DoP, native DSD or DSD to PCM), the downmix of a file with more than two channels, ReplayGain, the 5-band EQ, the parametric EQ, the resampler, the conversion of PCM to DSD, the volume, dither or the bit depth, warnings such as clipping or dropouts, and the output format the device accepted. When the summary at the top says **Bit-perfect**, the DAC gets the file's samples unchanged.
+The stages are the source file, the decoder or the DSD transport (DoP, native DSD or DSD to PCM), the downmix of a file with more than two channels, de-emphasis, ReplayGain, the 5-band EQ, the parametric EQ, the resampler, the conversion of PCM to DSD, the volume, dither or the bit depth, warnings such as clipping or dropouts, and the output format the device accepted. When the summary at the top says **Bit-perfect**, the DAC gets the file's samples unchanged.
 
 # Configuring bit-perfect playback
 
-![Preferences: Output](24-prefs-4)
+![Preferences: Output](24-prefs-3)
 
 Out of the box the output is bit-perfect as long as the volume is at 100 %. To make sure it stays that way:
 
@@ -398,6 +431,7 @@ Out of the box the output is bit-perfect as long as the volume is at 100 %. To m
 - **ReplayGain off:** Keep ReplayGain turned off, so the level of the tracks is not changed.
 - **Resampling off:** Keep PCM resampling turned off.
 - **EQ off:** Keep the EQ at Off (Ctrl+T), so neither the 5-band EQ nor the parametric EQ is in the signal path.
+- **De-emphasis:** A track marked as recorded with pre-emphasis goes through a filter and is not bit-perfect. Turning De-emphasis off on the Output page keeps it bit-perfect, but then it plays too bright.
 - **DSD natively:** Keep Play DSD natively turned on, so DSF and DFF files reach the DAC as DSD.
 - **Two channels:** A file with more than two channels is mixed to stereo, so it is never bit-perfect.
 
@@ -407,7 +441,7 @@ Out of the box the output is bit-perfect as long as the volume is at 100 %. To m
 
 The EQ window changes the sound with the 5-band EQ or the parametric EQ. Open it with Ctrl+T or the sliders icon next to the speaker icon.
 
-![The EQ window with the 5-band EQ](46-tone-control){1=6,10.1 2=36,17 3=71.3,36.7 4=78,46.5 5=2,55.3 6=80,60.3 7=6,80}
+![The EQ window with the 5-band EQ](46-tone-control){1=6,11.1 2=32,18.7 3=71.3,36.7 4=72,49.4 5=14.3,58.9 6=76,64.7 7=6,80}
 
 - {1} **What plays:** Off, 5-band EQ or Parametric EQ; only one of the two works at a time. Off takes both out of the signal path, so playback stays bit-perfect, and the window then shows the last choice greyed. The choice belongs to the output device named at the right and comes back whenever that device is chosen.
 - {2} **Presets:** Shows the 5-band EQ's preset in use: its name, "Flat" when all bands are at 0 dB, or "Custom" for a setting that isn't saved. Click it to choose a preset or Flat, or to save, rename or delete a preset.
@@ -423,7 +457,7 @@ When a DSD file goes out as DSD, the EQ and the volume control don't apply. They
 
 ## Parametric EQ
 
-![The parametric EQ](58-equalizer){1=36,17 2=68.5,17 3=95,17 4=71.3,36.7 5=26.5,60.4 6=29.5,88.7 7=95.5,88.7}
+![The parametric EQ](58-equalizer){1=32,18.7 2=65.2,18.7 3=94,18.7 4=71.3,36.7 5=26.5,58.2 6=25,94.6 7=65,94.6}
 
 The parametric EQ has up to 20 filters for each channel, for example to correct a pair of headphones or a room. It reads the profile files of Equalizer APO, AutoEq, Room EQ Wizard (REW) and the tools that write the same form (see Profile files).
 
@@ -471,7 +505,7 @@ A low-pass, high-pass or notch filter has no gain: its point sits on the curve a
 
 ## Quick choice
 
-In the main window, the arrow next to the sliders icon, a right-click on the sliders icon and Main menu > Playback > EQ all show the same menu: Off, 5-band EQ, the parametric EQ's profiles and Compare with off.
+In the main window, the arrow next to the sliders icon, a right-click on the sliders icon and Main menu > Playback > EQ all show the same menu: Off, 5-band EQ, the parametric EQ's profiles, Compare with off and EQ... for the window.
 
 - **Compare with off:** Switches the 5-band EQ or the parametric EQ off, so the difference can be heard. Ctrl+Shift+T, or the same entry, switches it on again; choosing anything else from the menu ends the comparison.
 
@@ -497,6 +531,7 @@ In the main window, the arrow next to the sliders icon, a right-click on the sli
   - **Minimum phase:** No pre-ringing; the ringing moves to just after the sound, where it is usually considered less audible.
   - **Intermediate phase:** Halfway between the two.
 - **Downmix:** A file with more than two channels is mixed to stereo: the front channels at full level, the centre and the surround channels 3 dB lower into their side, and the subwoofer channel left out.
+- **De-emphasis:** Some CDs from the 1980s and early 1990s were made with pre-emphasis: the treble was raised before recording, along a curve the CD standard defines, and the player has to lower it again by the same amount. Without that, such a CD sounds too bright and sharp. The disc says so itself; a ripping program writes it into the cue sheet as FLAGS PRE, and some programs into a PRE_EMPHASIS tag. Aulumic's filter follows the curve of the standard to within 0.01 dB.
 - **Crossfeed:** Through speakers, each ear hears both channels: its own, and the other one a little softer and without the highest frequencies. Through headphones, each ear hears only its own channel. Crossfeed gives each channel a share of the other, so headphones sound more like speakers. Sound in the middle is left unchanged. The three strengths follow widely used headphone settings: 650 Hz with the other channel 9.5 dB lower (Light), and 700 Hz with 6 dB (Medium) or 4.5 dB (Strong).
 - **PCM to DSD:** DSD has one bit per sample at a very high rate. The converter (a delta-sigma modulator) moves the error of that one bit out of the audible range to the frequencies above it, where the DAC filters it away; a higher DSD rate leaves more room for that. The stream holds the same music as the PCM it was made from: nothing is added, and the output is never bit-perfect.
 
@@ -546,7 +581,7 @@ Double-click a playlist (or press Enter) to show it.
 
 The Playlist Editor opens when a playlist is created or edited.
 
-![The Playlist Editor of a standard playlist](33-playlist-editor){1=84,15.9 2=84,25.8 3=90,43.6 4=90,65.2}
+![The Playlist Editor of a standard playlist](33-playlist-editor){1=84,17 2=84,27.6 3=90,46.4 4=90,69.2}
 
 ## General settings
 
@@ -557,7 +592,7 @@ The Playlist Editor opens when a playlist is created or edited.
 
 ## Auto-playlist rules
 
-![The Playlist Editor of an auto-playlist](34-autoplaylist-editor){1=84,10.3 2=84,16.8 3=90,28.4 4=90,42.5 5=84,55.6 6=75,62.1 7=84,71.2 8=63.5,83.6}
+![The Playlist Editor of an auto-playlist](34-autoplaylist-editor){1=84,10.9 2=84,17.5 3=90,29.5 4=90,44.1 5=84,57.9 6=75,64.5 7=84,71.2 8=63.5,83.6}
 
 An auto-playlist has the general settings of every playlist ({1}, {2}, {3} and {4}, see above) and is built from one or more rules; each rule checks one tag.
 
@@ -651,6 +686,7 @@ The tabs {2} switch between the tags and the Inspector.
 - **Work:** The large piece a track is a part of, such as the symphony whose movement it is. Give all its tracks the same text here (select them together); the playlist then shows them under a heading with that name.
 - **Several names:** For Artist, Album artist, Genre, Composer and Performer, separate several entries with a semicolon (;). For a performer, the instrument or role can be put in brackets after the name, such as *Ida Feld (double bass)*; the banner shows it next to the name.
 - **Several tracks:** Fields that differ between the selected tracks show Varies; Title and Track show Unique and are edited one track at a time. A value typed in a shared field is applied to all selected tracks. Only the changed fields are written.
+- **Recorded with pre-emphasis:** Marks the selected tracks for de-emphasis (see Audio concepts). Save asks before tracks get the mark. When the selected tracks differ, the box shows a dash; clicks then go to all marked, none marked, and back to each track's own mark. A track of a cue file takes its mark from the cue sheet and can't be changed here. After a change of the mark, the next ReplayGain scan measures the album again.
 - {4} **Cover:** The Load button chooses an image file, Search the web looks for the cover online, and Remove takes the cover out of the selected files. An image file can also be dropped on the window or pasted with Ctrl+V.
 - {5} **Save:** Writes the changes in the background, so the music plays on. Cancel (or Esc) drops them.
 - **Open folder:** Shows the selected file in Explorer; also in the right-click menu of the file list.
@@ -676,7 +712,7 @@ The ReplayGain scanner measures the loudness of music files with the built-in EB
 
 ![The ReplayGain scanner at work](37-replaygain-scan){1=34.4,36.3 2=34.4,53.2 3=42,63.3 4=64.4,81 5=85.9,81}
 
-Before it starts, the scanner asks whether to scan only the files without ReplayGain values, or all of them. The scan reads all the audio, so a large library or DSD albums can take a while; Tracks at the same time in Preferences > Volume lets it measure several tracks of an album at the same time. A file with more than two channels is measured as the stereo mix that is played.
+Before it starts, the scanner asks whether to scan only the files without ReplayGain values, or all of them. The scan reads all the audio, so a large library or DSD albums can take a while; Tracks at the same time in Preferences > Volume lets it measure several tracks of an album at the same time. A file with more than two channels is measured as the stereo mix that is played. A track marked as recorded with pre-emphasis is measured through the de-emphasis filter, as it plays.
 
 While it runs, the window shows the album being scanned and how far it is {1}, the track being measured {2} and the place in the whole job {3}.
 
@@ -791,11 +827,11 @@ When the playing album has a PDF booklet (in its folder, in a sub folder such as
 
 # Preferences
 
-![Preferences: every page is built the same way](24-prefs-1){1=19.5,14.5 2=70,56 3=50,16 4=91,87.5 5=64.5,87.5 6=12,87.5 7=87,2.6}
+![Preferences: every page is built the same way](24-prefs-1){1=19.5,14.5 2=75,52.5 3=56,17.2 4=91,87.5 5=64.5,87.5 6=12,87.5 7=87,2.6}
 
 Open Preferences from the main menu, with the gear in the title bar, or with Ctrl+P. Every page is built the same way; the numbers are those in the picture:
 
-- {1} **Pages:** Library, Appearance, Main window, Playlists, Output, DSD, Resampler, Volume, System, Network, Remote control and Shortcuts.
+- {1} **Pages:** Library, Appearance, Playlists, Output, DSD, Resampler, Volume, System, Network, Remote control and Shortcuts.
 - {2} **Settings:** Every setting has a short description under its name.
 - {3} **Tabs:** Some pages have a row of tabs under their name. The first tab holds what is changed now and then, the others what is set once and then left alone.
 - {4} **OK:** Keeps the changes; Cancel (or Esc) drops them.
@@ -808,7 +844,7 @@ Open Preferences from the main menu, with the gear in the title bar, or with Ctr
 
 ![Preferences: Library](24-prefs-0)
 
-Two tabs: Folders and Cue files.
+Three tabs: Folders, Tree and Cue files.
 
 ### Folders tab
 
@@ -818,6 +854,14 @@ Two tabs: Folders and Cue files.
 - **Repair:** Rebuilds the library from scratch, including all album thumbnails. Try it when tracks are missing or the library looks wrong.
 - **Watch the library folders:** New and changed files show up in the library by themselves a few seconds later. Network folders aren't watched; press Rescan (Ctrl+F5) for those.
 - **Auto-scan on startup:** Checks the library for changes at every start.
+
+### Tree tab
+
+![The Tree tab](24-prefs-0-tree)
+
+- **Double click:** What double-clicking a library node does: play it at once, or only open or close it. For an album tile the second choice shows the album in the tree.
+- **Auto-collapse other nodes (accordion):** Closes the other open folders when one is opened.
+- **Artists, Composers, Albums, Genres:** Shows or hides these groups in the library pane. Composers is off at first.
 
 ### Cue files tab
 
@@ -830,63 +874,67 @@ Two tabs: Folders and Cue files.
 
 ![Preferences: Appearance](24-prefs-1)
 
-Two tabs: General and Pane sizes.
+Three tabs: Layout, Colours and Fonts and sizes.
 
-### General tab
+### Layout tab
+
+- **Main window:** Where the parts of the window are: Classic, Cover column or Top bar (see Layouts in The main interface). OK or Apply puts it to work.
+- **Floating cards:** The panes of a window are shown as rounded cards with space between them.
+- **Library as a rail:** The library as a narrow strip of icons that opens over the playlist (see Library as a rail in The main interface).
+- **Meter:** Off, the peak meter or the spectrum, in the banner and in full screen. The peak meter's top block turns red for a moment when a sample was clipped. In the banner, the spectrum gets lower with the banner and isn't shown when there's no room for it.
+- **Waveform in the seek bar:** Shows the waveform of the playing track in the seek bar. When it's off, the seek bar is a plain line.
+
+### Colours tab
+
+![The Colours tab](24-prefs-1-colours)
 
 - **Theme:** Dark, light, or the app setting of Windows.
+- **Colour profile:** The tint of the backgrounds: Slate (cool grey), Graphite (plain grey), Ocean (blue), Walnut (brown; cream in the light theme), Moss (green) or Plum (purple). Each has its own colours for the dark and the light theme.
 - **Accent colour:** Used for the selection, the sliders and the highlights. Besides the six colours: Windows takes the accent colour set in the Windows settings and follows it when it changes there; Custom takes a colour picked below.
 - **Custom colour:** Shown while Custom is chosen. Drag along the strip to pick the colour; it is shown a little lighter in the dark theme and a little darker in the light theme, so text on it stays readable.
+
+### Fonts and sizes tab
+
+![The Fonts and sizes tab](24-prefs-1-sizes)
+
+- **Font:** The font of all windows: Standard (Segoe UI, the font of Windows), Technical (Bahnschrift, narrow and even), Soft (Calibri, rounder) or Book, which shows the titles of tracks and albums in Sitka, a font with serifs. Main menu > View > Font has the same choice. A font that isn't installed in Windows isn't listed.
 - **Text size:** The size of the text in all windows.
 - **Compact rows:** Lower rows in the playlist and the library tree, so more of them fit on the screen.
-
-### Pane sizes tab
-
-![The Pane sizes tab](24-prefs-1-panetext)
-
 - **Library / playlist text size:** The text size of the two panes. The Text size line in the right-click menus of both panes and in the playlist's View menu changes it too, as do `Ctrl + Plus` and `Ctrl + Minus` for the pane that has the focus.
 - **Album tile size:** The size of the album tiles in the library pane: List, Small, Medium or Large. List shows a small cover with the text beside it. Tile size in the right-click menu of a tile changes it too.
 
-## 3. Main window page
+## 3. Playlists page
 
-![Preferences: Main window](24-prefs-2)
-
-- **Double click:** What double-clicking a library node does: play it at once, or only open or close it. For an album tile the second choice shows the album in the tree.
-- **Auto-collapse other nodes (accordion):** Closes the other open folders when one is opened.
-- **Artists, Composers, Albums, Genres in the library:** Shows or hides these groups in the library pane. Composers is off at first.
-- **Meter:** Off, the peak meter or the spectrum, in the banner and in full screen. The peak meter's top block turns red for a moment when a sample was clipped. In the banner, the spectrum gets lower with the banner and isn't shown when there's no room for it.
-- **Waveform in the seek bar:** Shows the waveform of the playing track in the seek bar. When it's off, the seek bar is a plain line.
-## 4. Playlists page
-
-![Preferences: Playlists](24-prefs-3)
+![Preferences: Playlists](24-prefs-2)
 
 - **Playlists grouping:** The default grouping of the playlists; each playlist can override it in the Playlist Editor.
 - **Album header format, Track format:** The fields of the album headers and of the track lines: up to four, one per box, in the order of the line. Each playlist can override them.
 - **Keep album headers in view:** While scrolling through an album, its header stays at the top of the playlist.
 - **Cursor follows playback:** When a track starts, the selection moves to it and scrolls it into view. This only happens in the playlist that is playing; another playlist being browsed meanwhile stays where it is.
 
-## 5. Output page
+## 4. Output page
 
-![Preferences: Output](24-prefs-4)
+![Preferences: Output](24-prefs-3)
 
 - **Output interface:** WASAPI exclusive (every DAC with a Windows driver) or ASIO (the DAC's own ASIO driver).
 - **Output device:** The DAC or sound card to play to. If this device is switched off or unplugged, it stays selected: playback stops with a message and never jumps to another device on its own. If the DAC drops out briefly while playing, Aulumic waits up to 20 seconds and then carries on.
 - **PCM buffer size:** How much PCM audio is buffered ahead, in milliseconds, over WASAPI and ASIO alike; DSD converted to PCM uses it too. Make it larger against stutters or dropouts. The price: volume and EQ changes are heard a little later.
 - **Silence at a new sample rate:** Some DACs need a moment to switch to another sample rate and miss the first note of the next track. With 0.25 s, 0.5 s or 1 s chosen, Aulumic plays that much silence first whenever the sample rate changes, also for the first track after the start. Tracks of the same sample rate still follow each other without a gap. Off is the default.
+- **De-emphasis:** Tracks marked as recorded with pre-emphasis (see Audio concepts) play through the matching filter; the output is then not bit-perfect. Tracks without the mark are not touched. On by default. After switching it, scan the ReplayGain of marked albums again.
 - **Related settings:** The DSD button opens the DSD page, and Performance opens that tab on the System page (priority, timer and CPU core of the audio thread, which matter when there are dropouts).
 
-## 6. DSD page
+## 5. DSD page
 
-![Preferences: DSD](24-prefs-5)
+![Preferences: DSD](24-prefs-4)
 
 - **Play DSD natively:** Sends DSD to the DAC as DSD: over WASAPI packed as DoP, over ASIO as native DSD when the driver supports it (otherwise as DoP). When it is off, DSD is converted to PCM; with a DSD rate as the resampler's target it goes on to the DAC as DSD of that rate (see PCM to DSD on the Resampler page). A DSD file with more than two channels is always converted, since it is mixed to stereo.
 - **DSD low-pass:** Applies a low-pass filter when DSD is converted to PCM.
 - **DSD gain:** The level of DSD converted to PCM. `+0.0 dB` keeps the original level; `+6.0 dB` brings DSD closer to the level of FLAC and WAV files. Loud passages can then exceed full scale; Headroom set to Automatic (Volume page) lowers the album just as far as needed.
 - **DSD buffer size:** How much DSD audio is buffered ahead when DSD goes to the DAC as DSD (DoP, or native over ASIO). A dropout there is a pop, so it needs more than PCM.
 
-## 7. Resampler page
+## 6. Resampler page
 
-![Preferences: Resampler](24-prefs-6)
+![Preferences: Resampler](24-prefs-5)
 
 Two tabs: General and Quality and filter.
 
@@ -911,7 +959,7 @@ With DSD64, DSD128, DSD256 or DSD512 as the target rate, PCM is resampled to 352
 
 ### Quality and filter tab
 
-![The Quality and filter tab](24-prefs-6-filter)
+![The Quality and filter tab](24-prefs-5-filter)
 
 These settings apply while PCM resampling is on.
 
@@ -920,9 +968,9 @@ These settings apply while PCM resampling is on.
 - **Bandwidth:** Where the high-frequency filter starts. Slow roll-off (91.3%) covers the full range of human hearing with a gentle filter; Medium (95%) and Fast (99%) keep more treble but need a steeper filter.
 - **Anti-aliasing:** The strength of the ultrasonic filter. Maximum removes the most above the limit but can add a little pre-ringing; Standard lets a small amount through, far below the music, and has less ringing.
 
-## 8. Volume page
+## 7. Volume page
 
-![Preferences: Volume](24-prefs-7)
+![Preferences: Volume](24-prefs-6)
 
 - **Lock volume to 100%:** Leaves the volume to the DAC or amplifier. This also turns off ReplayGain, a fixed headroom and the soft clipper. At 100 % the output is bit-perfect without the lock too; the lock makes sure it stays there.
 - **ReplayGain mode:** Evens out the loudness between tracks. With Track, every song plays at the same loudness; with Album, whole albums do, and the differences between their tracks stay.
@@ -939,9 +987,9 @@ These settings apply while PCM resampling is on.
 - **Never touched:** Quiet albums and bit-perfect playback.
 - **Where it is shown:** The signal path shows what is taken off, for example `Headroom -0.8 dB`.
 
-## 9. System page
+## 8. System page
 
-![Preferences: System](24-prefs-8)
+![Preferences: System](24-prefs-7)
 
 Two tabs: General and Performance.
 
@@ -958,7 +1006,7 @@ Two tabs: General and Performance.
 
 ### Performance tab
 
-![The Performance tab](24-prefs-8-thread)
+![The Performance tab](24-prefs-7-thread)
 
 These settings help Windows give audio playback priority over other tasks. Leave them on unless they cause trouble on older hardware.
 
@@ -966,9 +1014,9 @@ These settings help Windows give audio playback priority over other tasks. Leave
 - **Enable MMCSS ('Pro Audio' mode):** Registers the audio thread with Windows as a "Pro Audio" task, so it gets priority and is not throttled.
 - **Enable high-resolution kernel timer (1 ms):** Sets the Windows timer to 1 ms during playback and stops Windows from slowing the player down to save power. Turn it off to save battery on a laptop.
 
-## 10. Network page
+## 9. Network page
 
-![Preferences: Network](24-prefs-9)
+![Preferences: Network](24-prefs-8)
 
 - **Check for updates at start:** Asks GitHub once at every start whether a newer version is available. When there is one, a box offers to open its download page; Skip this version keeps the box away until a later version is released. Off by default.
 - **Last.fm API key:** Optional. Without a key Artist Info takes its biographies from Wikipedia; with a key from Last.fm, which knows more artists. Aulumic has no key built in.
@@ -976,15 +1024,15 @@ These settings help Windows give audio playback priority over other tasks. Leave
   - **From a file:** A file `LastFmKey.txt` with a key in it can be put next to `AulumicNS.exe`. While no key is entered here, Aulumic takes the key from that file at start and keeps it, so the file is only needed once.
 - **Second language for artist texts:** The language of the article Artist Info shows when there is no English one. Automatic takes it from Windows: its display language, its list of languages, its regional format and then its country. None shows English articles only.
 
-## 11. Remote control page
+## 10. Remote control page
 
-![Preferences: Remote control](24-prefs-10)
+![Preferences: Remote control](24-prefs-9)
 
 Everything for the remote control: the switch, the address with its QR code, the code for a new device, the devices that were let in and the port. See *Remote control*.
 
-## 12. Shortcuts page
+## 11. Shortcuts page
 
-![Preferences: Shortcuts](24-prefs-11)
+![Preferences: Shortcuts](24-prefs-10)
 
 All keyboard shortcuts at a glance; see also *Keyboard shortcuts*.
 

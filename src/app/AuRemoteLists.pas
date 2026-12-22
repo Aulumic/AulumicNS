@@ -721,69 +721,34 @@ begin
   end;
 end;
 
-{ the form a text is compared in: as a search compares, without full stops
-  and commas }
-function FindForm(const S: string): string;
-var
-  I, N: Integer;
-begin
-  Result := SearchForm(S);
-  if (Pos('.', Result) = 0) and (Pos(',', Result) = 0) then Exit;
-  N := 0;
-  for I := 1 to Length(Result) do
-    if not (Result[I] in ['.', ',']) then
-    begin
-      Inc(N);
-      Result[N] := Result[I];
-    end;
-  SetLength(Result, N);
-end;
-
 function RemoteFindRows(const ARows: TRemoteRows; const AText: string; out ACount: Integer): TRemoteFound;
 var
-  Words: TStringList;
+  Words: TFindWords;
   Title, Sub, Artist: string;
-  I, W, N: Integer;
-  Hit: Boolean;
+  I, N: Integer;
 begin
   Result := nil;
   ACount := 0;
-  Words := TStringList.Create;
-  try
-    Words.Delimiter := ' ';
-    Words.StrictDelimiter := True;
-    Words.DelimitedText := FindForm(AText);
-    for I := Words.Count - 1 downto 0 do
-      if Words[I] = '' then Words.Delete(I);
-    if Words.Count = 0 then Exit;
-    N := 0;
-    Sub := '';
-    Artist := '';
-    for I := 0 to High(ARows) do
-    begin
-      Title := FindForm(ARows[I].Title);
-      { the tracks of an album follow each other with the same artist and
-        album: their form is made once }
-      if (I = 0) or (ARows[I].Sub <> ARows[I - 1].Sub) then Sub := FindForm(ARows[I].Sub);
-      if (I = 0) or (ARows[I].AlbumArtist <> ARows[I - 1].AlbumArtist) then Artist := FindForm(ARows[I].AlbumArtist);
-      Hit := True;
-      for W := 0 to Words.Count - 1 do
-        if (Pos(Words[W], Title) = 0) and (Pos(Words[W], Sub) = 0) and (Pos(Words[W], Artist) = 0) then
-        begin
-          Hit := False;
-          Break;
-        end;
-      if not Hit then Continue;
-      Inc(ACount);
-      if N >= REMOTE_FIND_MAX then Continue;
-      if N >= Length(Result) then SetLength(Result, N * 2 + 16);
-      Result[N] := I;
-      Inc(N);
-    end;
-    SetLength(Result, N);
-  finally
-    Words.Free;
+  Words := FindWordsOf(AText);
+  if Length(Words) = 0 then Exit;
+  N := 0;
+  Sub := '';
+  Artist := '';
+  for I := 0 to High(ARows) do
+  begin
+    Title := FindForm(ARows[I].Title);
+    { the tracks of an album follow each other with the same artist and
+      album: their form is made once }
+    if (I = 0) or (ARows[I].Sub <> ARows[I - 1].Sub) then Sub := FindForm(ARows[I].Sub);
+    if (I = 0) or (ARows[I].AlbumArtist <> ARows[I - 1].AlbumArtist) then Artist := FindForm(ARows[I].AlbumArtist);
+    if not FindWordsIn(Words, [Title, Sub, Artist]) then Continue;
+    Inc(ACount);
+    if N >= REMOTE_FIND_MAX then Continue;
+    if N >= Length(Result) then SetLength(Result, N * 2 + 16);
+    Result[N] := I;
+    Inc(N);
   end;
+  SetLength(Result, N);
 end;
 function FoundTail(const AText: string; ACount: Integer; const AFound: TRemoteFound): string;
 var

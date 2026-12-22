@@ -76,6 +76,8 @@ type
     ReplayGain: string;
     StartFrames: Int64;      // from the start of its file
     EndFrames: Int64;        // -1: the end of the file
+    // its FLAGS line names PRE: the track was recorded with pre-emphasis
+    PreEmphasis: Boolean;
   end;
 
   // One music file of a sheet and the tracks in it
@@ -564,6 +566,21 @@ begin
           Result.Files[FileIdx].Tracks[TrackIdx].StartFrames := Frames
         else if P = 0 then
           Pregap := Frames;
+      end
+      else if Cmd = 'FLAGS' then
+      begin
+        // the flags of the track: DCP, 4CH, PRE, SCMS, in any order
+        if TrackIdx >= 0 then
+        begin
+          Tmp := Rest;
+          while Tmp <> '' do
+          begin
+            SplitWord(Tmp, Sub, Rest);
+            if Sub = 'PRE' then
+              Result.Files[FileIdx].Tracks[TrackIdx].PreEmphasis := True;
+            Tmp := Rest;
+          end;
+        end;
       end
       else if (Cmd = 'TITLE') or (Cmd = 'PERFORMER') or (Cmd = 'SONGWRITER') then
       begin

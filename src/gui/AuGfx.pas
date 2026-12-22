@@ -92,6 +92,10 @@ type
     Size: Single;
     Bold, Mono, Italic: Boolean;
     Optical: Integer;
+    { which font it is (FAMILY_*), and the OpenType features it is drawn with
+      (nil: none) }
+    Family: Integer;
+    Features: IDWriteTypography;
     LineHeight: Single;
     { from the top of a line to its baseline (where letters without a
       descender end) }
@@ -106,6 +110,14 @@ const
   foSmall = 0;
   foText = 1;
   foDisplay = 2;
+
+  { the fonts of the interface, UIFontKind. All of them come with Windows 10
+    and 11; where one is missing, Standard is drawn. }
+  UIFONT_STANDARD = 0;       // Segoe UI Variable, or Segoe UI
+  UIFONT_TECHNICAL = 1;      // Bahnschrift
+  UIFONT_SOFT = 2;           // Calibri
+  UIFONT_BOOK = 3;           // Sitka for titles, the rest as Standard
+  UIFONT_COUNT = 4;
 
   { a picture with more pixels is not decoded (8192 x 8192;
     256 MB as a 32 bit bitmap). The number of pixels, not the longer side: a
@@ -227,9 +239,13 @@ type
 function GPt(X, Y: Single): TGfxPoint; inline;
 function RoundRectPath(X, Y, W, H, R: Single): TGfxPath;
 { AOptical: foSmall / foText / foDisplay - the cut of Segoe UI Variable for
-  small, normal and large text (AuTheme.UIFont chooses by the unscaled size) }
+  small, normal and large text (AuTheme.UIFont chooses by the unscaled size);
+  ATitle: the title of a track or an album, which the font Book draws in a
+  font of its own }
 function GetFont(Size: Single; Bold: Boolean = False; Mono: Boolean = False; Italic: Boolean = False;
-  AOptical: Integer = foText): TGfxFont;
+  AOptical: Integer = foText; ATitle: Boolean = False): TGfxFont;
+{ whether Windows has the font of a kind UIFONT_* }
+function UIFontAvailable(AKind: Integer): Boolean;
 { the font family of the interface: 'Segoe UI Variable' (Windows 11) or 'Segoe UI' }
 function UIFontFamily: string;
 function TextWidth(const S: string; F: TGfxFont): Single;
@@ -285,6 +301,15 @@ var
   { --font=segoe (debug): Segoe UI although Segoe UI Variable is installed -
     how the program looks on Windows 10 }
   GfxClassicFont: Boolean = False;
+  { the font of the interface, UIFONT_* (set it with AuForms.SetUIFont, which
+    also lays the open windows out again) }
+  UIFontKind: Integer = UIFONT_STANDARD;
+  { tests: a font family that counts as not installed }
+  GfxTestMissingFont: string = '';
+  {$IFDEF DEBUG}
+  { the picture mode: gets every text that was drawn cut off (nil: not asked for) }
+  GfxCutTexts: TStringList = nil;
+  {$ENDIF}
 
 implementation
 
@@ -694,6 +719,66 @@ begin
   Result := HasVariable;
 end;
 
+const
+  { TGfxFont.Family }
+  FAMILY_STANDARD = 0;
+  FAMILY_TECHNICAL = 1;
+  FAMILY_SOFT = 2;
+  FAMILY_TITLE = 3;
+  { the family Windows is asked for to know whether a kind can be offered }
+  KIND_FAMILY: array[0..UIFONT_COUNT - 1] of string = ('Segoe UI', 'Bahnschrift', 'Calibri', 'Sitka Subheading');
+  { Calibri and Sitka draw smaller letters than Segoe UI at the same size }
+  SOFT_SCALE = 1.08;
+  TITLE_SCALE = 1.04;          // Sitka Subheading
+  BIG_TITLE_SCALE = 1.07;      // Sitka Heading, narrower
+  { OpenType tags, the first letter in the lowest byte }
+  TAG_TNUM = Ord('t') or (Ord('n') shl 8) or (Ord('u') shl 16) or (Ord('m') shl 24);   // digits of one width
+  TAG_LNUM = Ord('l') or (Ord('n') shl 8) or (Ord('u') shl 16) or (Ord('m') shl 24);   // digits as high as capitals
+  { what a text has without a list of features: with one it only has what the
+    list names }
+  USUAL_TAGS: array[0..3] of Cardinal = (
+    Ord('k') or (Ord('e') shl 8) or (Ord('r') shl 16) or (Ord('n') shl 24),
+    Ord('l') or (Ord('i') shl 8) or (Ord('g') shl 16) or (Ord('a') shl 24),
+    Ord('c') or (Ord('l') shl 8) or (Ord('i') shl 16) or (Ord('g') shl 24),
+    Ord('c') or (Ord('a') shl 8) or (Ord('l') shl 16) or (Ord('t') shl 24));
+
+var
+  KindKnown: array[0..UIFONT_COUNT - 1] of (kkUnknown, kkThere, kkMissing);
+
+function UIFontAvailable(AKind: Integer): Boolean;
+begin
+  if (AKind < 0) or (AKind >= UIFONT_COUNT) then Exit(False);
+  if (AKind = UIFONT_STANDARD) then Exit(True);
+  if SameText(KIND_FAMILY[AKind], GfxTestMissingFont) then Exit(False);
+  if KindKnown[AKind] = kkUnknown then
+    if FamilyExists(UnicodeString(KIND_FAMILY[AKind])) then KindKnown[AKind] := kkThere
+    else KindKnown[AKind] := kkMissing;
+  Result := KindKnown[AKind] = kkThere;
+end;
+
+{ the font a text is drawn in with the font chosen (FAMILY_*) }
+function FamilyFor(AMono, ATitle: Boolean): Integer;
+begin
+  Result := FAMILY_STANDARD;
+  if AMono or not UIFontAvailable(UIFontKind) then Exit;
+  case UIFontKind of
+    UIFONT_TECHNICAL: Result := FAMILY_TECHNICAL;
+    UIFONT_SOFT: Result := FAMILY_SOFT;
+    UIFONT_BOOK: if ATitle then Result := FAMILY_TITLE;
+  end;
+end;
+
+{ the usual OpenType features of a text and one more }
+function WithFeature(ATag: Cardinal): IDWriteTypography;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if (DWrite = nil) or (DWrite.CreateTypography(Result) <> S_OK) then Exit(nil);
+  for I := 0 to High(USUAL_TAGS) do Result.AddFontFeature(QWord(USUAL_TAGS[I]) or (QWord(1) shl 32));
+  if Result.AddFontFeature(QWord(ATag) or (QWord(1) shl 32)) <> S_OK then Result := nil;
+end;
+
 function UIFontFamily: string;
 begin
   if VariableFont then Result := 'Segoe UI Variable' else Result := 'Segoe UI';
@@ -706,6 +791,7 @@ begin
   Result := nil;
   if (DWrite = nil) or (F = nil) or (F.Format = nil) then Exit;
   if DWrite.CreateTextLayout(PWideChar(S), Length(S), F.Format, W, H, Result) <> S_OK then Exit(nil);
+  if F.Features <> nil then Result.SetTypography(F.Features, QWord(Length(S)) shl 32);
   case HAlign of
     1: Result.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
     2: Result.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -725,9 +811,10 @@ begin
   end;
 end;
 
-function GetFont(Size: Single; Bold: Boolean; Mono: Boolean; Italic: Boolean; AOptical: Integer): TGfxFont;
+function GetFont(Size: Single; Bold: Boolean; Mono: Boolean; Italic: Boolean; AOptical: Integer; ATitle: Boolean): TGfxFont;
 var
-  I: Integer;
+  I, Family: Integer;
+  Scale: Single;
   F: TGfxFont;
   Name: UnicodeString;
   Weight, Style: UINT;
@@ -737,12 +824,19 @@ var
   LN: UINT;
 begin
   if Fonts = nil then Exit(nil);            // the program is ending (GfxStopped)
-  if Mono or not VariableFont then AOptical := foText;
+  Family := FamilyFor(Mono, ATitle);
+  case Family of
+    FAMILY_STANDARD: if Mono or not VariableFont then AOptical := foText;
+    { two cuts of Sitka: one for headings, one for large titles }
+    FAMILY_TITLE: if AOptical = foSmall then AOptical := foText;
+  else
+    AOptical := foText;
+  end;
   for I := 0 to Fonts.Count - 1 do
   begin
     F := TGfxFont(Fonts[I]);
     if (Abs(F.Size - Size) < 0.01) and (F.Bold = Bold) and (F.Mono = Mono) and (F.Italic = Italic) and
-       (F.Optical = AOptical) then Exit(F);
+       (F.Optical = AOptical) and (F.Family = Family) then Exit(F);
   end;
   EnsureFactories;
   F := TGfxFont.Create;
@@ -751,6 +845,8 @@ begin
   F.Mono := Mono;
   F.Italic := Italic;
   F.Optical := AOptical;
+  F.Family := Family;
+  Scale := 1;
   Weight := DWRITE_FONT_WEIGHT_NORMAL;
   if Mono then
   begin
@@ -759,7 +855,34 @@ begin
   end
   else
   begin
-    if not VariableFont then Name := 'Segoe UI'
+    if Family = FAMILY_TECHNICAL then
+    begin
+      { its digits have widths of their own: a running time would move }
+      Name := 'Bahnschrift';
+      F.Features := WithFeature(TAG_TNUM);
+    end
+    else if Family = FAMILY_SOFT then
+    begin
+      Name := 'Calibri';
+      Scale := SOFT_SCALE;
+    end
+    else if Family = FAMILY_TITLE then
+    begin
+      { its digits have the height of small letters: a year in a title would
+        look smaller than the text around it }
+      if AOptical = foDisplay then
+      begin
+        Name := 'Sitka Heading';
+        Scale := BIG_TITLE_SCALE;
+      end
+      else
+      begin
+        Name := 'Sitka Subheading';
+        Scale := TITLE_SCALE;
+      end;
+      F.Features := WithFeature(TAG_LNUM);
+    end
+    else if not VariableFont then Name := 'Segoe UI'
     else
       case AOptical of
         foSmall: Name := 'Segoe UI Variable Small';
@@ -773,7 +896,7 @@ begin
   if DWrite <> nil then
   begin
     { a family that is not installed gets DirectWrite's fallback font }
-    DWrite.CreateTextFormat(PWideChar(Name), nil, Weight, Style, DWRITE_FONT_STRETCH_NORMAL, Size,
+    DWrite.CreateTextFormat(PWideChar(Name), nil, Weight, Style, DWRITE_FONT_STRETCH_NORMAL, Size * Scale,
       PWideChar(Locale), F.Format);
     if F.Format <> nil then DWrite.CreateEllipsisTrimmingSign(F.Format, F.Ellipsis);
   end;
@@ -781,6 +904,8 @@ begin
   L := MakeLayout('Hg', F, 10000, 10000, 0, 0, tfNoEllipsis);
   if (L <> nil) and (L.GetMetrics(M) = S_OK) then F.LineHeight := M.Height;
   if F.LineHeight <= 0 then F.LineHeight := Size * 1.33;
+  { its lines are lower: the rows made from them keep their distance }
+  if Family = FAMILY_TECHNICAL then F.LineHeight := Max(F.LineHeight, Size * 1.33);
   F.Baseline := 0;
   if (L <> nil) and (L.GetLineMetrics(@LM, 1, LN) = S_OK) and (LN >= 1) then F.Baseline := LM.Baseline;
   if (F.Baseline <= 0) or (F.Baseline > F.LineHeight) then F.Baseline := F.LineHeight * 0.75;
@@ -1361,6 +1486,28 @@ begin
   end;
 end;
 
+{$IFDEF DEBUG}
+{ a text that lost letters to the ellipsis, or lines to a box that is too low }
+procedure NoteCutText(const S: UnicodeString; L: IDWriteTextLayout; H: Single);
+var
+  LM: array[0..63] of TDWriteLineMetrics;
+  M: TDWriteTextMetrics;
+  I: Integer;
+  N: UINT;
+begin
+  N := 0;
+  if (L.GetLineMetrics(@LM[0], Length(LM), N) <> S_OK) or (N = 0) then Exit;
+  for I := 0 to Integer(N) - 1 do
+    if LM[I].IsTrimmed then
+    begin
+      GfxCutTexts.Add('short: ' + UTF8Encode(S));
+      Exit;
+    end;
+  if (L.GetMetrics(M) = S_OK) and (M.Height > H + LM[0].Height * 0.3) then
+    GfxCutTexts.Add('low: ' + UTF8Encode(S));
+end;
+{$ENDIF}
+
 procedure TGfx.TextW(const S: UnicodeString; X, Y, W, H: Single; F: TGfxFont; C: TARGB;
   HAlign: Integer; VAlign: Integer; Flags: Integer);
 const
@@ -1383,6 +1530,9 @@ begin
     H := H + SLACK;
   L := MakeLayout(S, F, W, H, HAlign, VAlign, Flags);
   if L = nil then Exit;
+  {$IFDEF DEBUG}
+  if GfxCutTexts <> nil then NoteCutText(S, L, H);
+  {$ENDIF}
   FRT.DrawTextLayout(D2DPt(X, Y), L, Brush(C), D2D1_DRAW_TEXT_OPTIONS_CLIP or D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 end;
 

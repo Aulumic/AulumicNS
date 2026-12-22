@@ -30,6 +30,7 @@ const
   RATE_DSD_TO_DSD = 'DSD to DSD';   // a DSD file converted to PCM and to DSD again
   RATE_RESAMPLE   = 'Resample';
   RATE_DOWNMIX    = 'Downmix';
+  RATE_DEEMPHASIS = 'De-emphasis';
   RATE_NATIVE     = 'Native Rate';
 
 function SignalDsdAsDsd(const AInfo: TSignalInfo): Boolean;
@@ -93,6 +94,7 @@ begin
   else if AInfo.PcmToDsd then Head := RATE_PCM_TO_DSD
   else if SignalDsdAsDsd(AInfo) then Head := RATE_DSD_DIRECT
   else if AInfo.DsdToPcm then Head := RATE_DSD_TO_PCM
+  else if AInfo.Deemphasis then Head := RATE_DEEMPHASIS
   else if AInfo.Resampled then Head := RATE_RESAMPLE
   else if AInfo.DownmixFrom > 0 then Head := RATE_DOWNMIX
   else Head := RATE_NATIVE;

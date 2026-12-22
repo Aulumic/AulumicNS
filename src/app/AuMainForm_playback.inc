@@ -48,10 +48,9 @@ begin
   UpdateManagerConfig;
   InitCustodian;
   { the shuffle / repeat modes of the last session }
-  for I := 1 to 3 do
-    if Ord(FPlayback.ShuffleMode) <> AppSettings.Data.ShuffleMode then FPlayback.ToggleShuffle;
-  for I := 1 to 3 do
-    if Ord(FPlayback.RepeatMode) <> AppSettings.Data.RepeatMode then FPlayback.ToggleRepeat;
+  FPlayback.RestoreModes(
+    TShuffleMode(EnsureRange(AppSettings.Data.ShuffleMode, Ord(Low(TShuffleMode)), Ord(High(TShuffleMode)))),
+    TRepeatMode(EnsureRange(AppSettings.Data.RepeatMode, Ord(Low(TRepeatMode)), Ord(High(TRepeatMode)))));
   UpdateModeButtons;
   UpdateVolumeUI;
   UpdateToneButton;
@@ -655,6 +654,7 @@ end;
 procedure TMainForm.PlSelChange(Sender: TObject);
 begin
   FPlStatusDirty := True;
+  FPl.UpdateFindCount;
 end;
 
 { ---- "Opening..." and "Waiting for drive..." ---- }
@@ -999,6 +999,7 @@ begin
       Id := Copy(L[I], P + 1, MaxInt);
       It := FDeviceMenu.Add(CleanDeviceName(Copy(L[I], 1, P - 1)), @DevicePick);
       It.Tag := FDeviceIds.Add('0|' + Id);
+      It.Radio := True;
       It.Checked := (AppSettings.Data.OutputApi = 0) and SameText(Id, AppSettings.Data.WasapiDeviceID);
       if SameText(Id, AppSettings.Data.WasapiDeviceID) then ChosenListed := True;
     end;
@@ -1012,6 +1013,7 @@ begin
     begin
       It := FDeviceMenu.Add(DeviceNameForID(0, Id), @DevicePick);
       It.Tag := FDeviceIds.Add('0|' + Id);
+      It.Radio := True;
       It.Checked := AppSettings.Data.OutputApi = 0;
     end
     else if (not ChosenListed) and (FDeviceIds.Count = 0) then
@@ -1035,6 +1037,7 @@ begin
       Id := Copy(L[I], P + 1, MaxInt);
       It := FDeviceMenu.Add(Copy(L[I], 1, P - 1), @DevicePick);
       It.Tag := FDeviceIds.Add('1|' + Id);
+      It.Radio := True;
       It.Checked := (AppSettings.Data.OutputApi = 1) and SameText(Id, AppSettings.Data.AsioDriverID);
     end;
   finally
@@ -1096,6 +1099,7 @@ begin
   FRateMenu44 := Is44;
   It := FRateMenu.Add(LBL_MENU_NATIVE_RATE, @RatePick);
   It.Tag := 0;
+  It.Radio := True;
   It.Checked := not A.ResamplePCM;
   FRateMenu.AddSeparator;
   Rates := TargetRateChoices(Base);
@@ -1110,6 +1114,7 @@ begin
     else if Rates[I] mod 1000 > 0 then It := FRateMenu.Add(SafeFormat(FMT_RATE_KHZ_DEC, [Rates[I] / 1000.0]), @RatePick)
     else It := FRateMenu.Add(SafeFormat(FMT_RATE_KHZ_INT, [Rates[I] div 1000]), @RatePick);
     It.Tag := Rates[I];
+    It.Radio := True;
     if A.ResamplePCM then
       It.Checked := (Is44 and (A.TargetSampleRate44 = Rates[I])) or ((not Is44) and (A.TargetSampleRate48 = Rates[I]));
   end;
@@ -1194,7 +1199,7 @@ begin
   else Txt := 'Locked to 100 % (Preferences > Volume): bit-perfect.';
   FVolPopup.Setup(AppSettings.Data.Volume / 1000, AppSettings.Data.Muted, IsVolumeLocked, Txt);
   if FMini <> nil then FVolPopup.ShowNear(FMini.BtnVolume)
-  else FVolPopup.ShowNear(FTransport.BtnVolume);
+  else FVolPopup.ShowNear(FTransport.BtnVolume, FTransport.Align = alTop);
 end;
 
 procedure TMainForm.VolumePopupClosed(Sender: TObject);
@@ -1484,8 +1489,10 @@ begin
   M.Clear;
   C := ShownSoundChoice;
   It := M.Add('Off', @SoundPickOff);
+  It.Radio := True;
   It.Checked := C.Mode = SOUND_OFF;
   It := M.Add('5-band EQ', @SoundPickTone);
+  It.Radio := True;
   It.Checked := C.Mode = SOUND_TONE;
   M.AddSeparator;
   FSoundNames.Clear;
@@ -1493,6 +1500,7 @@ begin
   for I := 0 to FSoundNames.Count - 1 do
   begin
     It := M.Add(FSoundNames[I], @SoundPickProfile, icNone, '', I);
+    It.Radio := True;
     It.Checked := (C.Mode = SOUND_EQ) and SameText(FSoundNames[I], C.Profile);
   end;
   if FSoundNames.Count = 0 then

@@ -42,7 +42,9 @@ type
     procedure TheBarsFallSlowlyAndThePeakHolds;
     procedure TheBandsAreThirdsOfAnOctave;
     procedure TheFineBandsAreSixthsOfAnOctave;
-    procedure TheTapKeepsEveryNthMean;
+    procedure TheTapBringsTheRateDown;
+    procedure ATapBroughtDownKeepsTheLevelOfTheTreble;
+    procedure AToneAboveTheBandsFoldsIntoNoBar;
     procedure TheTapHandsOutTheWindowAsked;
     procedure TheGateCountsAnewAfterAReset;
     procedure TheGateStartsWhereTheTapWasSwitchedOn;
@@ -238,7 +240,7 @@ begin
   end;
 end;
 
-procedure TTestSpectrum.TheTapKeepsEveryNthMean;
+procedure TTestSpectrum.TheTapBringsTheRateDown;
 var
   Tap: TSpectrumTap;
   Got: array[0..9] of Single;
@@ -246,18 +248,19 @@ var
 begin
   Tap := TSpectrumTap.Create;
   try
-    { 352.8 kHz: every eighth mean, at 44.1 kHz }
+    { 352.8 kHz: one sample of every eight, at 44.1 kHz; a steady level comes
+      out as it is }
     Tap.SetStreamRate(352800);
     AssertEquals(44100.0, Tap.Rate, 0.001);
-    for I := 0 to 79 do Tap.Add(I div 8 + (I mod 8) / 8 - 0.4375);   // the mean of group g is g
-    AssertEquals(10, Tap.WritePos);
-    AssertTrue(Tap.Read(10, 10, @Got[0]));
-    for I := 0 to 9 do AssertEquals('Group ' + IntToStr(I), Single(I), Got[I], 0.0001);
+    for I := 0 to 8 * 1000 - 1 do Tap.Add(0.375);
+    AssertEquals(1000, Tap.WritePos);
+    AssertTrue(Tap.Read(1000, 10, @Got[0]));
+    for I := 0 to 9 do AssertEquals('A steady level', 0.375, Got[I], 1e-6);
     { the rates of the files: nothing is left out at 44.1 and 48 kHz }
     Tap.SetStreamRate(44100);
     AssertEquals(44100.0, Tap.Rate, 0.001);
     Tap.Add(0.25);
-    AssertEquals(11, Tap.WritePos);
+    AssertEquals(1001, Tap.WritePos);
     Tap.SetStreamRate(96000);
     AssertEquals(48000.0, Tap.Rate, 0.001);
     Tap.SetStreamRate(768000);
@@ -267,6 +270,72 @@ begin
   finally
     Tap.Free;
   end;
+end;
+
+{ the samples of a stream at ARate brought down by the tap, then analysed at
+  the tap's rate }
+procedure TapAndAnalyse(AAn: TSpectrumAnalyser; ARate, AHz, AAmp: Double);
+var
+  Tap: TSpectrumTap;
+  Got: array of Single;
+  I, N: Integer;
+begin
+  Tap := TSpectrumTap.Create;
+  try
+    Tap.SetStreamRate(Round(ARate));
+    N := Round(ARate / Tap.Rate) * (SPECTRUM_N + 2048);
+    for I := 0 to N - 1 do Tap.Add(AAmp * Sin(2 * Pi * AHz * I / ARate));
+    Got := nil;
+    SetLength(Got, SPECTRUM_N);
+    if not Tap.Read(Tap.WritePos, SPECTRUM_N, @Got[0]) then raise Exception.Create('no window');
+    AAn.Analyse(@Got[0], Tap.Rate);
+  finally
+    Tap.Free;
+  end;
+end;
+
+{ a tone of the treble in a stream of a high rate shows at the level it has
+  in a stream of 44.1 or 48 kHz: what brings the rate down does not dim it }
+procedure TTestSpectrum.ATapBroughtDownKeepsTheLevelOfTheTreble;
+const
+  RATES: array[0..3] of Integer = (96000, 192000, 352800, 705600);
+  TONES: array[0..2] of Double = (8000, 12500, 18000);
+var
+  R, T, B, D: Integer;
+  Direct: Double;
+begin
+  for R := 0 to High(RATES) do
+    for T := 0 to High(TONES) do
+    begin
+      B := SpectrumBandOf(TONES[T]);
+      { the same tone in a stream of the rate the tap brings it down to }
+      D := 1;
+      while RATES[R] div (D + 1) >= 44100 do Inc(D);
+      TapAndAnalyse(FAn, RATES[R] / D, TONES[T], 0.5);
+      Direct := FAn.BandDb(B);
+      TapAndAnalyse(FAn, RATES[R], TONES[T], 0.5);
+      AssertEquals(Format('%.0f Hz in a stream of %d Hz', [TONES[T], RATES[R]]), Direct, FAn.BandDb(B), 0.1);
+    end;
+end;
+
+{ a loud tone above 22 kHz in a stream of a high rate leaves the bars empty:
+  nothing of it folds down into the bands }
+procedure TTestSpectrum.AToneAboveTheBandsFoldsIntoNoBar;
+const
+  RATES: array[0..2] of Integer = (96000, 192000, 352800);
+  TONES: array[0..2] of Double = (26000, 30000, 40000);
+var
+  R, T, B: Integer;
+begin
+  for R := 0 to High(RATES) do
+    for T := 0 to High(TONES) do
+    begin
+      TapAndAnalyse(FAn, RATES[R], TONES[T], 1.0);
+      for B := 0 to SPECTRUM_BANDS - 1 do
+        if FAn.BandDb(B) > -SPECTRUM_RANGE_DB then
+          Fail(Format('%.0f Hz in a stream of %d Hz shows %.1f dB at %.0f Hz', [TONES[T], RATES[R], FAn.BandDb(B),
+            FAn.BandHz(B)]));
+    end;
 end;
 
 procedure TTestSpectrum.TheTapHandsOutTheWindowAsked;

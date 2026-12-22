@@ -467,6 +467,8 @@ begin
   FThread := TReplayGainThread.Create(AGroups, AForce, FLibrary);
   { Preferences > Volume, ReplayGain scan }
   FThread.ThreadCount := AppSettings.Data.RGScanThreads;
+  { Preferences > Output: marked tracks are measured as they are played }
+  FThread.Deemphasis := AppSettings.Data.Audio.Deemphasis;
   FThread.OnProgress := @ShowProgress;
   FThread.OnResults := @TakeResults;
   FThread.OnTerminate := @ThreadTerminated;
@@ -574,9 +576,9 @@ begin
   { a bigger window for the table (within the work area) }
   W := S(RES_W);
   H := S(RES_H) + TitleBar.Height;
-  WA := Screen.MonitorFromWindow(Handle).WorkareaRect;
+  WA := WorkAreaOf(Screen.MonitorFromWindow(Handle));
   W := Math.Min(W, WA.Right - WA.Left - S(40));
-  H := Math.Min(H, WA.Bottom - WA.Top - S(40));
+  H := Math.Min(H, WA.Bottom - WA.Top - S(56));      // (Windows adds a caption and a frame)
   SetBounds(Left + (Width - W) div 2, Top + (Height - H) div 2, W, H);
   if Top < WA.Top then Top := WA.Top;
   if Left < WA.Left then Left := WA.Left;

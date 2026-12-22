@@ -1123,7 +1123,10 @@ var
   // The work: the field WORK of a Vorbis comment; in an ID3 tag a TXXX frame
   // (TXX in v2.2) with the description WORK. Every such field or frame is
   // replaced by one; an empty value removes them.
-  procedure WriteWorkField(const AValue: string);
+  // A field of its own name: a Vorbis comment field, or an ID3 TXXX frame
+  // with that description. AAltName: another spelling that is taken away
+  // with it. An empty value removes them.
+  procedure WriteNamedField(const AName, AAltName, AValue: string);
   var
     Idx: Integer;
     F: TFrameElement;
@@ -1132,7 +1135,16 @@ var
   begin
     if IsVorbis then
     begin
-      WriteField(TAG_WORK, '', AValue);
+      { names compared as a reader compares them: without the spaces at
+        their ends, any case }
+      for Idx := ReaderObj.Tags.Count - 1 downto 0 do
+      begin
+        F := ReaderObj.Tags.Frames[Idx];
+        if Assigned(F) and (SameText(Trim(F.ID), AName) or ((AAltName <> '') and SameText(Trim(F.ID), AAltName))) then
+          ReaderObj.Tags.Remove(F);
+      end;
+      if Trim(AValue) <> '' then
+        ReaderObj.Tags.SetFrameValue(AName, AValue, TextFrameClass);
       Exit;
     end;
     if not (ReaderObj.Tags is TID3Tags) then
@@ -1141,7 +1153,8 @@ var
     begin
       F := ReaderObj.Tags.Frames[Idx];
       if Assigned(F) and (F is TID3Frame) and (SameText(F.ID, 'TXXX') or SameText(F.ID, 'TXX')) and
-         TID3Frame(F).SplitTextPair(Desc, Val) and SameText(Trim(Desc), TAG_WORK) then
+         TID3Frame(F).SplitTextPair(Desc, Val) and (SameText(Trim(Desc), AName) or
+         ((AAltName <> '') and SameText(Trim(Desc), AAltName))) then
         ReaderObj.Tags.Remove(F);
     end;
     if AValue = '' then
@@ -1150,7 +1163,7 @@ var
     NewFrame := TID3Frame.Create(FrameID);
     try
       NewFrame.Tagger   := ReaderObj.Tags;
-      NewFrame.AsString := TAG_WORK + #0 + AValue;
+      NewFrame.AsString := AName + #0 + AValue;
       ReaderObj.Tags.Add(NewFrame);
     except
       NewFrame.Free;
@@ -1292,7 +1305,14 @@ begin
       if P.Current.Performer <> P.Original.Performer then
         WriteListField(PerfID, AltPerfID, NormalizeSemicolons(P.Current.Performer));
       if P.Current.Work <> P.Original.Work then
-        WriteWorkField(Trim(P.Current.Work));
+        WriteNamedField(TAG_WORK, '', Trim(P.Current.Work));
+      { the mark of a recording made with pre-emphasis: PRE_EMPHASIS=1, or no
+        such field (also not in the other spelling) }
+      if P.Current.PreEmphasis <> P.Original.PreEmphasis then
+      begin
+        if P.Current.PreEmphasis then WriteNamedField(TAG_PRE_EMPHASIS, TAG_PRE_EMPHASIS_ALT, '1')
+        else WriteNamedField(TAG_PRE_EMPHASIS, TAG_PRE_EMPHASIS_ALT, '');
+      end;
 
       if (P.Current.Track <> P.Original.Track) or (P.Current.TrackTotal <> P.Original.TrackTotal) then
         WriteField(TrackID, AltTrackID,
@@ -1939,6 +1959,14 @@ begin
             EffFolder           := FSyncEffFolder;
             FSyncTrack          := Default(TTrackInfo);
           end;
+
+          { the mark of pre-emphasis changed: the file now plays through the
+            de-emphasis filter or no longer does, and its ReplayGain values
+            were measured as it played before - the next scan of what is
+            missing measures its album again (under the library's lock) }
+          if Assigned(FLibraryManager) and
+             (Job^.TagEditor.Current.PreEmphasis <> Job^.TagEditor.Original.PreEmphasis) then
+            FLibraryManager.SetReplayGainFlag(Job^.FilePath, False, 0, 0);
 
           ThumbHash := GenerateAlbumHash(EffAlbumArtist, EffAlbum, EffFolder);
           if (ThumbHash <> '') and (not ThumbnailIsWhole(AppCacheThumbsDir + ThumbHash + '.jpg')) then

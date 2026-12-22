@@ -20,8 +20,9 @@ unit TestMonitorDpi;
 interface
 
 uses
-  Classes, SysUtils, Types, IniFiles, Forms, Controls, fpcunit, testregistry,
-  AuTheme, AuControls, AuForms, uSettingsManager, TestHelpers;
+  Windows, Classes, SysUtils, Types, IniFiles, Forms, Controls, fpcunit, testregistry,
+  AuTheme, AuControls, AuForms, AuToneForm, LMessages,
+  uSettingsManager, TestHelpers;
 
 type
   TTestMonitorDpi = class(TTestCase)
@@ -52,6 +53,12 @@ type
     procedure AnEdgeAtMinusOneIsStillAPlace;
     procedure AScrolledPageKeepsItsPlaceAtAnotherScaling;
     procedure WithoutAnotherScalingThePageStaysWhereItIs;
+    procedure AFixedWindowFitsAScreenThatIsLower;
+    procedure AFixedWindowThatFitsIsLeftAlone;
+    procedure AWindowThatCanBeResizedGetsNoScrollBox;
+    procedure AWindowFollowsAScreenThatChangesWhileItIsOpen;
+    procedure AWindowShownAgainFitsTheScreenOfNow;
+    procedure TheEqWindowFollowsAnotherScaling;
   end;
 
 implementation
@@ -420,6 +427,216 @@ procedure TTestMonitorDpi.WithoutAnotherScalingThePageStaysWhereItIs;
 begin
   AssertEquals(400, ScrollAfter(144, 144));
   AssertEquals(400, ScrollAfter(96, 96));
+end;
+
+{ a fixed dialog of 400 x 600 with a button at its lower edge, its handle made
+  as Windows makes it, on a screen of AWorkW x AWorkH }
+function FixedWindow(AWorkW, AWorkH: Integer; ASizeable: Boolean; out AButton: TAuButton;
+  out ABuilt: Integer): TAuForm;
+begin
+  ForcedWorkW := AWorkW;
+  ForcedWorkH := AWorkH;
+  CurDpi := 96;
+  Result := TAuForm.CreateAu(nil, 'Fixed', 400, 600);
+  if ASizeable then Result.BorderStyle := bsSizeable;
+  AButton := Result.AddButton(Result, 'OK', 20, 550, 100);
+  ABuilt := Result.ClientHeight;
+  Result.HandleNeeded;
+  Result.SetBounds(-4000, 0, Result.Width, Result.Height);
+  Result.Position := poDesigned;
+  Result.Show;                       // (LCL lays out only a window that is shown)
+end;
+
+procedure TTestMonitorDpi.AFixedWindowFitsAScreenThatIsLower;
+var
+  F: TAuForm;
+  B: TAuButton;
+  Built: Integer;
+  P: TPoint;
+begin
+  ForcedDpi := 96;
+  F := FixedWindow(1097, 500, False, B, Built);
+  try
+    AssertTrue('it scrolls', F.BodyScroll <> nil);
+    AssertEquals('as high as the screen', 500, F.ClientHeight);
+    AssertEquals('the body keeps its height', 600, F.BodyHeight);
+    AssertEquals('the body keeps its width', 400, F.Body.Width);
+    F.BodyScroll.ScrollTo(10000);
+    P := B.ClientToParent(Point(0, B.Height), F);
+    AssertTrue(Format('the button is in view at the end: %d', [P.Y]), (P.Y <= 500) and (P.Y > F.TitleBar.Height));
+  finally
+    F.Free;
+    ForcedDpi := 0;
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
+end;
+
+procedure TTestMonitorDpi.AFixedWindowThatFitsIsLeftAlone;
+var
+  F: TAuForm;
+  B: TAuButton;
+  Built: Integer;
+begin
+  ForcedDpi := 96;
+  F := FixedWindow(1097, 700, False, B, Built);
+  try
+    AssertTrue('no scroll box', F.BodyScroll = nil);
+    AssertEquals('its height', Built, F.ClientHeight);
+    AssertEquals('its width', 400, F.ClientWidth);
+    AssertTrue('the body in the window itself', F.Body.Parent = F);
+  finally
+    F.Free;
+    ForcedDpi := 0;
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
+end;
+
+procedure TTestMonitorDpi.AWindowThatCanBeResizedGetsNoScrollBox;
+var
+  F: TAuForm;
+  B: TAuButton;
+  Built: Integer;
+begin
+  ForcedDpi := 96;
+  F := FixedWindow(1097, 500, True, B, Built);
+  try
+    AssertTrue('no scroll box', F.BodyScroll = nil);
+  finally
+    F.Free;
+    ForcedDpi := 0;
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
+end;
+
+{ is all that is seen of the window (its frame is not) on the screen of
+  AWorkW x AWorkH? }
+procedure CheckOnScreen(const AWhat: string; F: TAuForm; AWorkW, AWorkH: Integer);
+var
+  R: TRect;
+  P: TPoint;
+begin
+  P := F.ClientToScreen(Point(0, 0));
+  R := Bounds(P.X, P.Y, F.ClientWidth, F.ClientHeight);
+  TAssert.AssertTrue(Format('%s: %d,%d - %d,%d in %d x %d', [AWhat, R.Left, R.Top, R.Right, R.Bottom, AWorkW, AWorkH]),
+    (R.Left >= 0) and (R.Top >= 0) and (R.Right <= AWorkW) and (R.Bottom <= AWorkH));
+end;
+
+{ the resolution changes under an open window: it gets lower and moves up, and
+  has its own height again when there is room }
+procedure TTestMonitorDpi.AWindowFollowsAScreenThatChangesWhileItIsOpen;
+var
+  F: TAuForm;
+  B: TAuButton;
+  Built, Outer: Integer;
+begin
+  ForcedDpi := 96;
+  F := FixedWindow(1600, 900, False, B, Built);
+  try
+    F.SetBounds(1150, 250, F.Width, F.Height);
+    Application.ProcessMessages;
+    AssertEquals('it stays where there is room', 250, F.Top);
+    CheckOnScreen('large', F, 1600, 900);
+    Outer := F.ClientHeight;
+    ForcedWorkW := 1097;
+    ForcedWorkH := 700;
+    SendMessage(F.Handle, WM_DISPLAYCHANGE, 32, 0);
+    Application.ProcessMessages;
+    CheckOnScreen('moved', F, 1097, 700);
+    AssertEquals('as high as before', Outer, F.ClientHeight);
+    { the taskbar takes room }
+    ForcedWorkH := 500;
+    SendMessage(F.Handle, WM_SETTINGCHANGE, SPI_SETWORKAREA, 0);
+    Application.ProcessMessages;
+    CheckOnScreen('lower', F, 1097, 500);
+    AssertTrue('it scrolls', F.BodyScroll <> nil);
+    ForcedWorkH := 900;
+    SendMessage(F.Handle, WM_DISPLAYCHANGE, 32, 0);
+    Application.ProcessMessages;
+    AssertEquals('its own height again', Outer, F.ClientHeight);
+  finally
+    F.Free;
+    ForcedDpi := 0;
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
+end;
+
+{ a window that was hidden, as the EQ window is, while the screen changed }
+procedure TTestMonitorDpi.AWindowShownAgainFitsTheScreenOfNow;
+var
+  F: TAuForm;
+  B: TAuButton;
+  Built: Integer;
+begin
+  ForcedDpi := 96;
+  F := FixedWindow(1600, 900, False, B, Built);
+  try
+    F.SetBounds(1150, 250, F.Width, F.Height);
+    Application.ProcessMessages;
+    F.Hide;
+    ForcedWorkW := 1097;
+    ForcedWorkH := 569;
+    F.Show;
+    Application.ProcessMessages;
+    CheckOnScreen('shown again', F, 1097, 569);
+  finally
+    F.Free;
+    ForcedDpi := 0;
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
+end;
+
+{ the EQ window open low on a large screen, then the screen becomes 1920 x 1080
+  at 175 %, as Windows tells it: the new scaling with the rectangle it
+  suggests, then the new resolution; and back }
+procedure TTestMonitorDpi.TheEqWindowFollowsAnotherScaling;
+const
+  NEW_DPI = 168;
+var
+  F: TAuToneForm;
+  R: TRect;
+  Was, WasH: Integer;
+
+  procedure Change(ADpi, AWorkW, AWorkH: Integer);
+  begin
+    Windows.GetWindowRect(F.Handle, R);
+    R := Bounds(MulDiv(R.Left, ADpi, F.PixelsPerInch), MulDiv(R.Top, ADpi, F.PixelsPerInch),
+      MulDiv(R.Right - R.Left, ADpi, F.PixelsPerInch), MulDiv(R.Bottom - R.Top, ADpi, F.PixelsPerInch));
+    SendMessage(F.Handle, LM_DPICHANGED, MakeWParam(ADpi, ADpi), LPARAM(@R));
+    ForcedWorkW := AWorkW;
+    ForcedWorkH := AWorkH;
+    SendMessage(F.Handle, WM_DISPLAYCHANGE, 32, 0);
+    Application.ProcessMessages;
+  end;
+
+begin
+  ForcedDpi := 0;
+  ForcedWorkW := 3840;
+  ForcedWorkH := 2088;
+  F := TAuToneForm.CreateTone(nil);
+  try
+    F.Position := poDesigned;
+    F.Show;
+    F.SetBounds(1282, 700, F.Width, F.Height);
+    Application.ProcessMessages;
+    Was := F.PixelsPerInch;
+    WasH := F.ClientHeight;
+    Change(NEW_DPI, 1920, 996);
+    AssertEquals('the new scaling', NEW_DPI, F.PixelsPerInch);
+    CheckOnScreen('at 175 %', F, 1920, 996);
+    AssertTrue(Format('its own height, no band under it: %d', [F.ClientHeight]), Abs(F.ClientHeight - MulDiv(558, NEW_DPI, 96)) <= 2);
+    AssertTrue('it need not scroll', F.BodyScroll = nil);
+    Change(Was, 3840, 2088);
+    AssertTrue(Format('back: %d and %d', [WasH, F.ClientHeight]), Abs(F.ClientHeight - WasH) <= 3);
+  finally
+    F.Free;
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
 end;
 
 initialization

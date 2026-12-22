@@ -684,6 +684,7 @@ const
   LBL_SET_API_ASIO            = 'ASIO';
   LBL_SET_PCM_BUFFER          = 'PCM buffer size';
   LBL_SET_START_SILENCE       = 'Silence at a new sample rate';
+  LBL_SET_DEEMPHASIS          = 'De-emphasis';
   LBL_SET_DSD_BUFFER          = 'DSD buffer size';
   LBL_SET_DOP                 = 'Play DSD natively (DoP)';
   LBL_SET_DSD_GAIN            = 'DSD gain';
@@ -825,7 +826,7 @@ const
 
   DSD_GAIN_OPTIONS: array[0..1] of TFormatDef = (
     (DisplayName: '+0.0 dB (purist - preserve headroom)'; DataStr: '0'),
-    (DisplayName: '+6.0 dB (standard - match PCM volume)'; DataStr: '6')
+    (DisplayName: '+6.0 dB (standard, as loud as PCM)'; DataStr: '6')
   );
 
   { the sizes of the library's album tiles (TAuTileGrid.TileSize) }

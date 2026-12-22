@@ -24,13 +24,13 @@ uses
   AuCrumbBar, AuFolderPicker, AuAppIcon,
   { the program }
   AuSingle, AuSettings, AuLog, AuDialogs, uAppConsts, uAppStrings, uSettingsManager, uTonePresets, uEqStore, uDataBackup, uAppBackup, uLibraryCheck, AuLibraryCheck, uPlaylistFormat, AuFormatBoxes, uAppLifetime,
-  uPlaybackManager, AuBanner, AuTransport, AuLibraryPane, AuLibraryTiles, AuPlaylistPane, AuToneForm, AuVolumePopup, AuNowView, uSignalText,
+  uPlaybackManager, AuBanner, AuLayoutPicker, AuTransport, AuLibraryPane, AuLibraryRail, AuLibraryTiles, AuPlaylistPane, AuToneForm, AuVolumePopup, AuNowView, uSignalText,
   uCrashTracer, uHangWatch, uDriveKeepAlive, uInputBlock, uShutdownBlock, uEngineStateManager, uFileLockRegistry, uMetadataPayloads, uMetaUtils,
   uOSUtils, uPlaybackIOWorker, {$IFDEF DEBUG}AuTouchProbe,{$ENDIF}
   { the engine (with the built-in decoders and resampler) }
   ALAudioTypes, ALAudioOutput, ALWasapiApi, ALOutputWasapi, ALOutputAsio, ALOutputRing, ALMetadata, ALReaders, AuDsdModulator, ALPcmToDsdSource,
   ALReaderFLAC, ALReaderWAV, ALReaderAIFF, ALMp4, ALDecAlac, ALReaderALAC, ALDecApe, ALReaderAPE, ALDecMp3, ALReaderMP3, ALDecAac, ALReaderAAC, ALOgg, ALDecVorbis, ALReaderVorbis, ALOpusRange, ALDecCelt, ALDecSilk, ALDecOpus, ALReaderOpus, ALAsf, ALDecWmaLossless, ALReaderWma, ALCueCodePage, ALCueSheet, ALReaderDSF, ALReaderDFF, ALSourceFactory, ALHeadroom, ALAudioThread, ALAudioEngine,
-  AuAudioTypes, AuDecoder, AuDecFlac, AuDecWav, AuDecDsd, AuResample, uToneControl, AuParamEq, AuEqText, AuWaveform, AuSpectrum, AuFileCheck, uAudioUtils,
+  AuAudioTypes, AuDecoder, AuDecFlac, AuDecWav, AuDecDsd, AuResample, uToneControl, AuParamEq, AuDeemphasis, ALDeemphSource, AuEqText, AuWaveform, AuSpectrum, AuFileCheck, uAudioUtils,
   { the library (stored by uDbStore) }
   uDbStore, uLibraryTypes, uLibraryQuery, uTagParser, uUserStatsManager,
   uLibraryScanner, uLibraryManager, uLibraryWatcher, AuLogForm, AuDebugQueue, AuPrefs, uSettingsLog, AuPlaylistEditor, AuPlaylistManager, uMetadataCustodian, AuTagLoader, uInspectorSummary, AuPropertiesForm, AuLoudness, uReplayGainScan, uReplayGainThread, AuReplayGainForm, AuFileCheckForm, AuVirtualFolderForm, uArtistFinder, uLastFmScraper, AuCoverViewer, AuArtistInfo, AuPdf, AuBooklet, AuSignalPath, AuDemoLibrary, AuHelp, uVersionHelper, uUpdateCheck, uConverterLink, AuAbout, AuRemoteQr, AuRemoteProto, AuRemoteAccess, AuRemoteLink, AuRemoteLists, AuRemoteServer,
@@ -80,8 +80,15 @@ begin
   { the screenshots always show the default look }
   if Application.HasOption('shots') then
   begin
-    AppSettings.Data.UIFontSize := 100;
+    { --shot-text=<percent>: the program's text size }
+    AppSettings.Data.UIFontSize := StrToIntDef(Application.GetOptionValue('shot-text'), 100);
+    { --shot-font=<n>: the pictures in that font (AuGfx.UIFONT_*) }
+    AppSettings.Data.UIFont := StrToIntDef(Application.GetOptionValue('shot-font'), 0);
     AppSettings.Data.Accent := 0;
+    { --shot-layout=<n>: the main window in that layout (LAYOUT_*); --shot-profile=<n>:
+      the pictures in that colour profile }
+    AppSettings.Data.WindowLayout := StrToIntDef(Application.GetOptionValue('shot-layout'), 0);
+    AppSettings.Data.ColourProfile := StrToIntDef(Application.GetOptionValue('shot-profile'), 0);
   end;
   {$ENDIF}
   { animations: the setting; never in the tool modes of the debug build (their
@@ -89,9 +96,11 @@ begin
   AnimationsOn := AppSettings.Data.Animations {$IFDEF DEBUG} and not (Application.HasOption('shots') or
     Application.HasOption('ui-bench') or Application.HasOption('touch-probe')) {$ENDIF};
   GpuPaintAllowed := AppSettings.Data.GpuPaint {$IFDEF DEBUG} and not Application.HasOption('no-gpu-paint') {$ENDIF};
+  UIFontKind := AppSettings.Data.UIFont;
   FontScale := AppSettings.Data.UIFontSize / 100;
   if AppSettings.Data.CompactRows then RowDensity := ROW_DENSITY_COMPACT else RowDensity := 1.0;
   AccentHue := AppSettings.Data.AccentHue;
+  ColourProfile := AppSettings.Data.ColourProfile;
   SetTheme(TAuThemeMode(AppSettings.Data.ThemeMode mod 3), AppSettings.Data.Accent);
 end;
 
@@ -100,6 +109,9 @@ var
   I: Integer;
   {$IFDEF DEBUG}
   Ok: Boolean;
+  {$IFDEF DEBUG}
+  ScreenText: string;
+  {$ENDIF}
   {$ENDIF}
 begin
   { how long the start takes (one line in the log): up to here Windows has
@@ -140,6 +152,14 @@ begin
     if (ForcedDpi < 48) or (ForcedDpi > 480) then ForcedDpi := 0;
     if ForcedDpi > 0 then CurDpi := ForcedDpi;
   end;
+  { --shot-screen=<width>x<height> (with --shot-dpi): every window as a screen
+    of that size shows it, less the taskbar of Windows (48 px at 100 %) }
+  if Application.HasOption('shot-screen') then
+  begin
+    ScreenText := Application.GetOptionValue('shot-screen');
+    ForcedWorkW := StrToIntDef(Copy(ScreenText, 1, Pos('x', ScreenText) - 1), 0);
+    ForcedWorkH := StrToIntDef(Copy(ScreenText, Pos('x', ScreenText) + 1, 9), 0) - Round(CurDpi / 2);
+  end;
   { --d2d=software|hardware: the kind of the Direct2D render target (default:
     Direct2D chooses); for comparing with --ui-bench }
   if Application.GetOptionValue('d2d') = 'software' then GfxTargetKind := D2D1_RENDER_TARGET_TYPE_SOFTWARE
@@ -158,7 +178,7 @@ begin
     their own exe): a screenshot run with AulumicNS open would hand over
     and make no pictures - MakeHelpShots would then empty help\shots. }
   if {$IFDEF DEBUG}not (Application.HasOption('shots') or Application.HasOption('ui-bench') or
-    Application.HasOption('touch-probe') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views')) and {$ENDIF} OtherInstanceRunning then
+    Application.HasOption('touch-probe') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail')) and {$ENDIF} OtherInstanceRunning then
   begin
     SetLength(Paths, 0);
     for I := 1 to ParamCount do
@@ -196,7 +216,7 @@ begin
   {$IFDEF DEBUG}
   ErrorBoxesOff := Application.HasOption('shots') or Application.HasOption('ui-bench') or
     Application.HasOption('touch-probe') or Application.HasOption('help-probe') or Application.HasOption('test-repair') or
-    Application.HasOption('test-hang') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or
+    Application.HasOption('test-hang') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or
     Application.HasOption('make-demo-library') or Application.HasOption('make-icon') or
     Application.HasOption('icon-preview');
   {$ENDIF}

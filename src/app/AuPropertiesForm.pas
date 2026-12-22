@@ -49,6 +49,16 @@ procedure PropertiesTypeField(AForm: TAuForm; const ACaption, AText: string);
 function PropertiesRecord(AForm: TAuForm; AIndex: Integer): PTagEditNodeData;
 { what the Inspector shows for the selection }
 function PropertiesInspectorText(AForm: TAuForm): string;
+{ the pre-emphasis box: its state; a click on it }
+procedure PropertiesPreEmphasis(AForm: TAuForm; out AChecked, AMixed, AEnabled: Boolean);
+procedure PropertiesClickPreEmphasis(AForm: TAuForm);
+{ a click on Save (without a program around it the jobs are let go) }
+procedure PropertiesClickSave(AForm: TAuForm);
+
+var
+  { tests: answers the question before files get the mark of pre-emphasis
+    (ACount files; True: mark them) in place of the message }
+  PropertiesAskMark: function(ACount: Integer): Boolean = nil;
 
 implementation
 
@@ -80,6 +90,8 @@ type
     FMemo: TAuMemo;
     FCover: TAuCover;
     FCoverInfo, FCoverLbl, FCoverNote, FTagsNote: TAuLabel;
+    // the mark of a recording made with pre-emphasis (a dash: the files differ)
+    FPreEmph: TAuCheckBox;
     FBtnLoad, FBtnWeb, FBtnClear, FBtnSave, FBtnCancel, FBtnFolder: TAuButton;
     FRowMenu: TAuMenu;                // the menu of a right-clicked file (kept until its entry ran)
     // shown while a selected file has a damaged tag that is not yet marked
@@ -109,6 +121,7 @@ type
     procedure SetFieldText(F: TTagField; const AText: string);
     procedure SyncUIToSelection;
     procedure EditorChange(Sender: TObject);
+    procedure PreEmphChange(Sender: TObject);
     procedure MarkRows;
     procedure ShowCoverBytes(const ABytes: TBytes);
     procedure ApplyNewCover(const ABytes: TBytes; const AMime: string);
@@ -152,6 +165,7 @@ const
   MIN_W = 920;                     // the fields keep about 360 px
   MIN_H = 440;
   COMMENT_H = 80;                  // the comment memo at its smallest
+  PRE_EMPH_H = 28;                 // the line of the pre-emphasis box under the comment
   LIST_W = 260;
   FOLDER_BTN_W = 150;              // Open folder, at the left of the bottom row
   PX = LIST_W + 44;                // the right part
@@ -160,7 +174,7 @@ const
   COVER_W = 204;                  // the cover column (at the right of the Tags page)
   { the Tags page at its smallest: five rows of fields, the Comment with its
     smallest memo, the note under it; a lower page scrolls }
-  TAGS_MIN_H = 5 * 66 + 22 + COMMENT_H + 10 + 40;
+  TAGS_MIN_H = 5 * 66 + 22 + COMMENT_H + 6 + PRE_EMPH_H + 4 + 40;
   MAX_COVER_PX = 1500;
   COVER_PREVIEW_PX = 1024;   // the cover as the dialog decodes it for its preview
   MAX_COVER_BYTES = 15 * BYTES_PER_MB;
@@ -337,6 +351,30 @@ begin
   P.EditorChange(P.FEdits[F]);
 end;
 
+procedure PropertiesPreEmphasis(AForm: TAuForm; out AChecked, AMixed, AEnabled: Boolean);
+begin
+  AChecked := False;
+  AMixed := False;
+  AEnabled := False;
+  if not (AForm is TPropertiesForm) then Exit;
+  with TPropertiesForm(AForm).FPreEmph do
+  begin
+    AChecked := Checked;
+    AMixed := Mixed;
+    AEnabled := Enabled;
+  end;
+end;
+
+procedure PropertiesClickSave(AForm: TAuForm);
+begin
+  if AForm is TPropertiesForm then TPropertiesForm(AForm).SaveClick(nil);
+end;
+
+procedure PropertiesClickPreEmphasis(AForm: TAuForm);
+begin
+  if AForm is TPropertiesForm then TPropertiesForm(AForm).FPreEmph.Click;
+end;
+
 function PropertiesRecord(AForm: TAuForm; AIndex: Integer): PTagEditNodeData;
 begin
   if AForm is TPropertiesForm then Result := TPropertiesForm(AForm).Item(AIndex) else Result := nil;
@@ -477,6 +515,15 @@ begin
     Height := S(40);
     TextRole := crTextFaint;
   end;
+  FPreEmph := TAuCheckBox.Create(Self);
+  FPreEmph.Parent := FTags;
+  FPreEmph.Caption := 'Recorded with pre-emphasis';
+  FPreEmph.FlushLeft := True;
+  FPreEmph.Hint := 'Marks the files as recorded with pre-emphasis, as on some CDs of the 1980s. ' +
+    'They then play through the de-emphasis filter.';
+  FPreEmph.ShowHint := True;
+  FPreEmph.OnChange := @PreEmphChange;
+  FPreEmph.TabOrder := Length(FIELD_TAB_ORDER);
   FTagsNote := AddLabel(FTags, 'Several values in one field: separate them with ";". Only the changed ' +
     'fields are written; the files keep all their other tags.', 0, 0, 400);
   with FTagsNote do
@@ -627,7 +674,8 @@ begin
   PlaceField(tfPerformer, Half + 16, Y, FW - Half - 16);
   Inc(Y, 66);
   PlaceField(tfComment, 0, Y, FW);
-  FTagsNote.SetBounds(0, S(Y + 22 + MemoH + 10), S(FW), S(40));
+  FPreEmph.SetBounds(0, S(Y + 22 + MemoH + 6), S(Math.Min(FW, 320)), S(PRE_EMPH_H));
+  FTagsNote.SetBounds(0, S(Y + 22 + MemoH + 6 + PRE_EMPH_H + 4), S(FW), S(40));
   { content as high as the page (0) unless the page is lower than the fields }
   if Scrolls then FPageTags.ContentHeight := S(TAGS_MIN_H) else FPageTags.ContentHeight := 0;
 
@@ -815,6 +863,10 @@ begin
         FEdits[F].Placeholder := '';
         SetFieldText(F, Value(First, F));
       end;
+      FPreEmph.Enabled := FEdits[tfArtist].Enabled;
+      FPreEmph.CanBeMixed := False;
+      FPreEmph.Mixed := False;
+      FPreEmph.Checked := First^.Current.PreEmphasis;
       if FTabs.TabIndex = 1 then InspectorSingle(First);
     end
     else
@@ -856,6 +908,17 @@ begin
           SetFieldText(F, Value(First, F));
         end;
       end;
+      { the mark: a dash where the files differ }
+      FPreEmph.Enabled := not AnyCue;
+      FPreEmph.Checked := First^.Current.PreEmphasis;
+      FPreEmph.Mixed := False;
+      for I := 1 to High(Sel) do
+      begin
+        D := Item(Sel[I]);
+        if (D <> nil) and (D^.Current.PreEmphasis <> First^.Current.PreEmphasis) then FPreEmph.Mixed := True;
+      end;
+      { files that differ: the clicks come back to 'each keeps its own' }
+      FPreEmph.CanBeMixed := FPreEmph.Mixed;
       if FTabs.TabIndex = 1 then InspectorMulti;
     end;
     for F := Low(TTagField) to High(TTagField) do FEdits[F].Invalidate;
@@ -1047,6 +1110,45 @@ begin
   SyncUIToSelection;
 end;
 
+{ a value the editor writes differs }
+function TagValuesDiffer(const A, B: TAudioTagValues): Boolean;
+begin
+  Result :=
+    (A.Title <> B.Title) or (A.Artist <> B.Artist) or (A.AlbumArtist <> B.AlbumArtist) or
+    (A.Album <> B.Album) or (A.Genre <> B.Genre) or (A.DateStr <> B.DateStr) or
+    (A.Track <> B.Track) or (A.Composer <> B.Composer) or (A.Performer <> B.Performer) or
+    (A.Comment <> B.Comment) or (A.Work <> B.Work) or (A.PreEmphasis <> B.PreEmphasis) or
+    (A.Disc <> B.Disc) or (A.TrackTotal <> B.TrackTotal) or (A.DiscTotal <> B.DiscTotal);
+end;
+
+{ the pre-emphasis box: its state goes into every selected file that can be
+  saved; a dash again gives each file the mark it had when the selection was
+  shown }
+procedure TPropertiesForm.PreEmphChange(Sender: TObject);
+var
+  Sel: TIntegerArray;
+  I: Integer;
+  D: PTagEditNodeData;
+  Back: Boolean;
+begin
+  if FUpdating or (FItems.Count = 0) then Exit;
+  Sel := FList.SelectedRows;
+  Back := FPreEmph.Mixed and (Length(Sel) = Length(FShownRows));
+  if Back then
+    for I := 0 to High(Sel) do
+      if Sel[I] <> FShownRows[I] then Back := False;
+  if FPreEmph.Mixed and not Back then Exit;
+  for I := 0 to High(Sel) do
+  begin
+    D := Item(Sel[I]);
+    if (D = nil) or D^.ReadFailed or IsCuePath(D^.FilePath) then Continue;
+    if Back then D^.Current.PreEmphasis := FShownValues[I].PreEmphasis
+    else D^.Current.PreEmphasis := FPreEmph.Checked;
+    D^.IsModified := TagValuesDiffer(D^.Current, D^.Original);
+  end;
+  MarkRows;
+end;
+
 { an edit of the user goes into every selected file }
 procedure TPropertiesForm.EditorChange(Sender: TObject);
 var
@@ -1131,15 +1233,7 @@ begin
       tfWork: D^.Current.Work := T;
       tfComment: D^.Current.Comment := T;
     end;
-    D^.IsModified :=
-      (D^.Current.Title <> D^.Original.Title) or (D^.Current.Artist <> D^.Original.Artist) or
-      (D^.Current.AlbumArtist <> D^.Original.AlbumArtist) or (D^.Current.Album <> D^.Original.Album) or
-      (D^.Current.Genre <> D^.Original.Genre) or (D^.Current.DateStr <> D^.Original.DateStr) or
-      (D^.Current.Track <> D^.Original.Track) or (D^.Current.Composer <> D^.Original.Composer) or
-      (D^.Current.Performer <> D^.Original.Performer) or (D^.Current.Comment <> D^.Original.Comment) or
-      (D^.Current.Work <> D^.Original.Work) or
-      (D^.Current.Disc <> D^.Original.Disc) or
-      (D^.Current.TrackTotal <> D^.Original.TrackTotal) or (D^.Current.DiscTotal <> D^.Original.DiscTotal);
+    D^.IsModified := TagValuesDiffer(D^.Current, D^.Original);
   end;
   MarkRows;
 end;
@@ -1589,9 +1683,33 @@ begin
   if FileExists(LongPath(Target)) then SysUtils.DeleteFile(LongPath(Target));
 end;
 
+{ D is saved and gets the mark of pre-emphasis it did not have }
+function WillBeMarked(D: PTagEditNodeData): Boolean;
+begin
+  Result := (D <> nil) and (not D^.ReadFailed) and (not IsCuePath(D^.FilePath)) and (not D^.UndoRepair) and
+    not (D^.TagDamaged and not D^.RepairTag) and D^.Current.PreEmphasis and not D^.Original.PreEmphasis;
+end;
+
+{ the question before files get the mark; True: mark them }
+function AskMark(ACount: Integer): Boolean;
+var
+  Msg: string;
+begin
+  if Assigned(PropertiesAskMark) then Exit(PropertiesAskMark(ACount));
+  if ACount = 1 then
+    Msg := 'Mark this file as recorded with pre-emphasis?' + LineEnding + LineEnding +
+      'It will play through the de-emphasis filter, with less treble. Only CDs that were made with ' +
+      'pre-emphasis need it.'
+  else
+    Msg := Format('Mark %d files as recorded with pre-emphasis?', [ACount]) + LineEnding + LineEnding +
+      'They will play through the de-emphasis filter, with less treble. Only CDs that were made with ' +
+      'pre-emphasis need it.';
+  Result := ALMessageDlg('Recorded with pre-emphasis', Msg, [mbYes, mbNo], mbNo, mkQuestion) = mrYes;
+end;
+
 procedure TPropertiesForm.SaveClick(Sender: TObject);
 var
-  J, Skipped, Damaged: Integer;
+  J, Skipped, Damaged, MarkCount: Integer;
   D: PTagEditNodeData;
   Job: PMetadataJob;
   Batch: TList;
@@ -1599,6 +1717,21 @@ var
   AlbumChanged: Boolean;
 begin
   if FCommitting then Exit;
+  { files that get the mark of pre-emphasis: asked first (a wrong mark makes
+    them play with less treble) }
+  MarkCount := 0;
+  for J := 0 to FItems.Count - 1 do
+    if WillBeMarked(Item(J)) then Inc(MarkCount);
+  if (MarkCount > 0) and not AskMark(MarkCount) then
+  begin
+    for J := 0 to FItems.Count - 1 do
+    begin
+      D := Item(J);
+      if not WillBeMarked(D) then Continue;
+      D^.Current.PreEmphasis := False;
+      D^.IsModified := TagValuesDiffer(D^.Current, D^.Original);
+    end;
+  end;
   FCommitting := True;
   FBtnSave.Enabled := False;
   FBtnCancel.Enabled := False;

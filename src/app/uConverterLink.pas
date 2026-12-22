@@ -40,9 +40,10 @@ function ConverterAvailable: Boolean;
 function WriteConverterList(APaths: TStrings; out AFile: string; const AFolder: string = ''): Boolean;
 { the command line that starts the converter with this list ('': an empty
   list) and, when ATheme is 0 or more, in that theme mode (TAuThemeMode's
-  order) with that accent: the converter then looks as Aulumic does }
+  order) with that accent, colour profile and font: the converter then looks
+  as Aulumic does }
 function ConverterCommandLine(const AListFile: string; ATheme: Integer = -1;
-  AAccent: Integer = 0; AHue: Integer = -1): string;
+  AAccent: Integer = 0; AHue: Integer = -1; AProfile: Integer = 0; AFont: Integer = 0): string;
 { Starts the converter with these files (nil or none: with an empty list).
   False with AWhy when it could not be started. }
 function StartConverter(APaths: TStrings; out AWhy: string): Boolean;
@@ -50,7 +51,7 @@ function StartConverter(APaths: TStrings; out AWhy: string): Boolean;
 implementation
 
 uses
-  Windows, AuTheme;
+  Windows, AuGfx, AuTheme;
 
 var
   ListCount: Integer = 0;
@@ -97,7 +98,7 @@ begin
 end;
 
 function ConverterCommandLine(const AListFile: string; ATheme: Integer; AAccent: Integer;
-  AHue: Integer): string;
+  AHue, AProfile, AFont: Integer): string;
 begin
   Result := '"' + ConverterExePath + '"';
   if ATheme >= 0 then
@@ -106,6 +107,8 @@ begin
     { the custom accent is a hue: the converter makes the same colours from it }
     if (AAccent = ACCENT_CUSTOM) and (AHue >= 0) and (AHue <= 359) then
       Result := Result + Format(' --accent-hue=%d', [AHue]);
+    if AProfile > 0 then Result := Result + Format(' --profile=%d', [AProfile]);
+    if AFont > 0 then Result := Result + Format(' --ui-font=%d', [AFont]);
   end;
   if AListFile <> '' then Result := Result + ' "--list-once=' + AListFile + '"';
 end;
@@ -133,7 +136,7 @@ begin
     end;
   { CreateProcessW may write into the command line: a string of its own }
   Cmd := UTF8Decode(ConverterCommandLine(ListFile, Ord(AuTheme.ThemeMode), AuTheme.AccentIndex,
-    AuTheme.AccentHue));
+    AuTheme.AccentHue, AuTheme.ColourProfile, UIFontKind));
   UniqueString(Cmd);
   SI := Default(TStartupInfoW);
   SI.cb := SizeOf(SI);

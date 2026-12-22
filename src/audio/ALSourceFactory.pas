@@ -95,6 +95,13 @@ type
     // to lock onto a new rate would not play the first note. The silence is
     // sent in whole device buffers, in the stream's own format.
     LeadSilenceMs     : integer;
+    // The music comes in over a few milliseconds after a seek: a stream that
+    // begins in the middle of a wave is a step, which a DAC plays as a click
+    SeekFadeIn        : boolean;
+    // A PCM file that is marked as recorded with pre-emphasis (its tag, or
+    // the flag of its track in a cue sheet) plays through the de-emphasis
+    // filter
+    Deemphasis        : boolean;
     // What the device played last on this engine (OutputKey; 0 = nothing
     // yet, or another device)
     LastOutKey        : Int64;
@@ -177,15 +184,22 @@ procedure CalcReplayGainForFile(const ACfg: TPlayThreadConfig; ADsdGainDB: Integ
 // The key of a file's peak in the headroom book (ALHeadroom):
 // its album (folder, album artist and album from its tags) and the chain
 // that makes the peak - HeadroomChainKey. '' when ACfg.AutoHeadroom is off.
-// Reads the tags of the file.
+// Reads the tags of the file. ADeemph: the chain built for it has the
+// de-emphasis filter (asked of the chain, not of the tags again: a second
+// read could answer otherwise).
 function  CalcHeadroomKey(const ACfg: TPlayThreadConfig; const AFileName: string;
-  AInRate, AOutRate: Integer): string;
+  AInRate, AOutRate: Integer; ADeemph: Boolean): string;
 // The chain of a file in a few characters: PCM or DSD converted to PCM (with
 // its filter), the rate it comes at and, when resampled, the output rate and
 // the resampler's settings. Two chains with the same text give the same
 // samples before the gain. No file access.
+// ADeemph: the file plays through the de-emphasis filter (WantsDeemphasis)
 function  HeadroomChainKey(const ACfg: TPlayThreadConfig; const AFileName: string;
-  AInRate, AOutRate: Integer): string;
+  AInRate, AOutRate: Integer; ADeemph: Boolean = False): string;
+// The file plays through the de-emphasis filter: ACfg asks for it, the file
+// is PCM and marked as recorded with pre-emphasis. Reads the tags of the
+// file (never raises: a file that cannot be read is not marked).
+function  WantsDeemphasis(const ACfg: TPlayThreadConfig; const AFileName: string): Boolean;
 // The source of a file: decoder, resampler when needed (its float DSP is
 // AFloatDSP), mono wrapped as stereo. DSD converted to PCM
 // comes at 0 dB; ADsdGainDB is not applied here (the play thread's
@@ -218,7 +232,7 @@ implementation
 
 uses
   SysUtils, Math, ALMetadata, ALHeadroom, ALReaderAAC, ALCueSheet, AuAudioTypes, uAppStrings, uAudioUtils, uMetaUtils,
-  ALPcmToDsdSource;
+  ALPcmToDsdSource, ALDeemphSource;
 
 // =============================================================================
 // Source building as plain functions of a config snapshot (not
@@ -378,8 +392,20 @@ begin
   Result := AUseDoP and IsDSDFile(AFileName) and (DsdFileChannels(AFileName) <= 2);
 end;
 
+function WantsDeemphasis(const ACfg: TPlayThreadConfig; const AFileName: string): Boolean;
+begin
+  Result := False;
+  if (not ACfg.Deemphasis) or IsDSDFile(AFileName) then
+    Exit;
+  try
+    Result := ReadTrackTextTags(AFileName).PreEmphasis;
+  except
+    Result := False;
+  end;
+end;
+
 function HeadroomChainKey(const ACfg: TPlayThreadConfig; const AFileName: string;
-  AInRate, AOutRate: Integer): string;
+  AInRate, AOutRate: Integer; ADeemph: Boolean): string;
 var
   Phase: Integer;
 begin
@@ -391,6 +417,8 @@ begin
     if ACfg.DsdLowPassFilter then
       Result := Result + 'f';
   end
+  else if ADeemph then
+    Result := 'pcme'
   else
     Result := 'pcm';
   Result := Result + IntToStr(AInRate);
@@ -410,7 +438,7 @@ begin
 end;
 
 function CalcHeadroomKey(const ACfg: TPlayThreadConfig; const AFileName: string;
-  AInRate, AOutRate: Integer): string;
+  AInRate, AOutRate: Integer; ADeemph: Boolean): string;
 var
   Meta: TAudioMetadata;
 begin
@@ -419,7 +447,7 @@ begin
     Exit;
   Meta   := ReadTrackTextTags(AFileName);
   Result := HeadroomAlbumKey(AFileName, Meta.AlbumArtist, Meta.Album) + '|' +
-            HeadroomChainKey(ACfg, AFileName, AInRate, AOutRate);
+            HeadroomChainKey(ACfg, AFileName, AInRate, AOutRate, ADeemph);
 end;
 
 function PcmToDsdFor(const ACfg: TPlayThreadConfig; AInputRate: integer): integer;
@@ -476,6 +504,7 @@ var
   ResamplerCfg: TResamplerConfig;
   CueSheet: TCueSheet;
   CueFile, CueTrack: Integer;
+  Deemph: Boolean;
 begin
   Result  := nil;
   InRate  := 0;
@@ -486,6 +515,8 @@ begin
   CueTrack := -1;
   if IsCuePath(Filename) and not CueTrackOf(Filename, CueSheet, CueFile, CueTrack) then
     raise Exception.Create(ERR_CUE_TRACK_GONE);
+  // asked before the source is opened, so nothing is left behind
+  Deemph := WantsDeemphasis(ACfg, Filename);
 
   // 1. Create the base audio source
   if IsDSDFile(Filename) then
@@ -569,6 +600,12 @@ begin
   // TDownmixSource owns Res from its first statement on.
   if Res.GetChannels > 2 then
     Res := TDownmixSource.Create(Res);
+
+  // A recording made with pre-emphasis: the filter that takes it back, in
+  // front of everything that works on the sound (it owns Res from its first
+  // statement on)
+  if Deemph and not (Res is TDsfSource) then
+    Res := TDeemphasisSource.Create(Res);
 
   // PCM that is to go out as DSD: the chain ends at 352.8 kHz, whatever the
   // resampler's own settings say, and the converter follows below. A DSD file
@@ -659,7 +696,8 @@ begin
   try
     CalcReplayGainForFile(AParams.Config, AParams.DsdGainDB, AFileName, TempGain, TempPeak, APrep.HasGain);
     APrep.RGFactor := CalcRGFactor(AParams.Config, TempGain, TempPeak);
-    APrep.HeadKey  := CalcHeadroomKey(AParams.Config, AFileName, TempIn, TempOut);
+    APrep.HeadKey  := CalcHeadroomKey(AParams.Config, AFileName, TempIn, TempOut,
+      NewSource.FindLayer(TDeemphasisSource) <> nil);
 
     // Match the negotiated WASAPI bit depth here, outside
     // FLock, exactly as CommitSeamlessSwap would (it keeps its own check as a

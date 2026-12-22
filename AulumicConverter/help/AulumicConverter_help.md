@@ -35,7 +35,7 @@ The list shows what is going to be converted.
 # Options tab
 
 - **Prevent clipping:** A file or album that would clip is made again, a little quieter. While that runs, the list shows pass 2 of 2 and the line at the bottom says by how much; the report says it too.
-- **Copy tags and pictures:** Takes over the tags and the cover.
+- **Copy tags and pictures:** Takes over the tags and the cover. A file marked as recorded with pre-emphasis keeps its mark even when this is off, so Aulumic plays the new file with de-emphasis too; a DSD file that becomes PCM loses it.
 - **Mix more channels to stereo:** Files with more than two channels are mixed down to stereo. When this is off, they keep their channels as long as nothing is resampled.
 - **Level of DSD files as PCM:** The volume of a DSD file once it is PCM. +6 dB is the usual level.
 - **If a file with the new name exists:** Skip this file, replace the existing file, or add a number to the new name. The original files are never replaced; a new file that would take an original's name gets a number instead.
@@ -56,4 +56,4 @@ When a job ends, a report lists every file: done, left, or failed with the reaso
 
 # From Aulumic
 
-The Tools menus of Aulumic offer Convert to another format. It sends the selected tracks to the converter. A converter window that is open and not busy takes them into its list; otherwise a new window opens. A converter window opened from Aulumic takes Aulumic's look: light or dark, and its accent colour.
+The Tools menus of Aulumic offer Convert to another format. It sends the selected tracks to the converter. A converter window that is open and not busy takes them into its list; otherwise a new window opens. A converter window opened from Aulumic takes Aulumic's look: light or dark, the colour profile, the accent colour and the font.

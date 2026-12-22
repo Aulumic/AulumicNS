@@ -193,6 +193,11 @@ type
 
 procedure ShowHelpWindow(const Topic: string = '');
 procedure CloseHelpWindow;
+{ the setting Floating cards has changed: the window (open, or closed and
+  kept) takes the other look at the place it is at }
+procedure HelpCardsChanged;
+{ the help window, open or kept; nil when there is none }
+function HelpWindow: TAuForm;
 { the window at a topic, not shown (screenshot mode) }
 function CreateHelpForm(AOwner: TComponent; const Topic: string): TAuForm;
 { a screenshot of the help: help\shots\<name>.png next to the exe, else the
@@ -372,8 +377,13 @@ type
       moved: a tap there is a click on what is under the finger }
     FDragWide, FDragMoved: Boolean;
     FDragStartY: Integer;
+    { the pointer is on the lower edge: it lights up, as a splitter does }
+    FGripHot: Boolean;
     FOnToggle, FOnStep: TNotifyEvent;
     FOnDragBy: TNotifyEvent;
+    function CardGap: Integer;
+    function FootH: Integer;
+    procedure SetGripHot(V: Boolean);
     function DotAt(X, Y: Integer): Integer;
     function OnGrip(Y: Integer; ATouch: Boolean): Boolean;
     procedure ClickAt(X, Y: Integer);
@@ -383,8 +393,12 @@ type
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
     procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
+    procedure MouseLeave; override;
     function DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean; override;
   public
+    { the picture as a card of its own: rounded, with the gap to the text's
+      card under it, which is the edge that is dragged. Set when it is made }
+    AsCard: Boolean;
     { the wheel over the picture scrolls the text }
     WheelTarget: TMdView;
     DragDelta: Integer;           // how far the lower edge was dragged (OnDragBy)
@@ -417,7 +431,9 @@ type
     FOpenGroup, FCurTopic: Integer;
     FGroupClickRow: Integer;
     FGroupClickAt: QWord;
+    FLeft, FBottom: TAuPanel;
     FRight: TAuPanel;
+    FTextCard: TAuPanel;          // the card the text lies on (nil: no cards)
     FPic: TMdPicture;
     FPicFrac: Single;             // the most of the pane's height the picture takes
     FPicBlock, FManualBlock: Integer;
@@ -429,6 +445,7 @@ type
     procedure UpdatePicture(AInstant: Boolean);
     procedure PicAnimStep(Sender: TObject; ADone: Boolean);
     procedure HeldTimerTick(Sender: TObject);
+    procedure ApplyCards;
     procedure ArrangeRight;
     procedure JumpToBlock(ABlock: Integer);
     procedure RightResize(Sender: TObject);
@@ -515,6 +532,18 @@ end;
 procedure CloseHelpWindow;
 begin
   FreeAndNil(HelpForm);
+end;
+
+function HelpWindow: TAuForm;
+begin
+  Result := HelpForm;
+end;
+
+procedure HelpCardsChanged;
+begin
+  if HelpForm = nil then Exit;
+  UseDpiOf(HelpForm);
+  HelpForm.ApplyCards;
 end;
 
 function CreateHelpForm(AOwner: TComponent; const Topic: string): TAuForm;
@@ -1911,18 +1940,41 @@ begin
   Invalidate;
 end;
 
+{ the gap under the card; none while the picture fills the whole side }
+function TMdPicture.CardGap: Integer;
+begin
+  Result := 0;
+  if AsCard and (Parent <> nil) and (Height < Parent.ClientHeight) then Result := S(CARD_GAP);
+end;
+
+{ the room under the caption }
+function TMdPicture.FootH: Integer;
+begin
+  Result := S(PIC_GRIP_H) + CardGap;
+end;
+
+procedure TMdPicture.SetGripHot(V: Boolean);
+begin
+  if V = FGripHot then Exit;
+  FGripHot := V;
+  Invalidate;
+end;
+
 function TMdPicture.HeightFor(AWidth, AMaxH: Integer): Integer;
 var
   W, H, Room: Single;
+  Foot: Integer;
 begin
   if (FName = '') or (FNatW <= 0) or (FNatH <= 0) then Exit(0);
+  Foot := S(PIC_GRIP_H);
+  if AsCard then Inc(Foot, S(CARD_GAP));
   { the screenshots are made at 150 %: at most their size at this scaling }
   W := Math.Min(AWidth - 2 * S(PIC_PAD), FNatW * UIScale / 1.5);
   H := FNatH * W / FNatW;
-  Room := AMaxH - S(PIC_PAD) - S(PIC_CAPTION_H) - S(PIC_GRIP_H);
+  Room := AMaxH - S(PIC_PAD) - S(PIC_CAPTION_H) - Foot;
   if H > Room then H := Room;
   if H < S(60) then H := S(60);
-  Result := Round(H) + S(PIC_PAD) + S(PIC_CAPTION_H) + S(PIC_GRIP_H);
+  Result := Round(H) + S(PIC_PAD) + S(PIC_CAPTION_H) + Foot;
 end;
 
 { where the picture is drawn: as large as the panel allows, centred }
@@ -1933,7 +1985,7 @@ begin
   Result := Rect(0, 0, 0, 0);
   if (FNatW <= 0) or (FNatH <= 0) then Exit;
   AvW := ClientWidth - 2 * S(PIC_PAD);
-  AvH := ClientHeight - S(PIC_PAD) - S(PIC_CAPTION_H) - S(PIC_GRIP_H);
+  AvH := ClientHeight - S(PIC_PAD) - S(PIC_CAPTION_H) - FootH;
   if (AvW < 8) or (AvH < 8) then Exit;
   W := AvW;
   if not FEnlarged then W := Math.Min(AvW, FNatW * UIScale / 1.5);
@@ -1956,7 +2008,7 @@ begin
   Result := -1;
   if FDots < 2 then Exit;
   X0 := ClientWidth - S(PIC_PAD) - FDots * S(PIC_DOT_STEP);
-  CY := ClientHeight - S(PIC_GRIP_H) - S(PIC_CAPTION_H) div 2;
+  CY := ClientHeight - FootH - S(PIC_CAPTION_H) div 2;
   if Abs(Y - CY) > S(10) then Exit;
   for I := 0 to FDots - 1 do
     if (X >= X0 + I * S(PIC_DOT_STEP)) and (X < X0 + (I + 1) * S(PIC_DOT_STEP)) then Exit(I);
@@ -1967,12 +2019,18 @@ var
   R: TRect;
   I, W, H, CY, X0: Integer;
   MX, MY, PW, PH, CX0, CY0, Rad: Single;
-  Side, J: Integer;
+  Side, J, Gap: Integer;
   Free_: Boolean;
   Places: TPlaceRects;
   T: string;
 begin
-  G.FillRect(0, 0, Width, Height, EffBack);
+  Gap := CardGap;
+  if AsCard then
+  begin
+    G.FillRect(0, 0, Width, Height, clCanvas);
+    if Height > Gap then G.FillRound(0, 0, Width, Height - Gap, S(CARD_RADIUS), EffBack);
+  end
+  else G.FillRect(0, 0, Width, Height, EffBack);
   Places := HelpSmallPlaces(FName);
   R := ImageRect;
   W := R.Right - R.Left;
@@ -2047,7 +2105,7 @@ begin
     end;
   end;
   { the caption; the dots of a section with several pictures }
-  CY := ClientHeight - S(PIC_GRIP_H) - S(PIC_CAPTION_H);
+  CY := ClientHeight - FootH - S(PIC_CAPTION_H);
   T := FCaption;
   if FEnlarged then T := T + '  ·  click to make it small again';
   G.Text(T, S(PIC_PAD), CY, ClientWidth - 2 * S(PIC_PAD), S(PIC_CAPTION_H), UIFont(12), clTextDim, 1, 1);
@@ -2059,8 +2117,16 @@ begin
         IfC(I = FDot, clAccent, clTextFaint));
   end;
   { the lower edge: dragged to give the picture more or less room }
-  G.FillRect(0, ClientHeight - 1, ClientWidth, 1, clBorder);
-  G.FillRound(ClientWidth / 2 - S(18), ClientHeight - S(4), S(36), S(2), S(1), clTextFaint);
+  if (FGripHot or FDragging) and not FEnlarged then
+  begin
+    if AsCard then G.FillRect(0, Height - (Gap + S(2)) / 2, Width, S(2), clAccent)
+    else G.FillRect(0, Height - S(2), Width, S(2), clAccent);
+  end
+  else if not AsCard then
+  begin
+    G.FillRect(0, ClientHeight - 1, ClientWidth, 1, clBorder);
+    G.FillRound(ClientWidth / 2 - S(18), ClientHeight - S(4), S(36), S(2), S(1), clTextFaint);
+  end;
 end;
 
 { Y is on the lower edge that is dragged; for a finger the edge reaches
@@ -2092,6 +2158,7 @@ begin
     FDragging := True;
     FDragY := Mouse.CursorPos.Y;
     FDragStartY := FDragY;
+    Invalidate;
     Exit;
   end;
   ClickAt(X, Y);
@@ -2128,7 +2195,8 @@ begin
     if (DragDelta <> 0) and Assigned(FOnDragBy) then FOnDragBy(Self);
     Exit;
   end;
-  if OnGrip(Y, False) then Cursor := crVSplit
+  SetGripHot(OnGrip(Y, False));
+  if FGripHot then Cursor := crVSplit
   else if (DotAt(X, Y) >= 0) or PtInRect(ImageRect, Point(X, Y)) then Cursor := crHandPoint
   else Cursor := crDefault;
 end;
@@ -2146,10 +2214,21 @@ begin
   begin
     { a tap above the edge: the click it would have been }
     FDragging := False;
+    Invalidate;
     ClickAt(X, Y);
     Exit;
   end;
+  if not FDragging then Exit;
   FDragging := False;
+  { the edge stops at its limits, the pointer goes on }
+  FGripHot := OnGrip(Y, False) and PtInRect(ClientRect, Point(X, Y)) and not MouseFromTouch;
+  Invalidate;
+end;
+
+procedure TMdPicture.MouseLeave;
+begin
+  inherited MouseLeave;
+  SetGripHot(False);
 end;
 
 { ---- THelpWindow ---- }
@@ -2239,6 +2318,8 @@ begin
   FManualBlock := -1;
   FRight := TAuPanel.Create(Self);
   FRight.Parent := Body;
+  FLeft := Left_;
+  FBottom := Bottom_;
   FRight.Align := alClient;
   FRight.OnResize := @RightResize;
   FPic := TMdPicture.Create(Self);
@@ -2253,7 +2334,7 @@ begin
   FView.OnScrolled := @ViewScrolled;
   FView.LoadMarkdown(LoadHelpText);
   FPic.WheelTarget := FView;
-  ArrangeRight;
+  ApplyCards;
   { the list at the first topic, its group open }
   FSyncing := True;
   try
@@ -2524,6 +2605,78 @@ begin
   ArrangeRight;
 end;
 
+{ The look of the setting Floating cards: four cards (the topics, the
+  picture, the text, the buttons), or the parts edge to edge. Also while the
+  window is open: the text keeps its place, the picture its choice. }
+procedure THelpWindow.ApplyCards;
+var
+  Top_: Integer;
+  Off: Single;
+  Kept: TWinControl;
+begin
+  Top_ := FView.TopBlock;
+  Off := FView.ScrollOffset - FView.BlockTop(Top_);
+  Kept := ActiveControl;
+  FPicBusy := True;
+  Body.DisableAlign;
+  try
+    if CardsOn then
+    begin
+      TitleBar.BackRole := crCanvas;
+      TAuPanel(Body).BackRole := crCanvas;
+      FBottom.Height := S(80);
+      FBottom.BackRole := crSurface;
+      FBottom.CardMargin := Rect(CARD_GAP, CARD_GAP, CARD_GAP, CARD_GAP);
+      FLeft.Width := S(290 + 2 * CARD_GAP);
+      FLeft.BackRole := crSurface;
+      FLeft.CardMargin := Rect(CARD_GAP, 0, CARD_GAP, 0);
+      FRight.BackRole := crCanvas;
+      FRight.BorderSpacing.Right := S(CARD_GAP);
+      if FTextCard = nil then
+      begin
+        FTextCard := TAuPanel.Create(Self);
+        FTextCard.Parent := FRight;
+        FTextCard.BackRole := crSurface;
+        FTextCard.Card := True;
+        FView.Parent := FTextCard;
+      end;
+      FPic.BackRole := crSurface;
+    end
+    else
+    begin
+      TitleBar.BackRole := crBg;
+      TAuPanel(Body).BackRole := crBg;
+      FBottom.Height := S(56);
+      FBottom.BackRole := crPanel;
+      FBottom.CardMargin := Rect(0, 0, 0, 0);
+      FLeft.Width := S(290);
+      FLeft.BackRole := crPanel;
+      FLeft.CardMargin := Rect(0, 0, 0, 0);
+      FRight.BackRole := crInherit;
+      FRight.BorderSpacing.Right := 0;
+      if FTextCard <> nil then
+      begin
+        FView.Parent := FRight;
+        FView.Visible := True;
+        FreeAndNil(FTextCard);
+      end;
+      FPic.BackRole := crInherit;
+    end;
+    FBottom.Card := CardsOn;
+    FLeft.Card := CardsOn;
+    FPic.AsCard := CardsOn;
+  finally
+    Body.EnableAlign;
+    FPicBusy := False;
+  end;
+  ArrangeRight;
+  if Top_ >= 0 then FView.ScrollTo(Round(FView.BlockTop(Top_) + Off));
+  UpdatePicture(True);
+  { a control that got another parent lost the focus }
+  if (Kept <> nil) and (ActiveControl <> Kept) and Kept.CanFocus then ActiveControl := Kept;
+  if HandleAllocated then RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN);
+end;
+
 { The picture and the text are placed here, not by the alignment of the
   LCL: the text must be where it will be drawn at once. A panel that has
   closed keeps its picture until it has slid shut. }
@@ -2536,6 +2689,15 @@ begin
   PH := EnsureRange(FPicH, 0, H);
   FPic.SetBounds(0, 0, W, PH);
   FPic.Visible := PH > 0;
+  if FTextCard <> nil then
+  begin
+    { the gap between the two cards belongs to the picture }
+    Gap := S(CARD_INSET);
+    FTextCard.SetBounds(0, PH, W, H - PH);
+    FView.SetBounds(Gap, Gap, Math.Max(0, W - 2 * Gap), Math.Max(0, H - PH - 2 * Gap));
+    FTextCard.Visible := PH < H;
+    Exit;
+  end;
   { a little air between the picture's lower edge and the first line of text }
   Gap := 0;
   if (PH > 0) and (PH < H) then Gap := Math.Min(S(PIC_TEXT_GAP), H - PH);
@@ -2762,11 +2924,21 @@ var
   procedure CheckState(const AWhere: string);
   var
     RefY: Single;
+    Top_, Foot, Edge: Integer;
   begin
+    { the text's place on the right side, on its card or without one }
+    Top_ := FView.Top;
+    Edge := 0;
+    if FTextCard <> nil then
+    begin
+      Inc(Top_, FTextCard.Top);
+      Edge := S(CARD_INSET);
+    end;
+    Foot := Top_ + FView.Height + Edge;
     RefY := FView.ScrollOffset + S(48);
     Want := FView.PictureFor(RefY);
     S0 := Format('%s: scroll %d, wanted block %d, shown block %d, panel %d of %d, view top %d',
-      [AWhere, FView.ScrollOffset, Want, FPicBlock, FPicH, FRight.ClientHeight, FView.Top]);
+      [AWhere, FView.ScrollOffset, Want, FPicBlock, FPicH, FRight.ClientHeight, Top_]);
     if FManualBlock < 0 then Check('the picture of the place is the one shown', Want = FPicBlock, S0);
     if FPicBlock >= 0 then
     begin
@@ -2777,8 +2949,8 @@ var
     else
       Check('no picture is wanted: the panel is closed', (FPicH = 0) and (FPicTarget = 0) and not FPic.Visible, S0);
     if not FPic.Enlarged then
-      Check('the text is under the panel', FView.Visible and (FView.Top >= FPicH) and (FView.Top <= FPicH + S(PIC_TEXT_GAP)) and
-        (FView.Top + FView.Height = FRight.ClientHeight), S0);
+      Check('the text is under the panel', FView.IsVisible and (Top_ >= FPicH) and (Top_ <= FPicH + S(PIC_TEXT_GAP)) and
+        (Foot = FRight.ClientHeight), S0);
   end;
 
   procedure Walk(ADir: Integer; const AName: string);
@@ -2971,6 +3143,31 @@ var
       end;
     end;
 
+    { the colour in the middle of the divider, as it is on the screen (RGB) }
+    function EdgeColour: Cardinal;
+    const
+      PW_RENDERFULLCONTENT_ = 2;
+    var
+      DC, MemDC: HDC;
+      Bmp, Old: HGDIOBJ;
+      C: Cardinal;
+      Y: Integer;
+    begin
+      Y := FPic.Height - S(1);
+      if FPic.AsCard then Y := FPic.Height - S(CARD_GAP) div 2;
+      DC := GetDC(FPic.Handle);
+      MemDC := CreateCompatibleDC(DC);
+      Bmp := CreateCompatibleBitmap(DC, FPic.Width, FPic.Height);
+      Old := SelectObject(MemDC, Bmp);
+      PrintWindow(FPic.Handle, MemDC, PW_RENDERFULLCONTENT_);
+      C := GetPixel(MemDC, FPic.Width div 4, Y);
+      SelectObject(MemDC, Old);
+      DeleteObject(Bmp);
+      DeleteDC(MemDC);
+      ReleaseDC(FPic.Handle, DC);
+      Result := ((C and $FF) shl 16) or (C and $FF00) or ((C shr 16) and $FF);
+    end;
+
   begin
     if not FPic.Visible then
     begin
@@ -2981,8 +3178,12 @@ var
     SetForegroundWindow(Handle);
     Wait(150);
     P := FPic.ClientToScreen(Point(FPic.Width div 2, FPic.Height - S(3)));
+    SetCursorPos(P.X, P.Y - S(60));
+    Wait(60);
+    Check(AName + ': the divider is quiet beside the pointer', EdgeColour <> clAccent and $FFFFFF, '');
     SetCursorPos(P.X, P.Y);
     Wait(60);
+    Check(AName + ': the divider lights up under the pointer', EdgeColour = clAccent and $FFFFFF, IntToHex(EdgeColour, 6));
     mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
     Wait(60);
     Steps := Abs(ABy) div 12 + 1;
@@ -3125,12 +3326,55 @@ var
     Check(AName + ': the panel does not flicker', Flips < 3 * Rests, Format('%d changes in %d rests', [Flips, Rests]));
   end;
 
+  { the setting Floating cards changed while the window is open: the other
+    look, the same place in the text, the same picture and focus; twice at
+    each place, so the look is as before }
+  procedure SwitchCards;
+  var
+    K, Blk: Integer;
+    WasCards: Boolean;
+    Kept: TWinControl;
+  begin
+    WasCards := CardsOn;
+    FView.Zoom(2);
+    for K := 0 to 15 do
+    begin
+      FView.ScrollTo(FView.MaxScroll div 8 * (K div 2) + S(77));
+      Pump;
+      Blk := FView.TopBlock;
+      PrevLine := FView.BlockTop(Blk) - FView.ScrollOffset;
+      LastBlk := FPicBlock;
+      Kept := ActiveControl;
+      CardsOn := not CardsOn;
+      HelpCardsChanged;
+      Pump;
+      CheckState(Format('cards switched at place %d', [K]));
+      Line_ := FView.BlockTop(Blk) - FView.ScrollOffset;
+      Check('cards switched: the text keeps its place', Abs(Line_ - PrevLine) <= 1.5,
+        Format('place %d: %.1f, was %.1f', [K, Line_, PrevLine]));
+      Check('cards switched: the picture stays', FPicBlock = LastBlk, Format('block %d, was %d', [FPicBlock, LastBlk]));
+      Check('cards switched: the focus stays', ActiveControl = Kept, '');
+      Check('cards switched: the text is on a card of its own', (FTextCard <> nil) = CardsOn, '');
+      if K < 2 then CheckDrawn('cards switched');
+    end;
+    R.Add('cards switched at 8 places, both ways');
+    CardsOn := WasCards;
+    FView.Zoom(-2);
+  end;
+
 begin
   Fails := 0;
   Show;
   Pump;
   R.Add(Format('window %d x %d, right side %d x %d, %d topics', [ClientWidth, ClientHeight, FRight.ClientWidth,
     FRight.ClientHeight, Length(FView.Topics)]));
+  { --help-probe-part=cards: the switch of Floating cards alone }
+  if Application.GetOptionValue('help-probe-part') = 'cards' then
+  begin
+    SwitchCards;
+    R.Add(Format('failures: %d', [Fails]));
+    Exit(Fails);
+  end;
   FView.ScrollTo(0);
   Pump;
   CheckState('at the top');
@@ -3163,7 +3407,7 @@ begin
     if FView.Topics[I].Title = 'The main interface' then
     begin
       Check('the main window picture is shown', FPic.PictureName = '02-dark-playing', FPic.PictureName);
-      Check('with its 12 markers', FPic.MarkCount = 12, Format('%d markers', [FPic.MarkCount]));
+      Check('with its 13 markers', FPic.MarkCount = 13, Format('%d markers', [FPic.MarkCount]));
     end;
     if FView.Topics[I].Title = 'Aulumic overview' then
       Check('the overview has the main window picture', FPic.PictureName = '02-dark-playing', FPic.PictureName);
@@ -3219,6 +3463,7 @@ begin
   PicToggle(nil);
   Pump;
   CheckState('enlarged, scrolled, small again');
+  SwitchCards;
   { the text size }
   GoTopic('The main interface');
   Pump;

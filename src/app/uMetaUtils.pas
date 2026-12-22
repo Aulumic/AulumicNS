@@ -51,6 +51,18 @@ function StripAccents(const S: string): string;
 // accents and in small letters, in every alphabet
 function SearchForm(const S: string): string;
 
+{ Finding a text in a list of tracks: every word of the text typed is in one
+  of the track's texts, in any order; capitals, accents, full stops and commas
+  do not count. }
+type
+  TFindWords = array of string;
+// The form a text is compared in: SearchForm without full stops and commas
+function FindForm(const S: string): string;
+// The words of a typed text, each in its find form (none: nothing to find)
+function FindWordsOf(const AText: string): TFindWords;
+// True when every word is in one of the texts, which are in their find form
+function FindWordsIn(const AWords: TFindWords; const AForms: array of string): Boolean;
+
 // Returns a single formatted string (perfect for standard labels)
 function FormatTagString(const RawTags: string; MaxItems: Integer = 0;
   const Separator: string = ' • '): string;
@@ -305,6 +317,63 @@ begin
     JoinRoles(AList[P], Role);
     JoinRoles(AList[P], ARole);
   end;
+end;
+
+function FindForm(const S: string): string;
+var
+  I, N: Integer;
+begin
+  Result := SearchForm(S);
+  if (Pos('.', Result) = 0) and (Pos(',', Result) = 0) then Exit;
+  N := 0;
+  for I := 1 to Length(Result) do
+    if not (Result[I] in ['.', ',']) then
+    begin
+      Inc(N);
+      Result[N] := Result[I];
+    end;
+  SetLength(Result, N);
+end;
+
+function FindWordsOf(const AText: string): TFindWords;
+var
+  F: string;
+  I, From, N: Integer;
+begin
+  Result := nil;
+  F := FindForm(AText) + ' ';
+  N := 0;
+  From := 1;
+  for I := 1 to Length(F) do
+    if F[I] = ' ' then
+    begin
+      if I > From then
+      begin
+        SetLength(Result, N + 1);
+        Result[N] := Copy(F, From, I - From);
+        Inc(N);
+      end;
+      From := I + 1;
+    end;
+end;
+
+function FindWordsIn(const AWords: TFindWords; const AForms: array of string): Boolean;
+var
+  W, T: Integer;
+  Hit: Boolean;
+begin
+  for W := 0 to High(AWords) do
+  begin
+    Hit := False;
+    for T := 0 to High(AForms) do
+      if Pos(AWords[W], AForms[T]) > 0 then
+      begin
+        Hit := True;
+        Break;
+      end;
+    if not Hit then Exit(False);
+  end;
+  Result := True;
 end;
 
 // LowerCase knows A..Z alone: what is left of other letters once the accents

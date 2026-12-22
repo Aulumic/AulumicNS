@@ -12,7 +12,8 @@ unit TestProperties;
   they share and "Varies" where they differ; Title and Track
   cannot be set for several files at once; a text typed into a field goes to
   every selected file and to no other, and marks only those as changed; a
-  field left alone changes nothing. The Work field among them.
+  field left alone changes nothing. The Work field among them. The box of the
+  pre-emphasis mark: ticked, empty or a dash, and what a click does.
   =============================================================================}
 
 interface
@@ -24,7 +25,9 @@ type
   TTestProperties = class(TTestCase)
   private
     FForm: TAuForm;
+    FJobs: Integer;          // jobs handed to the tag writer
     function Rec(I: Integer): PTagEditNodeData;
+    procedure TakeJobs(ABatchList: TList);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -41,12 +44,17 @@ type
     procedure TextThatIsNoNumberLeavesTheNumber;
     procedure TheFolderOfAFileEndsWithADelimiter;
     procedure TheInspectorSumsUpSeveralFiles;
+    procedure ThePreEmphasisBoxShowsAndSetsTheMark;
+    procedure ACueTrackKeepsItsMark;
+    procedure AFilesMarkIsReadIntoTheEditor;
+    procedure TheDashComesBackToEachFilesOwnMark;
+    procedure SaveAsksBeforeFilesGetTheMark;
   end;
 
 implementation
 
 uses
-  uAppStrings;
+  uAppStrings, uEngineStateManager, uMetadataPayloads, TestHelpers;
 
 { three tracks of one album: the first two are one work, the third another;
   the composer differs on the third }
@@ -59,6 +67,8 @@ var
   D: PTagEditNodeData;
   I: Integer;
 begin
+  FJobs := 0;
+  AppStateManager.OnEnqueueMetadataBatch := @TakeJobs;
   Data := TList.Create;
   for I := 0 to 2 do
   begin
@@ -75,6 +85,7 @@ begin
     D^.Current.Track := I + 1;
     D^.Current.Disc := 1;
     D^.Current.DateStr := '1977';
+    D^.Current.PreEmphasis := I = 2;
     D^.Original := D^.Current;
     Data.Add(D);
   end;
@@ -85,6 +96,20 @@ end;
 procedure TTestProperties.TearDown;
 begin
   FreeAndNil(FForm);
+  AppStateManager.OnEnqueueMetadataBatch := nil;
+end;
+
+{ the tag writer of the tests: counts the jobs a save hands over and frees
+  them, as the writer does when it is done }
+procedure TTestProperties.TakeJobs(ABatchList: TList);
+var
+  I: Integer;
+begin
+  for I := 0 to ABatchList.Count - 1 do
+  begin
+    Inc(FJobs);
+    Dispose(PMetadataJob(ABatchList[I]));
+  end;
 end;
 
 function TTestProperties.Rec(I: Integer): PTagEditNodeData;
@@ -304,6 +329,182 @@ begin
   PropertiesSelectRows(FForm, [0, 1, 2]);
   S := PropertiesInspectorText(FForm);
   AssertTrue('Two genres with their counts: ' + S, Pos(INS_LBL_GENRE + 'Classical (2), Overtures (1)', S) > 0);
+end;
+
+
+{ one file: its mark; several: a dash where they differ, and a click marks
+  them all; a second click takes the mark away again, and a file back at its
+  first value is no longer counted as changed }
+procedure TTestProperties.ThePreEmphasisBoxShowsAndSetsTheMark;
+var
+  C, M, E: Boolean;
+begin
+  PropertiesSelectRows(FForm, [2]);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('The marked file', C and not M and E);
+  PropertiesSelectRows(FForm, [0]);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('An unmarked file', (not C) and (not M) and E);
+  PropertiesSelectRows(FForm, [0, 1]);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('Two unmarked files', (not C) and (not M));
+
+  PropertiesSelectRows(FForm, [0, 1, 2]);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('They differ: a dash', M and E);
+  AssertFalse('Showing it changed nothing', Rec(0)^.IsModified or Rec(2)^.IsModified);
+  PropertiesClickPreEmphasis(FForm);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('A click ticks it', C and not M);
+  AssertTrue('Every file marked', Rec(0)^.Current.PreEmphasis and Rec(1)^.Current.PreEmphasis and
+    Rec(2)^.Current.PreEmphasis);
+  AssertTrue('The two that were not are changed', Rec(0)^.IsModified and Rec(1)^.IsModified);
+  AssertFalse('The one that was is not', Rec(2)^.IsModified);
+
+  PropertiesClickPreEmphasis(FForm);
+  AssertFalse('A second click takes the mark away', Rec(0)^.Current.PreEmphasis or Rec(1)^.Current.PreEmphasis or
+    Rec(2)^.Current.PreEmphasis);
+  AssertFalse('The first two are back as they were', Rec(0)^.IsModified or Rec(1)^.IsModified);
+  AssertTrue('The third is changed now', Rec(2)^.IsModified);
+end;
+
+{ a track of a cue sheet: its mark is shown, the box cannot be changed }
+procedure TTestProperties.ACueTrackKeepsItsMark;
+var
+  Data: TList;
+  D: PTagEditNodeData;
+  C, M, E: Boolean;
+begin
+  FreeAndNil(FForm);
+  Data := TList.Create;
+  New(D);
+  D^ := Default(TTagEditNodeData);
+  D^.FilePath := 'C:\No Such Folder\Album|02.flac';
+  D^.Current.Title := 'Track 2';
+  D^.Current.PreEmphasis := True;
+  D^.Original := D^.Current;
+  Data.Add(D);
+  FForm := CreatePropertiesForm(nil, Data, nil);
+  Data.Free;
+  PropertiesSelectRows(FForm, [0]);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('Its mark is shown', C);
+  AssertFalse('It cannot be changed', E);
+  PropertiesClickPreEmphasis(FForm);
+  AssertTrue('A click does nothing', Rec(0)^.Current.PreEmphasis);
+  AssertFalse('Nothing changed', Rec(0)^.IsModified);
+end;
+
+{ files that differ: dash, all marked, none marked, and the dash again with
+  each file's own mark, nothing changed }
+procedure TTestProperties.TheDashComesBackToEachFilesOwnMark;
+var
+  C, M, E: Boolean;
+begin
+  PropertiesSelectRows(FForm, [0, 1, 2]);
+  PropertiesClickPreEmphasis(FForm);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('all marked', C and not M and Rec(0)^.Current.PreEmphasis and Rec(1)^.Current.PreEmphasis);
+  PropertiesClickPreEmphasis(FForm);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('none marked', (not C) and (not M) and not Rec(2)^.Current.PreEmphasis);
+  PropertiesClickPreEmphasis(FForm);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertTrue('the dash again', M);
+  AssertFalse('the first two without', Rec(0)^.Current.PreEmphasis or Rec(1)^.Current.PreEmphasis);
+  AssertTrue('the third with its mark', Rec(2)^.Current.PreEmphasis);
+  AssertFalse('nothing changed', Rec(0)^.IsModified or Rec(1)^.IsModified or Rec(2)^.IsModified);
+  PropertiesClickPreEmphasis(FForm);
+  AssertTrue('and round again: all marked', Rec(0)^.Current.PreEmphasis and Rec(2)^.Current.PreEmphasis);
+  { one file: two states only }
+  PropertiesSelectRows(FForm, [0]);
+  PropertiesClickPreEmphasis(FForm);
+  PropertiesClickPreEmphasis(FForm);
+  PropertiesPreEmphasis(FForm, C, M, E);
+  AssertFalse('one file has no dash', M);
+ end;
+
+var
+  AskedFor: Integer;
+  AskAnswer: Boolean;
+
+function AnswerMark(ACount: Integer): Boolean;
+begin
+  AskedFor := ACount;
+  Result := AskAnswer;
+end;
+
+{ Save asks before files get the mark; No saves them without it }
+procedure TTestProperties.SaveAsksBeforeFilesGetTheMark;
+begin
+  PropertiesAskMark := @AnswerMark;
+  try
+    { No: the two keep no mark, and nothing else of theirs changed }
+    AskedFor := 0;
+    AskAnswer := False;
+    PropertiesSelectRows(FForm, [0, 1]);
+    PropertiesClickPreEmphasis(FForm);
+    PropertiesClickSave(FForm);
+    AssertEquals('asked for two files', 2, AskedFor);
+    AssertFalse('No: not marked', Rec(0)^.Current.PreEmphasis or Rec(1)^.Current.PreEmphasis);
+    AssertFalse('nor changed', Rec(0)^.IsModified or Rec(1)^.IsModified);
+    AssertEquals('No: nothing for the tag writer', 0, FJobs);
+    { Yes: marked }
+    AskedFor := 0;
+    AskAnswer := True;
+    PropertiesSelectRows(FForm, [0, 1]);     // (Save closes the window; here it shows the files again)
+    PropertiesClickPreEmphasis(FForm);
+    PropertiesClickSave(FForm);
+    AssertEquals(2, AskedFor);
+    AssertTrue('Yes: marked', Rec(0)^.Current.PreEmphasis and Rec(1)^.Current.PreEmphasis);
+    AssertEquals('Yes: a job for each file', 2, FJobs);
+    { taking a mark away asks nothing (a new window: Save closes one) }
+    TearDown;
+    SetUp;
+    AskedFor := 0;
+    PropertiesSelectRows(FForm, [2]);
+    PropertiesClickPreEmphasis(FForm);
+    PropertiesClickSave(FForm);
+    AssertEquals('not asked', 0, AskedFor);
+    AssertFalse(Rec(2)^.Current.PreEmphasis);
+    { another field alone asks nothing }
+    PropertiesSelectRows(FForm, [1]);
+    PropertiesTypeField(FForm, 'Genre', 'Symphonic');
+    PropertiesClickSave(FForm);
+    AssertEquals('still not asked', 0, AskedFor);
+  finally
+    PropertiesAskMark := nil;
+  end;
+end;
+
+{ the record the editor gets from a file carries the file's mark }
+procedure TTestProperties.AFilesMarkIsReadIntoTheEditor;
+var
+  Dir: string;
+  D: PTagEditNodeData;
+begin
+  Dir := CreateTestDir;
+  try
+    WritePatternWav(Dir + 'marked.wav', 1000);
+    AddWavId3Tag(Dir + 'marked.wav', ['TIT2', 'Marked', 'TXXX', 'PRE_EMPHASIS'#0'1']);
+    WritePatternWav(Dir + 'plain.wav', 1000);
+    AddWavId3Tag(Dir + 'plain.wav', ['TIT2', 'Plain']);
+    D := ReadTagRecord(Dir + 'marked.wav');
+    try
+      AssertTrue('Marked', D^.Current.PreEmphasis);
+      AssertTrue('As loaded', D^.Original.PreEmphasis);
+    finally
+      Dispose(D);
+    end;
+    D := ReadTagRecord(Dir + 'plain.wav');
+    try
+      AssertFalse('Not marked', D^.Current.PreEmphasis);
+    finally
+      Dispose(D);
+    end;
+  finally
+    RemoveTestTree(Dir);
+  end;
 end;
 
 initialization

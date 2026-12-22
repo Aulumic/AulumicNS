@@ -26,7 +26,10 @@ uses
 type
   TTestPlaybackQueue = class(TTestCase)
   private
+    FStoredShuffle: TShuffleMode;
+    FStoredRepeat: TRepeatMode;
     FManager: TPlaybackManager;
+    procedure StoreModes(RepeatMode: TRepeatMode; ShuffleMode: TShuffleMode);
     procedure FillQueue(AAlbums, ATracksPerAlbum: Integer);
     // File names in play order (from GetQueueSnapshot)
     function  PlayOrder: TStringList;
@@ -42,6 +45,7 @@ type
     procedure AlbumShuffleKeepsAlbumsTogether;
     procedure AlbumShuffleKeepsEveryTrackOnce;
     procedure ShuffleOffRestoresOriginalOrder;
+    procedure TheModesOfTheLastSessionComeBack;
     procedure ShuffleModeCycles;
     procedure ClearQueueEmptiesTheQueue;
     // The list was built again (SyncQueue): the playing track ...
@@ -511,6 +515,40 @@ begin
   finally
     Order.Free;
   end;
+end;
+
+procedure TTestPlaybackQueue.StoreModes(RepeatMode: TRepeatMode; ShuffleMode: TShuffleMode);
+begin
+  FStoredShuffle := ShuffleMode;
+  FStoredRepeat := RepeatMode;
+end;
+
+{ a start puts both modes back, while every change of a mode is stored (as
+  the main window does): all nine pairs are at work and stored afterwards }
+procedure TTestPlaybackQueue.TheModesOfTheLastSessionComeBack;
+var
+  S: TShuffleMode;
+  R: TRepeatMode;
+  M: TPlaybackManager;
+  What: string;
+begin
+  for S := Low(TShuffleMode) to High(TShuffleMode) do
+    for R := Low(TRepeatMode) to High(TRepeatMode) do
+    begin
+      What := Format('shuffle %d, repeat %d', [Ord(S), Ord(R)]);
+      M := TPlaybackManager.Create;
+      try
+        M.OnModeChange := @StoreModes;
+        StoreModes(R, S);
+        M.RestoreModes(FStoredShuffle, FStoredRepeat);
+        AssertEquals(What + ': shuffle', Ord(S), Ord(M.ShuffleMode));
+        AssertEquals(What + ': repeat', Ord(R), Ord(M.RepeatMode));
+        AssertEquals(What + ': shuffle stored', Ord(S), Ord(FStoredShuffle));
+        AssertEquals(What + ': repeat stored', Ord(R), Ord(FStoredRepeat));
+      finally
+        M.Free;
+      end;
+    end;
 end;
 
 procedure TTestPlaybackQueue.ShuffleModeCycles;

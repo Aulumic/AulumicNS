@@ -474,7 +474,7 @@ var
   LeftText: string;
 begin
   G.FillRect(0, 0, Width, Height, EffBack);
-  G.FillRect(0, 0, Width, 1, clBorder);
+  if BackRole <> crCanvas then G.FillRect(0, 0, Width, 1, clBorder);
   if FProgress >= 0 then
     G.FillRect(S(10), 0, Math.Max(0, (Width - S(20)) * Math.Min(1, FProgress)), SF(2), clAccent);
   F := UIFont(12);

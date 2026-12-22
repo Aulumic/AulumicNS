@@ -216,6 +216,8 @@ begin
   OldSel := -1;
   Keep := Default(TPlSelection);
   Again := SameText(AName, FShownPl);
+  { the search line belongs to the playlist it searched }
+  if not Again then FPl.CloseFind;
   if Again then
   begin
     Sel := FPl.SelectedEntries;
@@ -396,6 +398,7 @@ begin
       else
         It := FPlaylistMenu.Add(Names[I], @PlaylistPick, icPlaylist);
       It.Tag := FMenuPlNames.Add(Names[I]);
+      It.Radio := True;
       It.Checked := SameText(Names[I], FShownPl);
     end;
   finally
@@ -479,6 +482,7 @@ var
 begin
   It := ASub.Add('Use global preferences', AClick);
   It.Tag := VIEW_FMT_GLOBAL;
+  It.Radio := True;
   It.Checked := AOwn = '';
   ASub.AddSeparator;
   Listed := AOwn = '';
@@ -487,6 +491,7 @@ begin
     if AKind = fkHeader then F := FMT_QUICK_HEADER[I] else F := FMT_QUICK_TRACK[I];
     It := ASub.Add(FormatName(AKind, F), AClick);
     It.Tag := I;
+    It.Radio := True;
     It.Checked := AOwn = F;
     if It.Checked then Listed := True;
   end;
@@ -496,6 +501,7 @@ begin
     if OwnName = '' then OwnName := 'Custom';
     It := ASub.Add(OwnName, AClick);
     It.Tag := VIEW_FMT_KEEP;
+    It.Radio := True;
     It.Checked := True;
   end;
   ASub.AddSeparator;
@@ -545,6 +551,7 @@ begin
   Sub := FViewMenu.AddSub('Grouping', icPlaylist);
   It := Sub.Add('Use global preferences', @MnViewGroup);
   It.Tag := -1;
+  It.Radio := True;
   It.Checked := P^.GroupMode < 0;
   Sub.AddSeparator;
   for I := 0 to High(GROUPING_MODE_OPTIONS) do
@@ -556,6 +563,7 @@ begin
       It := Sub.Add(GROUPING_MODE_OPTIONS[I].DisplayName, @MnViewGroup, icAlbum);
     end;
     It.Tag := I;
+    It.Radio := True;
     It.Checked := P^.GroupMode = I;
   end;
   Sub := FViewMenu.AddSub('Album header format', icAlbum);
@@ -608,6 +616,7 @@ begin
   begin
     It := FViewMenu.Add(FPl.SortName(M), @MnSort);
     It.Tag := Ord(M);
+    It.Radio := True;
     It.Checked := FPl.SortMode = M;
     if M = psAdded then FViewMenu.AddSeparator;
   end;
@@ -937,6 +946,7 @@ begin
   AddSizeLine(FCtxMenu, True);
   It := FCtxMenu.Add('Jump to Now Playing', @JumpClick, icLocate, 'Ctrl+J');
   It.Enabled := FPlayingPath <> '';
+  FCtxMenu.Add('Search', @MnPlSearch, icSearch, 'Ctrl+Shift+F');
   FCtxMenu.AddSeparator;
   FCtxMenu.Add('Refresh', @MnRefresh, icRefresh, 'F5');
   It := FCtxMenu.Add('Remove dead items', @MnRemoveDead, icTrash);

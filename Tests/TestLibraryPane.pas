@@ -16,7 +16,7 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, fpcunit, testregistry,
-  uLibraryTypes, uLibraryManager, uSettingsManager, AuTree, AuLibraryPane, TestHelpers;
+  uLibraryTypes, uLibraryManager, uSettingsManager, AuTree, AuLibraryPane, AuLibraryTiles, TestHelpers;
 
 type
   TTestLibraryPane = class(TTestCase)
@@ -37,6 +37,7 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
+    procedure TheOrderOfTheTilesComesBackWithItsDirection;
     procedure ARebuildKeepsOpenNodesSelectionAndScrollPosition;
     procedure ANodeThatIsGoneLeavesTheFocusOnItsParent;
     procedure AMenusNodeIsFoundAgainByItsPathAfterARebuild;
@@ -76,6 +77,32 @@ begin
   AppSettings.Data := FKept;
 end;
 
+{ a start puts the stored order of the tiles back: every order, forwards and
+  backwards, and leaves the settings as they were }
+procedure TTestLibraryPane.TheOrderOfTheTilesComesBackWithItsDirection;
+var
+  I: Integer;
+  Rev: Boolean;
+  What: string;
+begin
+  Fill(3);
+  for I := 0 to Ord(High(TTileSort)) do
+    for Rev in [False, True] do
+    begin
+      What := Format('order %d, reverse %s', [I, BoolToStr(Rev, True)]);
+      FreeAndNil(FPane);
+      FPane := TLibraryPane.Create(FForm);
+      FPane.Parent := FForm;
+      AppSettings.Data.LibraryTileSort := I;
+      AppSettings.Data.LibraryTileSortRev := Rev;
+      FPane.Init(FLib);
+      AssertEquals(What + ': the order', I, Ord(FPane.Tiles.Sort));
+      AssertEquals(What + ': the direction', Rev, FPane.Tiles.Reverse);
+      AssertEquals(What + ': the order stored', I, AppSettings.Data.LibraryTileSort);
+      AssertEquals(What + ': the direction stored', Rev, AppSettings.Data.LibraryTileSortRev);
+    end;
+end;
+
 { the switch tree / tiles: one control of two parts in a wide pane, one
   button that switches to and fro in a narrow one; it always shows the view
   in use, however the view was changed }
@@ -109,11 +136,11 @@ begin
     AssertTrue('A click shows the tiles', FPane.TileMode);
     FPane.BtnTiles.Click;
     AssertFalse('the next the tree', FPane.TileMode);
-    AssertEquals('The Tab order of the top row', 'search@10 tiles@' + IntToStr(FPane.BtnTiles.Left) +
+    AssertEquals('The Tab order of the top row', 'rail@6 search@46 tiles@' + IntToStr(FPane.BtnTiles.Left) +
       ' rescan@' + IntToStr(FPane.BtnRescan.Left), FPane.TopTabOrder);
     FPane.Width := 400;
     AssertTrue('Wide again: the switch', FPane.ViewSwitch.Visible);
-    AssertEquals('The Tab order of the top row', 'search@10 view@' + IntToStr(FPane.ViewSwitch.Left) +
+    AssertEquals('The Tab order of the top row', 'rail@6 search@46 view@' + IntToStr(FPane.ViewSwitch.Left) +
       ' rescan@' + IntToStr(FPane.BtnRescan.Left), FPane.TopTabOrder);
     AssertTrue('The search box ends before the switch', FPane.Search.Left + FPane.Search.Width < FPane.ViewSwitch.Left);
   finally

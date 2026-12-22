@@ -41,6 +41,7 @@ type
     FStopAtProgress: Boolean;  // RunScan stops the scan at its first progress
     FScanThread   : TReplayGainThread;
     FLooseTracks  : Boolean;   // Group leaves the files without an album tag
+    FNoDeemph     : Boolean;   // RunScan switches the de-emphasis of marked files off
     procedure ScanProgress(Sender: TObject; const AProgress: TRGProgress);
     procedure ScanResults(Sender: TObject; AResults: TList);
     // Runs a scan of AGroups (the thread owns them) and waits for its end
@@ -68,6 +69,7 @@ type
     procedure TracksWithoutAnAlbumTagGetTheirTrackGainOnly;
     procedure AMonkeysAudioFileIsMeasuredAsItsSamples;
     procedure AVorbisFileIsMeasuredAsItsSamples;
+    procedure AFileRecordedWithPreEmphasisIsMeasuredAsItIsPlayed;
     procedure AnOpusFileIsMeasuredAsItsSamples;
     procedure AWmaFileIsMeasuredAsItsSamples;
   end;
@@ -113,6 +115,7 @@ begin
   FStopAtProgress := False;
   FScanThread    := nil;
   FLooseTracks   := False;
+  FNoDeemph      := False;
 end;
 
 procedure TTestReplayGainThread.TearDown;
@@ -152,6 +155,8 @@ begin
     Thread.OnProgress := @ScanProgress;
     Thread.OnResults  := @ScanResults;
     Thread.ThreadCount := FThreads;
+    if FNoDeemph then
+      Thread.Deemphasis := False;
     FScanThread := Thread;
     if ADetach then
       Thread.Detach;
@@ -378,6 +383,47 @@ begin
   AssertTrue('The six-channel Vorbis file is measured', A^.Status = rsTrackOnly);
   AssertEquals('The same gain of the mix', W^.TrackGain, A^.TrackGain, 1e-9);
   AssertEquals('The same peak of the mix', W^.TrackPeak, A^.TrackPeak, 1e-12);
+end;
+
+{ A file marked as recorded with pre-emphasis is measured through the
+  de-emphasis filter: a tone of 10 kHz comes out lower by the curve at that
+  frequency, in its gain and in its peak. With the switch off it is measured
+  as the plain file. }
+procedure TTestReplayGainThread.AFileRecordedWithPreEmphasisIsMeasuredAsItIsPlayed;
+const
+  CURVE_10K = -7.602;   // the de-emphasis curve at 10 kHz, dB
+var
+  Groups: TRGAlbumGroups;
+  P, M: PRGScanResult;
+  I: Integer;
+begin
+  FLooseTracks := True;
+  ForceDirectories(FDir + 'Pre');
+  WriteToneWav(FDir + 'Pre\01 - Plain.wav', 10000.0, -12.0, 3.0);
+  WriteToneWav(FDir + 'Pre\02 - Marked.wav', 10000.0, -12.0, 3.0);
+  AddWavId3Tag(FDir + 'Pre\02 - Marked.wav', ['TXXX', 'PRE_EMPHASIS'#0'1']);
+  Groups := TRGAlbumGroups.Create;
+  Groups.Add(Group(['Pre\01 - Plain.wav', 'Pre\02 - Marked.wav']));
+  RunScan(Groups);
+  P := FindResult('01 - Plain.wav');
+  M := FindResult('02 - Marked.wav');
+  AssertTrue('The plain file is measured', P^.Status = rsTrackOnly);
+  AssertTrue('The marked file is measured', M^.Status = rsTrackOnly);
+  AssertEquals('Quieter by the curve, so its gain is higher by it', -CURVE_10K, M^.TrackGain - P^.TrackGain, 0.03);
+  // (the tone begins at once, and the filter's first samples lie a little above its settled level)
+  AssertEquals('The peak lower by about the curve', CURVE_10K, 20.0 * Log10(M^.TrackPeak / P^.TrackPeak), 0.4);
+
+  for I := 0 to FResults.Count - 1 do
+    Dispose(PRGScanResult(FResults[I]));
+  FResults.Clear;
+  FNoDeemph := True;
+  Groups := TRGAlbumGroups.Create;
+  Groups.Add(Group(['Pre\01 - Plain.wav', 'Pre\02 - Marked.wav']));
+  RunScan(Groups);
+  P := FindResult('01 - Plain.wav');
+  M := FindResult('02 - Marked.wav');
+  AssertEquals('Switched off: the same gain', P^.TrackGain, M^.TrackGain, 1e-9);
+  AssertEquals('and the same peak', P^.TrackPeak, M^.TrackPeak, 1e-12);
 end;
 
 { An Opus file gets the values of a WAV file with the samples its reader

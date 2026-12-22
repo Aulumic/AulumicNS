@@ -116,14 +116,14 @@ end;
 procedure TTestTabOrder.AWindowOfAFixedSizeKeepsTheHeightItWasBuiltFor;
 var
   F: TAuForm;
-  T0: Integer;
 begin
   F := TAuForm.CreateAu(nil, 'Test', 400, 300);
   try
-    T0 := F.TitleBar.Height;
     F.HandleNeeded;
-    { what CreateAu asked for: the body and the title bar as it was then }
-    AssertEquals('the height as built', S(300) + T0, F.ClientHeight);
+    { what CreateAu asked for, at the scaling of the window: the body and the
+      title bar (one pixel of rounding when it was rescaled) }
+    AssertTrue(Format('the height as built: %d and %d', [S(300) + F.TitleBar.Height, F.ClientHeight]),
+      Abs(S(300) + F.TitleBar.Height - F.ClientHeight) <= 1);
   finally
     F.Free;
   end;

@@ -33,10 +33,14 @@ type
   { colour roles - used by controls that store a colour so that a theme switch
     re-maps them automatically }
   TAuRole = (crInherit, crBg, crPanel, crSurface, crCard, crInput, crHover, crPressed,
-    crBorder, crText, crTextDim, crTextFaint, crAccent, crSelection, crGood, crBad, crWarn);
+    crBorder, crText, crTextDim, crTextFaint, crAccent, crSelection, crGood, crBad, crWarn, crCanvas);
 
 var
   clBg: TARGB;          // content background
+  { the floating look: the parts of a window as cards on clCanvas, and lists
+    with round corners. A window made of cards asks for it when it is made }
+  CardsOn: Boolean = False;
+  clCanvas: TARGB;      // behind the panes that are cards (one step from every card)
   clPanel: TARGB;       // navigation rail / side panels
   clSurface: TARGB;     // player bar
   clCard: TARGB;        // cards, popups, menus
@@ -75,6 +79,12 @@ var
   KeyboardCues: Boolean = False;
 
 const
+  { a floating card (unscaled): its corners, how far its contents stay from
+    its edges - at least 0.3 of the radius, or a square corner of a list
+    sticks out of the round one -, and the space between two cards }
+  CARD_RADIUS = 10;
+  CARD_INSET = 4;
+  CARD_GAP = 8;
   AccentCount = 6;
   { six hue families around the colour wheel, pastel in the
     dark theme, chosen to stay apart for colour blindness.
@@ -87,6 +97,10 @@ const
   ACCENT_WINDOWS = AccentCount;
   ACCENT_CUSTOM = AccentCount + 1;
   AccentKinds = AccentCount + 2;
+  { the colour profiles: the tint of the backgrounds, lines and dim texts, each
+    with one tint for the dark and one for the light theme }
+  PROFILE_COUNT = 6;
+  ProfileNames: array[0..PROFILE_COUNT - 1] of string = ('Slate', 'Graphite', 'Ocean', 'Walnut', 'Moss', 'Plum');
 
 type
   { answers with the accent colour of Windows; False when there is none }
@@ -98,6 +112,8 @@ var
     none was picked: choosing the custom accent then takes the hue of the
     accent in use, so the colour does not jump }
   AccentHue: Integer = -1;
+  { the colour profile in use, 0 .. PROFILE_COUNT - 1 (SetTheme puts it to work) }
+  ColourProfile: Integer = 0;
   { nil: the accent colour is read from the settings of Windows }
   WindowsAccentReader: TWindowsAccentReader = nil;
 
@@ -110,6 +126,10 @@ var
   { > 0: every window uses this DPI instead of the DPI of its monitor
     (screenshot mode of the debug build renders any scaling on any screen) }
   ForcedDpi: Integer = 0;
+  { the work area every window opens in, in pixels, for looking at windows as
+    another screen shows them; 0 = the real screen }
+  ForcedWorkW: Integer = 0;
+  ForcedWorkH: Integer = 0;
 
 function S(V: Integer): Integer;
 function SF(V: Single): Single;
@@ -125,6 +145,8 @@ function WindowDpi(H: HWND): Integer;
   main window is on a monitor with another scaling than the primary one, that
   monitor's area and scaling. }
 procedure OpeningWorkArea(out AWidth, AHeight: Integer; out AScale: Single);
+{ the work area of a monitor (ForcedWorkW x ForcedWorkH when that is set) }
+function WorkAreaOf(M: TMonitor): TRect;
 { the choice OpeningWorkArea makes, from the numbers handed in }
 procedure ChooseOpeningArea(APrimaryW, APrimaryH, APrimaryDpi, AMainW, AMainH, AMainDpi: Integer;
   ACurScale: Single; out AWidth, AHeight: Integer; out AScale: Single);
@@ -139,6 +161,9 @@ var
   RowDensity: Single = 1.0;
 
 function UIFont(Size: Single = 13; Bold: Boolean = False): TGfxFont;
+{ the title of a track or an album where it stands large or as a heading: the
+  font Book has a font of its own for it }
+function UITitleFont(Size: Single; Bold: Boolean = True): TGfxFont;
 function UIFontI(Size: Single = 13): TGfxFont;
 function MonoFont(Size: Single = 12; Bold: Boolean = False): TGfxFont;
 function ToTColor(C: TARGB): TColor;
@@ -193,6 +218,8 @@ procedure ApplyTitleBar(H: HWND);
 const
   { posted to itself by a window that was shown cloaked (TAuForm, TAuPopup) }
   AUM_UNCLOAK = WM_USER + $2A1;
+  { posted to a window when the screen changed: see TAuForm.StayOnScreen }
+  AUM_STAYONSCREEN = WM_USER + $2A2;
 
 { DWM cloaking (Windows 8 and later; nothing on older systems): a cloaked
   window is not drawn by the compositor. Windows are shown cloaked and
@@ -217,7 +244,7 @@ function IfC(Cond: Boolean; A, B: TARGB): TARGB; inline;
 implementation
 
 uses
-  Math;
+  Math, MultiMon;
 
 function IfC(Cond: Boolean; A, B: TARGB): TARGB; inline;
 begin
@@ -694,6 +721,18 @@ begin
   end;
 end;
 
+function WorkAreaOf(M: TMonitor): TRect;
+var
+  MI: MultiMon.TMonitorInfo;
+begin
+  Result := M.WorkareaRect;
+  { asked anew: the LCL keeps what the screen had when it last looked, and a
+    change of the resolution or of the taskbar reaches it late or not at all }
+  MI.cbSize := SizeOf(MI);
+  if MultiMon.GetMonitorInfo(M.Handle, @MI) then Result := MI.rcWork;
+  if (ForcedWorkW > 0) and (ForcedWorkH > 0) then Result := Bounds(Result.Left, Result.Top, ForcedWorkW, ForcedWorkH);
+end;
+
 procedure OpeningWorkArea(out AWidth, AHeight: Integer; out AScale: Single);
 var
   M, P: TMonitor;
@@ -703,6 +742,11 @@ var
 begin
   PW := Screen.WorkAreaWidth;
   PH := Screen.WorkAreaHeight;
+  if (ForcedWorkW > 0) and (ForcedWorkH > 0) then
+  begin
+    PW := ForcedWorkW;
+    PH := ForcedWorkH;
+  end;
   K := UIScale;
   AWidth := PW;
   AHeight := PH;
@@ -712,7 +756,7 @@ begin
   M := Screen.MonitorFromWindow(Application.MainForm.Handle);
   P := Screen.PrimaryMonitor;
   if (M = nil) or (P = nil) then Exit;
-  R := M.WorkareaRect;
+  R := WorkAreaOf(M);
   ChooseOpeningArea(PW, PH, P.PixelsPerInch, R.Right - R.Left, R.Bottom - R.Top, M.PixelsPerInch,
     K, AWidth, AHeight, AScale);
 end;
@@ -746,6 +790,11 @@ end;
 function UIFont(Size: Single; Bold: Boolean): TGfxFont;
 begin
   Result := GetFont(Round(SF(Size * FontScale) * 2) / 2, Bold, False, False, OpticalFor(Size * FontScale));
+end;
+
+function UITitleFont(Size: Single; Bold: Boolean): TGfxFont;
+begin
+  Result := GetFont(Round(SF(Size * FontScale) * 2) / 2, Bold, False, False, OpticalFor(Size * FontScale), True);
 end;
 
 function UIFontI(Size: Single): TGfxFont;
@@ -782,6 +831,7 @@ begin
     crGood: Result := clGood;
     crBad: Result := clBad;
     crWarn: Result := clWarn;
+    crCanvas: Result := clCanvas;
   else
     Result := 0;
   end;
@@ -844,9 +894,148 @@ begin
 end;
 {$POP}
 
+type
+  TProfileTint = record
+    DarkHue, DarkC: Double;       // hue (degrees) and strength in the dark theme
+    { the light theme: near white a tint hardly shows, so the canvas and the
+      surfaces have a lightness of their own beside the hue and strength }
+    LightHue, CanvasL, CanvasC, SurfaceL, SurfaceC: Double;
+  end;
+
+const
+  { Slate is the palette as it is written below. The light canvases differ in
+    lightness too, not by hue alone }
+  PROFILE_TINTS: array[1..PROFILE_COUNT - 1] of TProfileTint = (
+    { Graphite }
+    (DarkHue: 0; DarkC: 0; LightHue: 0; CanvasL: 0.850; CanvasC: 0; SurfaceL: 0.950; SurfaceC: 0),
+    { Ocean }
+    (DarkHue: 245; DarkC: 0.036; LightHue: 240; CanvasL: 0.880; CanvasC: 0.048; SurfaceL: 0.970; SurfaceC: 0.018),
+    { Walnut }
+    (DarkHue: 58; DarkC: 0.020; LightHue: 78; CanvasL: 0.895; CanvasC: 0.045; SurfaceL: 0.972; SurfaceC: 0.026),
+    { Moss }
+    (DarkHue: 158; DarkC: 0.024; LightHue: 148; CanvasL: 0.830; CanvasC: 0.046; SurfaceL: 0.948; SurfaceC: 0.022),
+    { Plum }
+    (DarkHue: 320; DarkC: 0.030; LightHue: 325; CanvasL: 0.820; CanvasC: 0.042; SurfaceL: 0.942; SurfaceC: 0.018)
+  );
+  { the backgrounds of the light palette as it is written: a colour's place
+    between them is its place between the profile's canvas and surface }
+  LIGHT_CANVAS_L = 0.931;
+  LIGHT_SURFACE_L = 1.0;
+  TEXT_L_STEP = 0.005;
+
+{ a text of the light theme, darker by as much as it takes to stand out from
+  ABack as the text asks for }
+procedure DarkenFor(var C: TARGB; ABack: TARGB; AContrast: Double);
+var
+  K: TOkLch;
+begin
+  if ContrastOf(C, ABack) >= AContrast then Exit;
+  K := ToOkLch(C);
+  while (K.L > 0.2) and (ContrastOf(C, ABack) < AContrast) do
+  begin
+    K.L := K.L - TEXT_L_STEP;
+    C := OkLchToColour(K);
+  end;
+end;
+
+{ the backgrounds, lines and dim texts of the palette in the tint of the
+  colour profile }
+procedure TintPalette;
+var
+  P: TProfileTint;
+
+  procedure Dark(var C: TARGB; AStrength: Double);
+  var
+    K: TOkLch;
+  begin
+    K := ToOkLch(C);
+    K.H := P.DarkHue;
+    K.C := P.DarkC * AStrength;
+    C := OkLchToColour(K);
+  end;
+
+  procedure Light(var C: TARGB);
+  var
+    K: TOkLch;
+    T: Double;
+  begin
+    K := ToOkLch(C);
+    { 0 at the surface, 1 at the canvas, more for lines and pressed parts }
+    T := (LIGHT_SURFACE_L - K.L) / (LIGHT_SURFACE_L - LIGHT_CANVAS_L);
+    K.H := P.LightHue;
+    if T <= 1 then
+    begin
+      K.L := P.SurfaceL + (P.CanvasL - P.SurfaceL) * T;
+      K.C := P.SurfaceC + (P.CanvasC - P.SurfaceC) * T;
+    end
+    else
+    begin
+      K.L := K.L * P.CanvasL / LIGHT_CANVAS_L;
+      K.C := P.CanvasC;
+    end;
+    C := OkLchToColour(K);
+  end;
+
+  procedure LightText(var C: TARGB);
+  var
+    K: TOkLch;
+  begin
+    K := ToOkLch(C);
+    K.H := P.LightHue;
+    K.C := P.CanvasC * 0.6;
+    C := OkLchToColour(K);
+  end;
+
+begin
+  if (ColourProfile < 1) or (ColourProfile >= PROFILE_COUNT) then Exit;
+  P := PROFILE_TINTS[ColourProfile];
+  if ThemeIsDark then
+  begin
+    Dark(clCanvas, 1.0);
+    Dark(clBg, 0.8);
+    Dark(clPanel, 0.9);
+    Dark(clSurface, 0.8);
+    Dark(clCard, 1.0);
+    Dark(clInput, 1.0);
+    Dark(clInputLine, 1.0);
+    Dark(clInputLineHi, 1.0);
+    Dark(clHover, 1.1);
+    Dark(clPressed, 1.2);
+    Dark(clBorder, 1.1);
+    Dark(clBorderHi, 1.1);
+    Dark(clThumb, 1.1);
+    Dark(clThumbHi, 1.1);
+    Dark(clTextDim, 0.7);
+    Dark(clTextFaint, 0.7);
+    Exit;
+  end;
+  Light(clCanvas);
+  Light(clBg);
+  Light(clPanel);
+  Light(clSurface);
+  Light(clCard);
+  Light(clInput);
+  Light(clInputLine);
+  Light(clInputLineHi);
+  Light(clHover);
+  Light(clPressed);
+  Light(clBorder);
+  Light(clBorderHi);
+  Light(clThumb);
+  Light(clThumbHi);
+  LightText(clTextDim);
+  LightText(clTextFaint);
+  DarkenFor(clTextDim, clCanvas, 4.6);
+  DarkenFor(clTextFaint, clSurface, ContrastOf($FF969DA8, $FFFFFFFF));
+  DarkenFor(clGood, clSurface, 4.4);
+  DarkenFor(clBad, clSurface, 4.4);
+  DarkenFor(clWarn, clSurface, 4.0);
+end;
+
 procedure SetDarkPalette;
 begin
   clBg := DARK_BG;
+  clCanvas := $FF0B0D10;
   clPanel := $FF15171C;
   clSurface := $FF181B21;
   clCard := $FF1E2229;
@@ -871,6 +1060,7 @@ end;
 procedure SetLightPalette;
 begin
   clBg := LIGHT_BG;
+  clCanvas := $FFE6E8EC;
   clPanel := $FFF2F3F5;
   clSurface := $FFFFFFFF;
   clCard := $FFFFFFFF;
@@ -914,6 +1104,7 @@ begin
   if ThemeIsDark then
   begin
     SetDarkPalette;
+    TintPalette;
     A := AccentColourOf(AAccent, True);
     clAccent := A;
     clAccentHi := Blend(A, $FFFFFFFF, 0.14);
@@ -926,11 +1117,15 @@ begin
   else
   begin
     SetLightPalette;
+    TintPalette;
     A := AccentColourOf(AAccent, False);
     clAccent := A;
     clAccentHi := Blend(A, $FF000000, 0.10);
     clAccentLo := Blend(A, $FF000000, 0.22);
     clAccentText := A;
+    { on the tinted backgrounds (clBg is the darkest that holds texts in this
+      colour) as clear as the accent is on white }
+    if ColourProfile > 0 then DarkenFor(clAccentText, clBg, Math.Min(4.5, ContrastOf(A, $FFFFFFFF)));
     clSelection := Blend(clBg, A, 0.16);
     clSelectionDim := Blend(clBg, clText, 0.08);
     clTextSelection := TextSelectionFor(clInput, A, clText);

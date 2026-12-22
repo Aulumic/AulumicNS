@@ -408,12 +408,12 @@ end;
 
 function TAuToneSlider.TrackTop: Single;
 begin
-  Result := S(14);
+  Result := S(12);
 end;
 
 function TAuToneSlider.TrackBottom: Single;
 begin
-  Result := Height - S(14);
+  Result := Height - S(12);
 end;
 
 function TAuToneSlider.YOf(V: Integer): Single;
@@ -441,40 +441,34 @@ begin
   if Abs(Raw) < 4 then Result := 0 else Result := OnGrid(Raw);
 end;
 
+{ as the program's other sliders: a thin track, filled from 0 dB to the value,
+  and a plain round knob; one line across marks 0 dB }
 procedure TAuToneSlider.DoPaint(G: TGfx);
 var
-  CX, Y0, YV, T, B: Single;
-  Fill, Track, Thumb: TARGB;
-  I: Integer;
+  CX, Y0, YV, R: Single;
+  Fill, Knob: TARGB;
 begin
   G.FillRect(0, 0, Width, Height, EffBack);
   CX := Width / 2;
-  T := TrackTop;
-  B := TrackBottom;
   Y0 := YOf(0);
   YV := YOf(FValue);
   if Enabled then
   begin
-    Track := Blend(EffBack, clText, 0.16);
     Fill := clAccent;
-    Thumb := clAccent;
+    Knob := clText;
   end
   else
   begin
-    Track := Blend(EffBack, clText, 0.08);
     Fill := Blend(EffBack, clText, 0.25);
-    Thumb := Blend(EffBack, clText, 0.3);
+    Knob := Blend(EffBack, clText, 0.35);
   end;
-  { scale: a tick every 2 dB, longer at 0 dB }
-  for I := -5 to 5 do
-    if I = 0 then G.FillRect(CX - S(16), YOf(0) - SF(0.5), S(32), SF(1), Blend(EffBack, clText, 0.45))
-    else G.FillRect(CX - S(10), YOf(I * 20) - SF(0.5), S(6), SF(1), Blend(EffBack, clText, 0.22));
-  G.FillRound(CX - S(3), T, S(6), B - T, S(3), Track);
-  if YV < Y0 then G.FillRound(CX - S(3), YV, S(6), Y0 - YV, S(3), Fill)
-  else if YV > Y0 then G.FillRound(CX - S(3), Y0, S(6), YV - Y0, S(3), Fill);
-  G.FillCircle(CX, YV, S(10), Thumb);
-  G.FillCircle(CX, YV, S(4), clOnAccent);
-  if ShowFocus then G.StrokeRound(CX - S(16), YV - S(16), S(32), S(32), S(16), SF(1.6), clAccent);
+  G.FillRect(CX - S(12), Y0 - SF(0.5), S(24), SF(1), Blend(EffBack, clText, 0.3));
+  G.FillRound(CX - S(2), TrackTop, S(4), TrackBottom - TrackTop, S(2), Blend(EffBack, clText, IfThen(Enabled, 0.18, 0.09)));
+  if YV <> Y0 then G.FillRound(CX - S(2), Math.Min(YV, Y0), S(4), Abs(Y0 - YV), S(2), Fill);
+  if Enabled and (FHover or FDragging) then R := SF(8.5) else R := SF(7.5);
+  if ShowFocus then G.FillCircle(CX, YV, R + S(4), WithAlpha(clAccent, $60))
+  else G.FillCircle(CX, YV, R + S(2), EffBack);       // the knob stands clear of its track
+  G.FillCircle(CX, YV, R, Knob);
 end;
 
 procedure TAuToneSlider.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -1072,14 +1066,14 @@ const
   BandNames: array[0..TONE_BANDS - 1] of string = ('Bass', 'Low mid', 'Mid', 'High mid', 'Treble');
   ColW = 128;                           // a band's column
   FW = 2 * 16 + TONE_BANDS * ColW;
-  FH = 566;
-  ModeY = 14;                           // Off / Tone control / Equalizer and the device
+  FH = 524;                             // with the title bar 558: fits 1920 x 1080 at 175 % (569)
+  ModeY = 12;                           // Off / Tone control / Equalizer and the device
   ModeW = 312;
-  TopY = 58;                            // the preset (the profile and the preamp)
-  CurveY = 104;
-  CurveH = 140;
-  NoteY = CurveY + CurveH + 6;          // the headroom line
-  BandsY = NoteY + 26;                  // the band names; all below follows
+  TopY = 54;                            // the preset (the profile and the preamp)
+  CurveY = 98;
+  CurveH = 126;
+  NoteY = CurveY + CurveH + 5;          // the headroom line
+  BandsY = NoteY + 24;                  // the band names; all below follows
   PresetW = 250;                        // the preset button
   { the equalizer's top line: the profile, its crossfeed, its preamp }
   EqProfileW = PresetW;
@@ -1093,9 +1087,13 @@ const
     scroll), the columns and the line under it }
   EqHeadY = BandsY;
   EqTableY = EqHeadY + 22;
-  EqRowH = 34;
+  EqRowH = 32;
   EqRowsShown = 6;
-  EqBottomY = EqTableY + EqRowsShown * EqRowH + 12;
+  EqBottomY = EqTableY + EqRowsShown * EqRowH + 11;
+  { a band's slider and its value under it }
+  SliderY = BandsY + 88;
+  SliderH = 142;
+  ValueY = SliderY + SliderH + 1;
   EqNumW = 20;                          // the number in front of a row
   EqColX: array[0..5] of Integer = (28, 58, 226, 364, 476, 576);
   EqColW: array[0..5] of Integer = (24, 162, 132, 106, 94, 30);
@@ -1185,9 +1183,9 @@ begin
     end;
     FSliders[B] := TAuToneSlider.Create(Self);
     FSliders[B].Parent := Body;
-    FSliders[B].SetBounds(S(X + (ColW - 60) div 2), S(BandsY + 92), S(60), S(190));
+    FSliders[B].SetBounds(S(X + (ColW - 60) div 2), S(SliderY), S(60), S(SliderH));
     FSliders[B].OnChange := @Changed;
-    FValues[B] := AddLabel(Self, '0.0 dB', X, BandsY + 286, ColW, False);
+    FValues[B] := AddLabel(Self, '0.0 dB', X, ValueY, ColW, False);
     FValues[B].HAlign := 1;
   end;
   BuildEqView;

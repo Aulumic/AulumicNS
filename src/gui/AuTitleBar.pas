@@ -281,6 +281,8 @@ begin
       end
       else if Bar <> nil then
         Bar.SetDown(tbNone);
+    WM_DISPLAYCHANGE: PostMessage(Wnd, AUM_STAYONSCREEN, 0, 0);
+    WM_SETTINGCHANGE: if WP = SPI_SETWORKAREA then PostMessage(Wnd, AUM_STAYONSCREEN, 0, 0);
     WM_NCACTIVATE:
       if Bar <> nil then Bar.FormActive := WP <> 0;
     WM_SIZE:

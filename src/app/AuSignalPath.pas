@@ -512,6 +512,17 @@ begin
     if AInfo.DownmixDB <= -0.005 then S2 := S2 + '  ·  ' + GainText(AInfo.DownmixDB) + ' so it cannot clip';
     P.AddStage(icSliders, 'Downmix', S2, stModified);
   end;
+  { a recording made with pre-emphasis: the filter that undoes it, or why it
+    is not at work (switched off, or the mark came after the track started) }
+  if AInfo.Deemphasis then
+    P.AddStage(icSliders, 'De-emphasis', 'The CD''s pre-emphasis undone  ·  50/15 µs', stModified)
+  else if AInfo.PreEmphasisMarked and not AInfo.IsDsd then
+  begin
+    if AppSettings.Data.Audio.Deemphasis then
+      P.AddStage(icSliders, 'De-emphasis', 'Marked, not applied yet  ·  from the next play', stTransparent)
+    else
+      P.AddStage(icSliders, 'De-emphasis', 'Marked, not applied  ·  switched off (Preferences > Output)', stTransparent);
+  end;
   { ReplayGain (RGFactor also holds the preamp: shown as a
     stage of its own, the ReplayGain stage shows the rest) }
   RgDb := 0;
@@ -620,6 +631,7 @@ begin
   { bit depth: dither when the signal is processed, padding is lossless }
   PcmWork := (not DsdOut) and (not AInfo.PcmToDsd) and not AInfo.BitPerfect;
   if PcmWork and (AInfo.Resampled or AInfo.ToneActive or AInfo.EqActive or AInfo.DsdToPcm or (AInfo.DownmixFrom > 0) or
+    AInfo.Deemphasis or
     ((not AInfo.VolumeDisabled) and ((AInfo.Volume < 1000) or (Abs(RgDb + AInfo.PreampDB) >= 0.005)))) then
     P.AddStage(icSliders, 'Dither', Format('TPDF to %d bit', [AInfo.OutValidBits]), stModified)
   else if AInfo.PcmToDsd then

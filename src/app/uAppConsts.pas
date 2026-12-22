@@ -51,6 +51,9 @@ const
   TAG_RG_PREFIX               = 'REPLAYGAIN';
   { the work of a track: the field's name in a Vorbis comment, the description of its TXXX frame in an ID3 tag }
   TAG_WORK                    = 'WORK';
+  { the mark of a recording made with pre-emphasis, and its other spelling }
+  TAG_PRE_EMPHASIS            = 'PRE_EMPHASIS';
+  TAG_PRE_EMPHASIS_ALT        = 'PRE-EMPHASIS';
   TAG_R128_PREFIX             = 'R128';
   TAG_RG_TRACK_GAIN           = 'REPLAYGAIN_TRACK_GAIN';
   TAG_RG_ALBUM_GAIN           = 'REPLAYGAIN_ALBUM_GAIN';
@@ -138,7 +141,8 @@ const
   // UI Metrics and Dimensions
   MIN_FORM_WIDTH              = 600;
   MIN_FORM_HEIGHT             = 400;
-  MIN_LPANEL_WIDTH            = 180;
+  MIN_LPANEL_WIDTH            = 240;    // the library pane, also while it is open beside the rail
+  MAX_LPANEL_WIDTH            = 900;
   MIN_RPANEL_WIDTH            = 400;
 
   DEFAULT_FORM_WIDTH          = MIN_FORM_WIDTH;

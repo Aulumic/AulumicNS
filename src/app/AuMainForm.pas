@@ -43,7 +43,7 @@ interface
 uses
   Windows, Classes, SysUtils, Math, Controls, Forms, ExtCtrls, LCLType, LMessages, Dialogs,
   AuGfx, AuAnim, AuTheme, AuIcons, AuControls, AuMenus, AuForms, AuExtra, AuTree, AuGroupList,
-  AuAppIcon, AuTitleBar, AuSingle, AuSettings, AuBanner, AuTransport, AuLibraryPane, AuLibraryTiles, AuLibraryCheck, AuTileGrid, AuPlaylistPane,
+  AuAppIcon, AuTitleBar, AuSingle, AuSettings, AuBanner, AuLayoutPicker, AuTransport, AuLibraryPane, AuLibraryRail, AuLibraryTiles, AuLibraryCheck, AuTileGrid, AuPlaylistPane,
   AuToneForm, AuVolumePopup, AuNowView, AuRemoteLink, AuRemoteLists, AuLog, AuDialogs, AuPrefs, AuPlaylistManager, AuPlaylistEditor, uPlaylistFormat,
   ALAudioTypes, ALMetadata, uAppConsts, uAppStrings, uSettingsManager, uPlaybackManager,
   uAudioUtils, uMetaUtils, uOSUtils, uLibraryTypes, uLibraryManager, uUserStatsManager,
@@ -87,9 +87,16 @@ type
   private
     FBanner: TNowPlayingBanner;
     FTopSplit, FMainSplit: TAuSplitter;
+    FLayoutNow: Integer;        // the layout the window has (LAYOUT_*; -1 = none yet)
     FLibWanted: Integer;              // the library pane's width as the user set it (unscaled)
     FMid: TAuPanel;
     FLib: TLibraryPane;
+    { the library as a rail (AuMainForm_rail.inc): the strip of icons, the
+      right edge of the library while it lies over the playlist, and how far
+      it still has to slide (1 .. 0) }
+    FRail: TLibraryRail;
+    FRailEdge: TAuSplitter;
+    FRailAnim: TAuAnim;
     FPl: TPlaylistPane;
     FTransport: TTransportBar;
     { the seek bar's waveform: the shapes of the playing and the following
@@ -102,6 +109,7 @@ type
     FToast: TAuToast;
     FMainMenu, FPlaylistMenu, FViewMenu, FDeviceMenu, FRateMenu, FArtistMenu, FThemeMenu: TAuMenu;
     FMeterMenu: TAuMenu;              // Main menu > View > Meter
+    FLayoutMenu, FFontMenu: TAuMenu;  // Main menu > View > Layout, Font
     FShuffleMenu, FRepeatMenu, FMainViewMenu: TAuMenu;   // sub menus of the main menu (ticked in MainMenuPopup)
     FCtxMenu: TAuMenu;           // the last context menu (kept until its item ran)
     FIconBig, FIconSmall: HICON;
@@ -323,6 +331,8 @@ type
     procedure UiBenchTimer(Sender: TObject);
     procedure ShotTick(Sender: TObject);
     function ShotDialog(AIndex: Integer; out AName: string): TAuForm;
+    { --test-windows=<report> with --shots: what opening each window leaves }
+    procedure WindowLeakTest(const AReport: string);
     procedure ViewTestTick(Sender: TObject);
     procedure CaptureWindow(const AName: string);
     {$ENDIF}
@@ -647,6 +657,26 @@ type
     procedure TopSplitMoved(Sender: TObject);
     procedure MainSplitMoved(Sender: TObject);
     procedure MidResize(Sender: TObject);
+    procedure ApplyCards;
+    procedure ApplyLayout;
+    procedure FitCoverColumn;
+    procedure ApplyRail;
+    procedure UpdateRailItems;
+    procedure SetLibraryRail(AOn: Boolean);
+    procedure MnLibraryRail(Sender: TObject);
+    procedure LibRailClick(Sender: TObject);
+    procedure RailPick(Sender: TObject; AItem: Integer);
+    procedure OpenRail(AItem: Integer);
+    procedure CloseRail;
+    procedure FitRailLibrary;
+    procedure LibResized(Sender: TObject);
+    procedure RailStep(Sender: TObject; ADone: Boolean);
+    function RailItemNow: Integer;
+    procedure UserInput(Sender: TObject; Msg: Cardinal);
+    function RailKey(Key: Word; Shift: TShiftState): Boolean;
+    {$IFDEF DEBUG}
+    procedure RailTestTick(Sender: TObject);
+    {$ENDIF}
     // the size of what a pane shows, in steps (ADelta 0: the standard size):
     // the library's text - in tile view the tiles -, the playlist's text
     procedure StepLibSize(ADelta: Integer);
@@ -690,6 +720,7 @@ type
     procedure MnAddFiles(Sender: TObject);
     procedure MnAddFolder(Sender: TObject);
     procedure MnSearch(Sender: TObject);
+    procedure MnPlSearch(Sender: TObject);
     procedure MnRefresh(Sender: TObject);
     procedure MnRescan(Sender: TObject);
     procedure MnPlaylistManager(Sender: TObject);
@@ -731,6 +762,9 @@ type
     procedure MnViewTiles(Sender: TObject);
     procedure LibTileMode(Sender: TObject);
     procedure MnViewMeter(Sender: TObject);
+    procedure MnLayout(Sender: TObject);
+    procedure MnFont(Sender: TObject);
+    procedure AddLayoutMenu(AMenu: TAuMenu);
     procedure ApplyMeterKind;
     procedure UpdateSpectrum(AHave: Boolean; ATap: LongInt; AElapsedMs: Double; ABanner: Boolean; AFull: TAuSpectrumBars);
     procedure ShowDemoSpectrum(ABars: TAuSpectrumBars; T: Double);
@@ -750,6 +784,10 @@ type
     procedure MnLibAccordion(Sender: TObject);
     procedure MainMenuPopup(Sender: TObject);
   protected
+    procedure Resize; override;
+    function DoAlignChildControls(TheAlign: TAlign; AControl: TControl;
+      AControlList: TFPList; var ARect: TRect): Boolean; override;
+    function FormBack: TARGB; override;
     procedure CreateWnd; override;
     procedure WndProc(var Message: TLMessage); override;
     procedure NowOnScreen; override;
@@ -884,10 +922,12 @@ end;
 {$I AuMainForm_playback.inc}
 {$I AuMainForm_files.inc}
 {$I AuMainForm_library.inc}
+{$I AuMainForm_rail.inc}
 {$I AuMainForm_playlist.inc}
 {$I AuMainForm_dialogs.inc}
 {$I AuMainForm_nowview.inc}
 {$I AuMainForm_remote.inc}
+{$I AuMainForm_leaktest.inc}
 
 { ---- creation ---- }
 
@@ -1002,6 +1042,7 @@ begin
     PrefsDemoDevices := True;
     FShotTimer := TAuTimer.Create(Self);
     FShotTimer.Interval := 700;
+    if ForcedWorkW > 0 then FShotTimer.Interval := 200;      // (many runs, for their sizes)
     FShotTimer.OnTimer := @ShotTick;
     if FDebugScan then FLib.Init(FLibrary) else FLib.FillDemo;
     { with a library the playlist is filled from it (ShotTick) }
@@ -1027,6 +1068,17 @@ begin
       FLib.FillDemo;
       FPl.FillDemo;
       Application.QueueAsyncCall(@TouchProbeAsync, 0);
+    end;
+    if Application.HasOption('test-rail') then
+    begin
+      FViewTestFile := Application.GetOptionValue('test-rail');
+      FLib.FillDemo;
+      FPl.FillDemo;
+      FViewTestLog := TStringList.Create;
+      FViewTestTimer := TAuTimer.Create(Self);
+      FViewTestTimer.Interval := 400;
+      FViewTestTimer.OnTimer := @RailTestTick;
+      FViewTestTimer.Enabled := True;
     end;
     if Application.HasOption('test-views') then
     begin
@@ -1317,6 +1369,7 @@ var
   P: TPlaybackManager;
 begin
   FShuttingDown := True;
+  Application.RemoveOnUserInputHandler(@UserInput);
   FolderPickerWake := nil;
   { the waveform's reader: nothing more is read, and the seek bar lets go
     of the shape before it is freed }
@@ -1468,10 +1521,15 @@ end;
 procedure TMainForm.BuildUI;
 var
   Dat: TAppSettingsData;
+  AreaW, AreaH: Integer;
+  AreaScale: Single;
 begin
   Dat := AppSettings.Data;
-  Constraints.MinWidth := Math.Min(S(860), Screen.WorkAreaWidth);
-  Constraints.MinHeight := Math.Min(S(560), Screen.WorkAreaHeight);
+  { at most the screen: 1920 x 1080 at 175 % leaves 569 lines, and Windows
+    adds the height of a caption and frame to what the LCL asks for }
+  OpeningWorkArea(AreaW, AreaH, AreaScale);
+  Constraints.MinWidth := Math.Min(S(860), AreaW);
+  Constraints.MinHeight := Math.Min(S(560), AreaH - S(60));
 
   { bottom: status line (lowest), transport above it }
   FStatus := TStatusStrip.Create(Self);
@@ -1544,7 +1602,7 @@ begin
   FLib := TLibraryPane.Create(Self);
   FLib.Parent := FMid;
   FLib.Align := alLeft;
-  FLibWanted := EnsureRange(Dat.LeftPanelWidth, MIN_LPANEL_WIDTH, 900);
+  FLibWanted := EnsureRange(Dat.LeftPanelWidth, MIN_LPANEL_WIDTH, MAX_LPANEL_WIDTH);
   FLib.Width := S(FLibWanted);
   FLib.Tree.TextSize := PaneTextPx(Dat.LibraryFontSize);
   FLib.Tree.Accordion := Dat.AccordionEnabled;
@@ -1561,9 +1619,21 @@ begin
   FMainSplit.Left := FLib.Left + FLib.Width + 1;
   FMainSplit.Target := FLib;
   FMainSplit.MinSize := S(MIN_LPANEL_WIDTH);
-  FMainSplit.MaxSize := S(900);
+  FMainSplit.MaxSize := S(MAX_LPANEL_WIDTH);
   FMainSplit.BackRole := crBg;
   FMainSplit.OnMoved := @MainSplitMoved;
+  FLib.BtnRail.OnClick := @LibRailClick;
+  FRail := TLibraryRail.Create(Self);
+  FRail.Parent := FMid;
+  FRail.Align := alLeft;
+  FRail.Visible := False;
+  FRail.OnPick := @RailPick;
+  FRailEdge := TAuSplitter.Create(Self);
+  FRailEdge.Parent := FMid;
+  FRailEdge.Visible := False;
+  FRailEdge.Target := FLib;
+  FRailEdge.OnMoved := @MainSplitMoved;
+  FLib.OnResize := @LibResized;
   FMid.OnResize := @MidResize;
   FPl := TPlaylistPane.Create(Self);
   FPl.List.StickyHeaders := Dat.StickyHeaders;
@@ -1588,11 +1658,15 @@ begin
   FToast.Parent := FMid;
   FToast.BottomOffset := S(16);
 
-  { tab order of the areas }
-  FMid.TabOrder := 0;
-  FTransport.TabOrder := 1;
-  FLib.TabOrder := 0;
-  FPl.TabOrder := 1;
+  FRail.TabOrder := 0;
+  FLib.TabOrder := 1;
+  FPl.TabOrder := 2;
+
+  FLayoutNow := -1;
+  if Dat.LibraryRail then ApplyRail;
+  ApplyLayout;
+  ApplyCards;
+  Application.AddOnUserInputHandler(@UserInput);
 
   FUiTimer := TAuTimer.Create(Self);
   FUiTimer.Interval := UI_TIMER_IDLE_INTERVAL_MS;
@@ -1628,8 +1702,8 @@ begin
   FRepeatMenu.Add('All', @MnRepeatMode, icNone, '', Ord(rmAll));
   FRepeatMenu.Add('One track', @MnRepeatMode, icNone, '', Ord(rmOne));
   M.AddSeparator;
+  { one EQ entry: its sub menu ends with the window (as the EQ button's arrow) }
   FSoundMenu := M.AddSub('EQ', icEqualizer);
-  M.Add('EQ...', @ToneClick, icSliders, 'Ctrl+T');
   M.Add('Jump to Now Playing', @JumpClick, icLocate, 'Ctrl+J');
   { what the Now Playing banner opens with a click, for the keyboard }
   FNowMenu := FMainMenu.AddSub('Now playing', icNote);
@@ -1645,6 +1719,8 @@ begin
   M.AddSeparator;
   M.Add('Library folders...', @MnLibraryFolders, icFolderPlus);
   M := FMainMenu.AddSub('Playlist', icPlaylist);
+  M.Add('Search', @MnPlSearch, icSearch, 'Ctrl+Shift+F');
+  M.AddSeparator;
   M.Add('New playlist...', @MnNewPlaylist, icPlus);
   M.Add('Playlist Manager...', @MnPlaylistManager, icEdit, 'Alt+P');
   M.AddSeparator;
@@ -1671,6 +1747,8 @@ begin
     It := Sub.Add(AccentKindName(I), @MnAccent, icNone, '', I);
     It.Tag := I;
   end;
+  FLayoutMenu := M.AddSub('Layout', icSidebar);      // (these two are filled in MainMenuPopup)
+  FFontMenu := M.AddSub('Font', icFont);
   M.AddSeparator;
   M.Add('Compact rows', @MnViewCompact);
   Sub := M.AddSub('Meter', icNone);
@@ -1682,6 +1760,7 @@ begin
   M.Add('Keep album headers in view', @MnPlSticky);
   M.Add('Cursor follows playback', @MnViewCursorFollows);
   M.Add('Library as tiles', @MnViewTiles, icNone, 'Ctrl+G');
+  M.Add('Library as a rail', @MnLibraryRail, icNone, 'Ctrl+B');
   M.AddSeparator;
   M.Add('Full screen', @MnFullScreen, icFit, 'F11');
   M.Add('Mini player', @MnMiniPlayer, icMiniPlayer, 'F12');
@@ -1716,7 +1795,12 @@ procedure TMainForm.MainMenuPopup(Sender: TObject);
 var
   I: Integer;
 begin
-  { tick the current theme and accent }
+  { the current theme and accent, shuffle and repeat mode and meter: one of
+    a group each (a dot) }
+  for I := 0 to FThemeMenu.Count - 1 do FThemeMenu.Item(I).Radio := True;
+  for I := 0 to FShuffleMenu.Count - 1 do FShuffleMenu.Item(I).Radio := True;
+  for I := 0 to FRepeatMenu.Count - 1 do FRepeatMenu.Item(I).Radio := True;
+  for I := 0 to FMeterMenu.Count - 1 do FMeterMenu.Item(I).Radio := True;
   FThemeMenu.Item(0).Checked := ThemeMode = tmDark;
   FThemeMenu.Item(1).Checked := ThemeMode = tmLight;
   FThemeMenu.Item(2).Checked := ThemeMode = tmSystem;
@@ -1726,18 +1810,21 @@ begin
     FShuffleMenu.Item(I).Checked := (FPlayback <> nil) and (Ord(FPlayback.ShuffleMode) = FShuffleMenu.Item(I).Tag);
   for I := 0 to FRepeatMenu.Count - 1 do
     FRepeatMenu.Item(I).Checked := (FPlayback <> nil) and (Ord(FPlayback.RepeatMode) = FRepeatMenu.Item(I).Tag);
-  { the switches of the View menu (after the Theme sub menu and a separator) }
-  FMainViewMenu.Item(2).Checked := AppSettings.Data.CompactRows;
+  { the switches of the View menu (after the sub menus Theme, Layout and Font and a separator) }
+  FMainViewMenu.Item(4).Checked := AppSettings.Data.CompactRows;
   FMeterMenu.Item(0).Checked := not AppSettings.Data.ShowPeakmeter;
   FMeterMenu.Item(1).Checked := AppSettings.Data.ShowPeakmeter and not AppSettings.Data.MeterSpectrum;
   FMeterMenu.Item(2).Checked := AppSettings.Data.ShowPeakmeter and AppSettings.Data.MeterSpectrum;
   FMeterMenu.Item(2).Caption := SpectrumMenuCaption(FBanner.SpectrumSqueezed);
-  FMainViewMenu.Item(4).Checked := AppSettings.Data.WaveformSeekBar;
-  FMainViewMenu.Item(5).Checked := AppSettings.Data.StickyHeaders;
-  FMainViewMenu.Item(6).Checked := AppSettings.Data.CursorFollowsPlayback;
-  FMainViewMenu.Item(7).Checked := FLib.TileMode;
+  FMainViewMenu.Item(6).Checked := AppSettings.Data.WaveformSeekBar;
+  FMainViewMenu.Item(7).Checked := AppSettings.Data.StickyHeaders;
+  FMainViewMenu.Item(8).Checked := AppSettings.Data.CursorFollowsPlayback;
+  FMainViewMenu.Item(9).Checked := FLib.TileMode;
+  FMainViewMenu.Item(10).Checked := AppSettings.Data.LibraryRail;
+  FillLayoutMenu(FLayoutMenu, AppSettings.Data.WindowLayout, ClientWidth, AppSettings.Data.LibraryRail, @MnLayout);
+  FillFontMenu(FFontMenu, AppSettings.Data.UIFont, @MnFont);
   { what plays, with the profiles there are now }
-  FillSoundMenu(FSoundMenu, False);
+  FillSoundMenu(FSoundMenu, True);
 end;
 
 { the mode of the item's Tag: the playback manager only steps through its
@@ -1779,6 +1866,23 @@ begin
   ApplyMeterKind;
 end;
 
+{ the layout of the item's Tag }
+procedure TMainForm.MnLayout(Sender: TObject);
+begin
+  if AppSettings.Data.WindowLayout = TAuMenuItem(Sender).Tag then Exit;
+  AppSettings.Data.WindowLayout := TAuMenuItem(Sender).Tag;
+  ApplyLayout;
+  ApplyCards;
+end;
+
+{ the font of the item's Tag, in all windows }
+procedure TMainForm.MnFont(Sender: TObject);
+begin
+  if TAuMenuItem(Sender).Checked then Exit;
+  AppSettings.Data.UIFont := TAuMenuItem(Sender).Tag;
+  SetUIFont(AppSettings.Data.UIFont);
+end;
+
 { the meter the settings ask for, in the banner and the full screen view }
 procedure TMainForm.ApplyMeterKind;
 begin
@@ -1802,7 +1906,8 @@ end;
 procedure TMainForm.MnViewTiles(Sender: TObject);
 begin
   FLib.SetTileMode(not FLib.TileMode, True);
-  FLib.FocusList;
+  if AppSettings.Data.LibraryRail then OpenRail(RailItemNow)
+  else FLib.FocusList;
 end;
 
 { the tree and the tiles each have a width of the library pane: the tiles
@@ -1815,8 +1920,10 @@ begin
   end
   else if AppSettings.Data.LeftPanelWidth > 0 then
     FLibWanted := AppSettings.Data.LeftPanelWidth;
-  FLibWanted := EnsureRange(FLibWanted, MIN_LPANEL_WIDTH, 900);
+  FLibWanted := EnsureRange(FLibWanted, MIN_LPANEL_WIDTH, MAX_LPANEL_WIDTH);
   MidResize(nil);
+  UpdateRailItems;
+  if (FRail.OpenItem <> RAIL_NONE) and (FRail.OpenItem <> RAIL_SEARCH) then FRail.OpenItem := RailItemNow;
 end;
 
 procedure TMainForm.MnViewCursorFollows(Sender: TObject);
@@ -1891,7 +1998,7 @@ begin
     AppSettings.Data.ToneWinLeft := PlaceToStore(FTone.Left);
     AppSettings.Data.ToneWinTop := PlaceToStore(FTone.Top);
   end;
-  AppSettings.Data.TopPanelHeight := Round(FBanner.Height / UIScale);
+  if not FBanner.Column then AppSettings.Data.TopPanelHeight := Round(FBanner.Height / UIScale);
   AppSettings.Data.LibraryFontSize := EnsureRange(Round(FLib.Tree.TextSize) - 2, FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   AppSettings.Data.PlayListFontSize := EnsureRange(Round(FPl.List.TextSize) - 2, FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   { the remote control: a new code, a device let in or removed }
@@ -2393,8 +2500,10 @@ end;
 
 procedure TMainForm.TitleBack(Sender: TObject; G: TGfx);
 begin
-  { the title bar continues the top colour of the banner }
-  if FBanner <> nil then G.FillRect(0, 0, TitleBar.Width, TitleBar.Height, FBanner.TopColor)
+  { the title bar continues the top colour of the banner, or the canvas
+    around the cards }
+  if AppSettings.Data.FloatingCards then G.FillRect(0, 0, TitleBar.Width, TitleBar.Height, clCanvas)
+  else if (FBanner <> nil) and not FBanner.Column then G.FillRect(0, 0, TitleBar.Width, TitleBar.Height, FBanner.TopColor)
   else G.FillRect(0, 0, TitleBar.Width, TitleBar.Height, clPanel);
 end;
 
@@ -2514,7 +2623,8 @@ end;
 
 procedure TMainForm.TopSplitMoved(Sender: TObject);
 begin
-  AppSettings.Data.TopPanelHeight := Round(FBanner.Height / UIScale);
+  if FBanner.Column then AppSettings.Data.CoverColumnWidth := Round(FBanner.Width / UIScale)
+  else AppSettings.Data.TopPanelHeight := Round(FBanner.Height / UIScale);
 end;
 
 procedure TMainForm.MainSplitMoved(Sender: TObject);
@@ -2536,10 +2646,17 @@ procedure TMainForm.MidResize(Sender: TObject);
 var
   MaxW, W: Integer;
 begin
-  if (FLib = nil) or (FMainSplit = nil) or (WindowState = wsMinimized) or
+  if (FLib = nil) or (FMainSplit = nil) or (FPl = nil) or (WindowState = wsMinimized) or
     (FMid.ClientWidth <= 0) then Exit;
   UseDpiOf(FMid);
-  MaxW := Max(S(MIN_LPANEL_WIDTH), Min(S(900), FMid.ClientWidth - FMainSplit.Width - S(MIN_RPANEL_WIDTH)));
+  if FLib.Align = alNone then
+  begin
+    FRail.Width := S(RAIL_WIDTH);
+    FitRailLibrary;
+    Exit;
+  end;
+  MaxW := Max(S(MIN_LPANEL_WIDTH), Min(S(MAX_LPANEL_WIDTH), FMid.ClientWidth - FMainSplit.Width -
+    FLib.BorderSpacing.Left - FPl.BorderSpacing.Right - S(MIN_RPANEL_WIDTH)));
   FMainSplit.MaxSize := MaxW;
   if FMainSplit.Dragging then
   begin
@@ -2548,6 +2665,216 @@ begin
   end;
   W := EnsureRange(S(FLibWanted), S(MIN_LPANEL_WIDTH), MaxW);
   if FLib.Width <> W then FLib.Width := W;
+end;
+
+function TMainForm.FormBack: TARGB;
+begin
+  if AppSettings.Data.FloatingCards then Result := clCanvas else Result := clBg;
+end;
+
+{ The parts of the window in their places (the setting WindowLayout): the one
+  routine that decides them, at the start and when the setting changes.
+  Classic: the transport bar at the bottom, above the status line. Top bar:
+  the same bar below the banner. Cover column: the banner as a column at the
+  right, down to the transport bar; Classic while the window is too narrow
+  for it (Resize asks again). ApplyCards follows (the gaps).
+  Only the sides are set here; which of the parts at one side comes first is
+  decided by DoAlignChildControls. }
+procedure TMainForm.ApplyLayout;
+var
+  AtTop, AsColumn: Boolean;
+begin
+  FLayoutNow := LayoutForWidth(AppSettings.Data.WindowLayout, ClientWidth, AppSettings.Data.LibraryRail);
+  AtTop := FLayoutNow = LAYOUT_TOP_BAR;
+  AsColumn := FLayoutNow = LAYOUT_COVER_COLUMN;
+  if (AtTop <> (FTransport.Align = alTop)) or (AsColumn <> FBanner.Column) then
+  begin
+    DisableAlign;
+    try
+      if AsColumn and not FBanner.Column then
+      begin
+        FBanner.Align := alRight;
+        FTopSplit.Align := alRight;
+        FitCoverColumn;
+        FBanner.Column := True;
+      end
+      else if FBanner.Column and not AsColumn then
+      begin
+        FBanner.Column := False;
+        FBanner.Align := alTop;
+        FTopSplit.Align := alTop;
+        FBanner.Height := S(EnsureRange(AppSettings.Data.TopPanelHeight, BannerMinHeight, BannerMaxHeight));
+        FTopSplit.MinSize := S(BannerMinHeight);
+        FTopSplit.MaxSize := S(BannerMaxHeight);
+      end;
+      FTopSplit.Target := FBanner;                   // (its pointer follows the side)
+      if AtTop then FTransport.Align := alTop else FTransport.Align := alBottom;
+    finally
+      EnableAlign;
+    end;
+  end;
+  { the Tab key reads the window from its top }
+  if AtTop then
+  begin
+    FTransport.TabOrder := 0;
+    FMid.TabOrder := 1;
+  end
+  else
+  begin
+    FMid.TabOrder := 0;
+    FTransport.TabOrder := 1;
+  end;
+end;
+
+{ the column's width: the one the user chose, but at most about a third of the
+  window, so that the library and the playlist keep their room }
+procedure TMainForm.FitCoverColumn;
+var
+  MaxW, W: Integer;
+begin
+  MaxW := EnsureRange(Round(ClientWidth * 0.34), S(ColumnMinWidth), S(ColumnMaxWidth));
+  FTopSplit.MinSize := S(ColumnMinWidth);
+  FTopSplit.MaxSize := MaxW;
+  if FTopSplit.Dragging then W := Math.Min(FBanner.Width, MaxW)
+  else W := EnsureRange(S(AppSettings.Data.CoverColumnWidth), S(ColumnMinWidth), MaxW);
+  if FBanner.Width <> W then FBanner.Width := W;
+end;
+
+{ The order of the parts at one side of the window, from its edge inwards.
+  Without it the LCL sorts them by their present places, but puts the one that
+  asked for the new layout first - the transport bar would sometimes end up
+  below the status line. }
+function TMainForm.DoAlignChildControls(TheAlign: TAlign; AControl: TControl;
+  AControlList: TFPList; var ARect: TRect): Boolean;
+var
+  Order: array[0..4] of TControl;
+  I, N, K: Integer;
+begin
+  Order[0] := TitleBar;
+  Order[1] := FStatus;
+  Order[2] := FBanner;
+  Order[3] := FTopSplit;
+  Order[4] := FTransport;
+  N := 0;
+  for I := 0 to High(Order) do
+  begin
+    if Order[I] = nil then Continue;
+    K := AControlList.IndexOf(Order[I]);
+    if K < 0 then Continue;
+    AControlList.Move(K, N);
+    Inc(N);
+  end;
+  Result := inherited DoAlignChildControls(TheAlign, AControl, AControlList, ARect);
+end;
+
+{ another width may ask for another layout (the cover column) }
+procedure TMainForm.Resize;
+begin
+  inherited Resize;
+  if (FUiTimer = nil) or FShuttingDown or (WindowState = wsMinimized) or (ClientWidth <= 0) then Exit;
+  UseDpiOf(Self);
+  if LayoutForWidth(AppSettings.Data.WindowLayout, ClientWidth, AppSettings.Data.LibraryRail) <> FLayoutNow then
+  begin
+    ApplyLayout;
+    ApplyCards;
+  end
+  else if FBanner.Column then FitCoverColumn;
+end;
+{ the parts of the window as cards on a canvas, or edge to edge with lines
+  between them (the setting Floating cards) }
+procedure TMainForm.ApplyCards;
+var
+  On_, Changed_: Boolean;
+  Gap: Integer;
+  Behind: TAuRole;
+begin
+  On_ := AppSettings.Data.FloatingCards;
+  Changed_ := HandleAllocated and (CardsOn <> On_);
+  CardsOn := On_;
+  if On_ then Gap := S(CARD_GAP) else Gap := 0;
+  if On_ then Behind := crCanvas else Behind := crBg;
+  DisableAlign;
+  FMid.DisableAlign;
+  try
+    Color := ToTColor(FormBack);
+    FMid.BackRole := Behind;
+    FTopSplit.BackRole := Behind;
+    FMainSplit.BackRole := Behind;
+    FTopSplit.Quiet := On_;
+    FMainSplit.Quiet := On_;
+    if On_ then
+    begin
+      if FBanner.Column then FTopSplit.Width := Gap else FTopSplit.Height := Gap;
+      FMainSplit.Width := Gap;
+      FRailEdge.Width := Gap;
+      FRailEdge.BackRole := crCanvas;
+      FRailEdge.Quiet := True;
+      FRail.BackRole := crSurface;
+      FLib.BackRole := crSurface;
+      FPl.BackRole := crSurface;
+      FStatus.BackRole := crCanvas;
+    end
+    else
+    begin
+      if FBanner.Column then FTopSplit.Width := S(5) else FTopSplit.Height := S(6);
+      FMainSplit.Width := S(5);
+      FRailEdge.Width := S(5);
+      FRailEdge.BackRole := crBg;
+      FRailEdge.Quiet := False;
+      FRail.BackRole := crPanel;
+      FLib.BackRole := crPanel;
+      FPl.BackRole := crBg;
+      FStatus.BackRole := crSurface;
+    end;
+    FLib.Tiles.BackRole := FLib.BackRole;
+    FLib.Card := On_;
+    FRail.Card := On_;
+    FRail.BorderSpacing.Left := Gap;
+    FRail.BorderSpacing.Right := Gap;
+    FPl.Card := On_;
+    FTransport.Card := On_;
+    FBanner.Card := On_;
+    FBanner.BorderSpacing.Right := Gap;
+    FLib.BorderSpacing.Left := Gap;
+    { beside the column the splitter is the gap }
+    if FBanner.Column then
+    begin
+      FBanner.BorderSpacing.Left := 0;
+      FPl.BorderSpacing.Right := 0;
+    end
+    else
+    begin
+      FBanner.BorderSpacing.Left := Gap;
+      FPl.BorderSpacing.Right := Gap;
+    end;
+    FTransport.BorderSpacing.Left := Gap;
+    FTransport.BorderSpacing.Right := Gap;
+    { below the banner the splitter is the gap above it }
+    if FTransport.Align = alTop then
+    begin
+      FTransport.BorderSpacing.Top := 0;
+      FTransport.BorderSpacing.Bottom := Gap;
+    end
+    else
+    begin
+      FTransport.BorderSpacing.Top := Gap;
+      FTransport.BorderSpacing.Bottom := 0;
+    end;
+  finally
+    FMid.EnableAlign;
+    EnableAlign;
+  end;
+  if FRail.Visible then FitRailLibrary;
+  if TitleBar <> nil then TitleBar.Invalidate;
+  if HandleAllocated then
+    RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN);
+  { the other windows: the help, which is kept when it is closed, and the
+    lists of the open ones }
+  if Changed_ then
+  begin
+    HelpCardsChanged;
+    RefreshAllForms;
+  end;
 end;
 
 procedure TMainForm.StepLibSize(ADelta: Integer);
@@ -2702,11 +3029,22 @@ end;
 
 procedure TMainForm.MnSearch(Sender: TObject);
 begin
+  if AppSettings.Data.LibraryRail then
+  begin
+    OpenRail(RAIL_SEARCH);
+    Exit;
+  end;
   if FLib.Search.CanFocus then
   begin
     FLib.Search.SetFocus;
     FLib.Search.SelectAll;
   end;
+end;
+
+{ the playlist's search line (Ctrl+Shift+F) }
+procedure TMainForm.MnPlSearch(Sender: TObject);
+begin
+  FPl.OpenFind;
 end;
 
 
@@ -2781,11 +3119,12 @@ begin
       GpuPaintAllowed := New.GpuPaint;
       RefreshAllForms;
     end;
+    SetUIFont(New.UIFont);
     { the text size of all windows }
     if Old.UIFontSize <> New.UIFontSize then
     begin
       FontScale := New.UIFontSize / 100;
-      RefreshAllForms;
+      RelayoutAllForms;
     end;
     { the panes }
     FLib.Tree.TextSize := PaneTextPx(New.LibraryFontSize);
@@ -2795,6 +3134,9 @@ begin
     FLib.Tree.Accordion := New.AccordionEnabled;
     FPl.List.StickyHeaders := New.StickyHeaders;
     FPl.List.Invalidate;
+    if Old.LibraryRail <> New.LibraryRail then ApplyRail;
+    if Old.WindowLayout <> New.WindowLayout then ApplyLayout;
+    if (Old.FloatingCards <> New.FloatingCards) or (Old.WindowLayout <> New.WindowLayout) then ApplyCards;
     { the row height of both panes }
     if Old.CompactRows <> New.CompactRows then
     begin
@@ -2827,6 +3169,7 @@ begin
        (Old.ShowLibComposer <> New.ShowLibComposer) or
        (Old.ShowLibAlbum <> New.ShowLibAlbum) or (Old.ShowLibGenre <> New.ShowLibGenre)) then
       FLib.RefreshLibrary;
+    UpdateRailItems;
     if Old.WatchFolders <> New.WatchFolders then RestartWatcher;
     { with or without the cue sheets: the folders are read again }
     CueFilesEnabled := New.ReadCueFiles;
@@ -2939,6 +3282,79 @@ begin
   end;
 end;
 
+{ screen-fit.txt: does a window fit the screen, does it hold all its controls,
+  which texts were cut off while its picture was made }
+procedure StartFitCheck;
+begin
+  FreeAndNil(GfxCutTexts);
+  GfxCutTexts := TStringList.Create;
+  GfxCutTexts.Sorted := True;
+  GfxCutTexts.Duplicates := dupIgnore;
+end;
+
+procedure AppendFitCheck(const AFile, AName: string; AForm: TCustomForm);
+var
+  SL: TStringList;
+  Area: TRect;
+  I: Integer;
+  Mark: string;
+
+  function NameOf(C: TControl): string;
+  var
+    T: string;
+  begin
+    SetLength(T, 256);
+    SetLength(T, C.GetTextBuf(PChar(T), 256));
+    if T = '' then T := C.Hint;
+    Result := C.ClassName + ' "' + Copy(StringReplace(T, LineEnding, ' ', [rfReplaceAll]), 1, 50) + '"';
+  end;
+
+  procedure Look(P: TWinControl; AScrolls: Boolean);
+  var
+    A, B: Integer;
+    C, D: TControl;
+    R: TRect;
+  begin
+    for A := 0 to P.ControlCount - 1 do
+    begin
+      C := P.Controls[A];
+      if not C.Visible or (C.Width <= 0) or (C.Height <= 0) then Continue;
+      if (C.Left < -1) or (C.Left + C.Width > P.ClientWidth + 1) or
+         ((not AScrolls) and ((C.Top < -1) or (C.Top + C.Height > P.ClientHeight + 1))) then
+        SL.Add(Format('   OUTSIDE  %s at %d,%d %dx%d in %s of %dx%d', [NameOf(C), C.Left, C.Top, C.Width, C.Height,
+          P.ClassName, P.ClientWidth, P.ClientHeight]));
+      for B := A + 1 to P.ControlCount - 1 do
+      begin
+        D := P.Controls[B];
+        if not D.Visible or (D.Width <= 0) or (D.Height <= 0) or (C.Align = alClient) or (D.Align = alClient) then Continue;
+        if IntersectRect(R, C.BoundsRect, D.BoundsRect) and (R.Right - R.Left > 2) and (R.Bottom - R.Top > 2) then
+          SL.Add(Format('   OVERLAP  %s and %s: %dx%d', [NameOf(C), NameOf(D), R.Right - R.Left, R.Bottom - R.Top]));
+      end;
+      if C is TWinControl then Look(TWinControl(C), AScrolls or (C is TAuScrollBox));
+    end;
+  end;
+
+begin
+  SL := TStringList.Create;
+  try
+    if FileExists(AFile) then SL.LoadFromFile(AFile);
+    Area := WorkAreaOf(Screen.PrimaryMonitor);
+    Mark := '';
+    if (AForm.ClientHeight > Area.Bottom - Area.Top) or (AForm.ClientWidth > Area.Right - Area.Left) then
+      Mark := Format('  TOO LARGE by %d x %d', [Math.Max(0, AForm.ClientWidth - (Area.Right - Area.Left)),
+        Math.Max(0, AForm.ClientHeight - (Area.Bottom - Area.Top))]);
+    SL.Add(Format('== %s %dx%d in %dx%d%s', [AName, AForm.ClientWidth, AForm.ClientHeight,
+      Area.Right - Area.Left, Area.Bottom - Area.Top, Mark]));
+    Look(AForm, False);
+    for I := 0 to GfxCutTexts.Count - 1 do
+      SL.Add('   TEXT     ' + StringReplace(StringReplace(GfxCutTexts[I], #13, '', [rfReplaceAll]), #10, ' ', [rfReplaceAll]));
+    SL.SaveToFile(AFile);
+  finally
+    SL.Free;
+  end;
+  FreeAndNil(GfxCutTexts);
+end;
+
 { renders the client area of the window into a PNG file: every control
   paints itself into one bitmap (RenderTo), so the capture does not depend
   on the window being composited on screen }
@@ -2981,7 +3397,9 @@ var
   end;
 
 begin
+  StartFitCheck;
   SaveImage(FShotDir + AName + '.png');
+  AppendFitCheck(FShotDir + 'screen-fit.txt', AName, Self);
   SL := TStringList.Create;
   try
     if FileExists(FShotDir + 'anchors.txt') then SL.LoadFromFile(FShotDir + 'anchors.txt');
@@ -2998,6 +3416,7 @@ begin
     PutControl('sortdir', FPl.BtnSortDir);
     PutControl('sort', FPl.BtnSort);
     PutControl('view', FPl.BtnView);
+    PutControl('plsearch', FPl.BtnFind);
     PutControl('manager', FPl.BtnEdit);
     PutControl('playlist', FPl.List);
     PutPart('transport', FTransport, 0.1, 0.3, 0.35, 1);
@@ -3155,9 +3574,42 @@ begin
            same size on every screen }
          FTransport.SetDeviceName('USB Audio DAC');
          WindowState := wsNormal;
-         SetBounds(Left, Top, S(1320), S(820));
+         { --shot-width=<px>, --shot-height=<px>: another size of the window }
+         if ForcedWorkW = 0 then
+         SetBounds(Left, Top, S(StrToIntDef(Application.GetOptionValue('shot-width'), 1320)),
+           S(StrToIntDef(Application.GetOptionValue('shot-height'), 820)));
+         { --shot-screen: as large as that screen lets it be }
+         if ForcedWorkW > 0 then
+         begin
+           ClientWidth := ForcedWorkW;
+           ClientHeight := ForcedWorkH;
+         end;
          LibraryPlaylist;
          DemoBanner;
+         { --shot-switch-font=<n>: the window is built in the standard font and
+           gets font n now: the pictures must be those of --shot-font=<n> }
+         if Application.HasOption('shot-switch-font') then
+           SetUIFont(StrToIntDef(Application.GetOptionValue('shot-switch-font'), 0));
+         { --shot-switch-layout: into the other layouts, other window sizes
+           and back: the pictures must be those of a run without it }
+         if Application.HasOption('shot-switch-layout') then
+         begin
+           I := AppSettings.Data.WindowLayout;
+           J := Width;
+           for K := 1 to LAYOUT_LAST do
+           begin
+             AppSettings.Data.WindowLayout := (I + K) mod (LAYOUT_LAST + 1);
+             ApplyLayout;
+             ApplyCards;
+             SetBounds(Left, Top, J - S(150), Height);
+             SetBounds(Left, Top, J + S(50), Height);
+           end;
+           SetBounds(Left, Top, J - S(150), Height + S(60));
+           AppSettings.Data.WindowLayout := I;
+           ApplyLayout;
+           ApplyCards;
+           SetBounds(Left, Top, J, Height - S(60));
+         end;
        end;
     1: CaptureWindow('01-dark-main');
     2: begin
@@ -3176,12 +3628,22 @@ begin
          { --shot-scroll=<px>: the playlist scrolled down (a pinned header) }
          if Application.HasOption('shot-scroll') then
            FPl.List.ScrollTo(S(StrToIntDef(Application.GetOptionValue('shot-scroll'), 0)));
+         { --shot-pl-search=<text>: the playlist's search line open with that text }
+         if Application.HasOption('shot-pl-search') then
+           FPl.FindFor(Application.GetOptionValue('shot-pl-search'));
          { --shot-tiles=<size>: the library pane as tiles of that size
            (0 = the list); --shot-lib-width=<px>: the pane that wide }
          if Application.HasOption('shot-lib-width') then
          begin
            FLibWanted := StrToIntDef(Application.GetOptionValue('shot-lib-width'), 300);
            FLib.Width := S(FLibWanted);
+         end;
+         { --shot-rail=<icon>: the library as a rail, that icon of it open
+           (-1: closed; AuLibraryRail.RAIL_*) }
+         if Application.HasOption('shot-rail') then
+         begin
+           SetLibraryRail(True);
+           OpenRail(StrToIntDef(Application.GetOptionValue('shot-rail'), RAIL_NONE));
          end;
          { --shot-lib-open=<group>: that group of the tree and its first
            entry opened (Composers: the group switched on first) }
@@ -3226,6 +3688,24 @@ begin
              AddSizeLine(FViewMenu, True);
            end;
            FViewMenu.SaveImage(FShotDir + 'menu-view.png', FViewMenu.Count - 1);
+           { a group of choices (a dot) and the banner's menu (a dot among
+             commands) }
+           if (FViewMenu.Count > 0) and (FViewMenu.Item(0).SubMenu <> nil) then
+             FViewMenu.Item(0).SubMenu.SaveImage(FShotDir + 'menu-grouping.png');
+           FCtxMenu.Free;
+           FCtxMenu := TAuMenu.Create;
+           FCtxMenu.Add('Full screen', @MnFullScreen, icFit, 'F11');
+           FCtxMenu.Add('Mini player', @MnMiniPlayer, icMiniPlayer, 'F12');
+           AddLayoutMenu(FCtxMenu);
+           FCtxMenu.Item(FCtxMenu.Count - 1).SubMenu.SaveImage(FShotDir + 'menu-layout.png');
+           MainMenuPopup(nil);
+           FMainViewMenu.SaveImage(FShotDir + 'menu-main-view.png');
+           FFontMenu.SaveImage(FShotDir + 'menu-font.png');
+           FCtxMenu.AddSeparator;
+           AddMeterChoices(FCtxMenu);
+           FCtxMenu.AddSeparator;
+           AddSeekEntries(FCtxMenu);
+           FCtxMenu.SaveImage(FShotDir + 'menu-banner.png');
          end;
          { --shot-tone-menu: the menu of the Tone Control button as a picture }
          if Application.HasOption('shot-tone-menu') then
@@ -3276,7 +3756,7 @@ begin
        end;
     4: SetTheme(tmLight, AccentIndex);
     5: CaptureWindow('03-light-playing');
-    6: begin FBanner.Height := S(110); end;
+    6: FBanner.Height := S(110);
     7: CaptureWindow('04-light-small-banner');
     8: begin SetTheme(tmDark, 2); FBanner.Height := S(200); end;
     9: CaptureWindow('05-dark-accent');
@@ -3345,6 +3825,13 @@ begin
         end;
   else
     { the dialogs: shown (not modal), captured, freed }
+    if Application.HasOption('test-windows') then
+    begin
+      FShotTimer.Enabled := False;
+      WindowLeakTest(Application.GetOptionValue('test-windows'));
+      Close;
+      Exit;
+    end;
     if (FShotStep - SHOT_FIRST_DIALOG) mod 2 = 0 then
     begin
       FShotForm := ShotDialog((FShotStep - SHOT_FIRST_DIALOG) div 2, FShotName);
@@ -3358,7 +3845,9 @@ begin
     end
     else
     begin
+      StartFitCheck;
       FShotForm.SaveImage(FShotDir + FShotName + '.png');
+      AppendFitCheck(FShotDir + 'screen-fit.txt', FShotName, FShotForm);
       AppendTabCheck(FShotDir + 'tab-check.txt', FShotName, FShotForm);
       if FShotName = '24-prefs-0' then
         with TStringList.Create do
@@ -3456,11 +3945,11 @@ begin
            SL.Free;
          end;
        end;
-    4..11, 28..32, 35, 43, 47, 49:
+    4..11, 28..32, 35, 43, 47, 49, 52:
       begin
-        { Preferences. The twelve pages with their first tab,
-          24-prefs-<page>; 11: the Output page in the light theme; 31, 32,
-          43, 49: a page with another tab shown, 24-prefs-<page>-<tab>.
+        { Preferences. The eleven pages with their first tab,
+          24-prefs-<page>; 11: the Output page in the light theme; 30, 31,
+          32, 43, 49, 52: a page with another tab shown, 24-prefs-<page>-<tab>.
           prefs-fit.txt: the height each page and each tab needs. }
         if AIndex = 11 then SetTheme(tmLight, ShotAccent) else SetTheme(tmDark, ShotAccent);
         SL := TStringList.Create;
@@ -3479,12 +3968,13 @@ begin
             10: I := PREFS_VOLUME;
             28: I := PREFS_SYSTEM;
             29: I := PREFS_NETWORK;
-            30: I := PREFS_MAINWINDOW;
+            30: begin I := PREFS_APPEARANCE; Tab := TAB_COLOURS; end;
+            52: begin I := PREFS_LIBRARY; Tab := TAB_TREE; end;
             31: begin I := PREFS_RESAMPLER; Tab := TAB_FILTER; end;
             32: begin I := PREFS_SYSTEM; Tab := TAB_THREAD; end;
             43: begin I := PREFS_LIBRARY; Tab := TAB_CUE; end;
             47: I := PREFS_REMOTE;
-            49: begin I := PREFS_APPEARANCE; Tab := TAB_PANETEXT; end;
+            49: begin I := PREFS_APPEARANCE; Tab := TAB_SIZES; end;
           else
             I := PREFS_SHORTCUTS;
           end;
@@ -3567,11 +4057,13 @@ begin
           begin
             Result.ClientWidth := S(920);
             Result.ClientHeight := S(520);
+            Result.FitToWorkArea;
           end;
           if (Result <> nil) and (AIndex = 34) then
           begin
             Result.ClientWidth := S(1400);
             Result.ClientHeight := S(900);
+            if ForcedWorkW > 0 then Result.FitToWorkArea;
           end;
         finally
           DisposeTagData(Data);
@@ -3808,6 +4300,7 @@ begin
           Fs.KeepControls;
           Fs.ShowInTaskBar := stDefault;
           Fs.SetBounds(Left, Top, S(1280), S(720));
+          if ForcedWorkW > 0 then Fs.SetBounds(Left, Top, ForcedWorkW, ForcedWorkH + Round(CurDpi / 2));
           Fs.Meter.Active := True;
           for I := 1 to 30 do Fs.Meter.SetLevels(0.16, 0.12);
           Fs.CoverBackdrop := True;
@@ -3925,8 +4418,36 @@ begin
     Key := 0;
     Exit;
   end;
+  if (Shift = [ssCtrl, ssShift]) and (Key = Ord('F')) then
+  begin
+    MnPlSearch(nil);
+    Key := 0;
+    Exit;
+  end;
+  { the playlist's search line: the next and previous place found, and
+    Escape closes it while the focus is in the line or the list }
+  if (Key = VK_F3) and ((Shift = []) or (Shift = [ssShift])) then
+  begin
+    if not FPl.FindOpen then Exit;
+    if Shift = [ssShift] then FPl.FindStep(-1) else FPl.FindStep(1);
+    Key := 0;
+    Exit;
+  end;
+  if (Key = VK_ESCAPE) and (Shift = []) and FPl.FindOpen and
+     ((ActiveControl = FPl.List) or FPl.FindHasFocus) then
+  begin
+    FPl.CloseFind;
+    Key := 0;
+    Exit;
+  end;
+  if RailKey(Key, Shift) then
+  begin
+    Key := 0;
+    Exit;
+  end;
   if Shift = [ssCtrl] then
     case Key of
+      Ord('B'): MnLibraryRail(nil);
       Ord('F'): MnSearch(nil);
       Ord('J'): JumpToNowPlaying;
       Ord('G'): MnViewTiles(nil);
@@ -3946,7 +4467,13 @@ begin
       VK_RIGHT: if InEdit then Exit else SeekBy(10);
       VK_F5: MnRescan(nil);
       VK_TAB:
-        if FLib.ListFocused then FPl.List.SetFocus
+        if AppSettings.Data.LibraryRail then
+        begin
+          if FRail.OpenItem = RAIL_NONE then OpenRail(RailItemNow)
+          else if FLib.ListFocused then CloseRail
+          else FLib.FocusList;
+        end
+        else if FLib.ListFocused then FPl.List.SetFocus
         else FLib.FocusList;
       { the rating of the selected playlist rows (a header:
         its whole group), 0 = no rating }

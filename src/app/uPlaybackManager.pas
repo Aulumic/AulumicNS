@@ -33,6 +33,9 @@ type
     { ms of silence before the music when the device is opened at another
       rate or mode than it played last (0 = none) }
     StartSilenceMs          : Integer;
+    { a track marked as recorded with pre-emphasis plays through the
+      de-emphasis filter }
+    Deemphasis              : Boolean;
     UseDoP                  : Boolean;
     DisableResampleForDSD   : Boolean;
     ResamplePCM             : Boolean;
@@ -251,6 +254,10 @@ type
     procedure SetVolume(Vol: Integer);
 
     procedure ToggleRepeat;
+    { both modes at once, as the last session left them. OnModeChange is called
+      on the way with modes that are not the wanted ones yet, and its handler
+      may store them: so the wanted ones come by value. }
+    procedure RestoreModes(AShuffle: TShuffleMode; ARepeat: TRepeatMode);
     procedure ToggleShuffle;
     // The engine has played the current track to its end and no next one
     // took over: the next track is started, or - with StopAfterCurrent - the
@@ -1580,6 +1587,12 @@ begin
   FAudioEngine.SetToneControl(ToneForEngine(T));
 end;
 
+procedure TPlaybackManager.RestoreModes(AShuffle: TShuffleMode; ARepeat: TRepeatMode);
+begin
+  while FShuffleMode <> AShuffle do ToggleShuffle;
+  while FRepeatMode <> ARepeat do ToggleRepeat;
+end;
+
 procedure TPlaybackManager.ToggleRepeat;
 begin
   if FState <> psStopped then
@@ -2347,6 +2360,7 @@ begin
   FAudioEngine.OptimizeAffinity := FConfig.OptimizeAffinity;
   FAudioEngine.EnableMMCSS      := FConfig.EnableMMCSS;
   FAudioEngine.LeadSilenceMs    := FConfig.StartSilenceMs;
+  FAudioEngine.Deemphasis       := FConfig.Deemphasis;
 
   ToneCfg.DirectMode := FConfig.ToneDirect;
   ToneCfg.BassDB     := FConfig.ToneBassDB;
@@ -2484,6 +2498,8 @@ begin
   if Result.PcmToDsdCap > 0 then FDsdCap := Result.PcmToDsdCap;
   // the equalizer as it was asked for (the engine says whether it works)
   Result.EqWanted   := FEqOn;
+  // the mark of the playing track, also where the filter is switched off
+  Result.PreEmphasisMarked := Result.Deemphasis or FCurrentMeta.PreEmphasis;
   Result.EqName     := FEqName;
   Result.EqPreampDB := FEqProfile.PreampDB;
   { the filters that change the sound at the rate it works at }

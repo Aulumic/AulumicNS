@@ -25,6 +25,9 @@ type
     Composer    : string;
     Performer   : string;
     Work        : string;      // the work a track belongs to (FLAC WORK, ID3 TXXX 'WORK')
+    // The recording was made with pre-emphasis: a tag of the file says so
+    // (IsPreEmphasisTag), or the FLAGS line of its track in a cue sheet
+    PreEmphasis : boolean;
     Comment     : string;
     TrackNumber : integer;
     DiscNumber  : integer;
@@ -88,6 +91,12 @@ function TryReadTrackMetadata(const FileName: string; out AMeta: TAudioMetadata)
 // HasCover is always False here. For the play thread, which reads the
 // ReplayGain values and the album of a track before it plays.
 function ReadTrackTextTags(const FileName: string): TAudioMetadata;
+
+// The tag that marks a recording made with pre-emphasis: PRE_EMPHASIS or
+// PRE-EMPHASIS, in any case
+function IsPreEmphasisTag(const AName: string): Boolean;
+// Its value says yes: 1, on, yes or true, in any case
+function PreEmphasisTagSaysYes(const AValue: string): Boolean;
 
 const
   // An ID3 text frame above this size is neither decoded nor shown: the
@@ -442,6 +451,22 @@ begin
   Result := ReadMetadataInternal(FileName, False, False, False, True, True);
 end;
 
+function IsPreEmphasisTag(const AName: string): Boolean;
+var
+  N: string;
+begin
+  N := UpperCase(Trim(AName));
+  Result := (N = 'PRE_EMPHASIS') or (N = 'PRE-EMPHASIS');
+end;
+
+function PreEmphasisTagSaysYes(const AValue: string): Boolean;
+var
+  V: string;
+begin
+  V := LowerCase(Trim(AValue));
+  Result := (V = '1') or (V = 'on') or (V = 'yes') or (V = 'true');
+end;
+
 // For ALCueSheet: the cue sheet a music file carries in its tags
 function EmbeddedCueTextOf(const AMusicFile: string): string;
 begin
@@ -470,6 +495,8 @@ var
   Fi, Ti: Integer;
   Tr: TCueTrack;
   StartMs, EndMs, Secs: Int64;
+  K: Integer;
+  SheetMarks: Boolean;
 begin
   // (the sheet inside the file was read with its tags just now)
   Result := CueTrackOf(APath, Sheet, Fi, Ti, AMeta.CueSheet);
@@ -508,6 +535,13 @@ begin
   // ReplayGain values are those the sheet gives for the track and the album
   AMeta.Work := '';
   AMeta.AllTags := Tr.ReplayGain + Sheet.ReplayGain;
+  // pre-emphasis: a sheet that marks tracks itself (a FLAGS line with PRE)
+  // decides alone; a sheet that marks none leaves it to a tag that marks the
+  // whole file
+  SheetMarks := False;
+  for K := 0 to High(Sheet.Files[Fi].Tracks) do
+    if Sheet.Files[Fi].Tracks[K].PreEmphasis then SheetMarks := True;
+  if SheetMarks then AMeta.PreEmphasis := Tr.PreEmphasis;
 
   StartMs := Tr.StartFrames * 1000 div CUE_FRAMES_PER_SECOND;
   if Tr.EndFrames >= 0 then
@@ -544,6 +578,52 @@ var
   PairValue  : string;
   CommentRaw : string;
   Id3CommentTaken: boolean;
+  PreTagSeen: boolean;
+
+  { AFrame is the mark of a recording made with pre-emphasis: a field of
+    that name, or a TXXX frame with that description; AYes what it says }
+  function MarkOf(AFrame: TFrameElement; out AYes: boolean): boolean;
+  var
+    Id, Desc, Value: string;
+  begin
+    Result := False;
+    AYes := False;
+    Desc := '';
+    Value := '';
+    Id := UpperCase(Trim(AFrame.ID));
+    if ((Id = 'TXXX') or (Id = 'TXX')) and (AFrame is TID3Frame) then
+    begin
+      if TID3Frame(AFrame).SplitTextPair(Desc, Value) and IsPreEmphasisTag(Desc) then
+      begin
+        Result := True;
+        AYes := PreEmphasisTagSaysYes(Value);
+      end;
+    end
+    else if IsPreEmphasisTag(Id) then
+    begin
+      Result := True;
+      AYes := PreEmphasisTagSaysYes(AFrame.AsString);
+    end;
+  end;
+
+  { a track of a cue sheet whose music file has no tag that can be read: the
+    FLAGS line of its sheet still marks it }
+  procedure TakeCueFlag;
+  var
+    Sheet: TCueSheet;
+    Fi, Ti: Integer;
+  begin
+    if not IsCuePath(FileName) then Exit;
+    try
+      if CueTrackOf(FileName, Sheet, Fi, Ti) then
+        Result.PreEmphasis := Sheet.Files[Fi].Tracks[Ti].PreEmphasis;
+    except
+      Result.PreEmphasis := False;
+    end;
+  end;
+
+var
+  Yes: boolean;
 begin
   Result := ClearMetaData;
 
@@ -556,7 +636,10 @@ begin
       // ATextOnly: the pictures are not loaded at all
       TagReader := GetFileTagsObject(FileName, ATextOnly, ARepair);
       if not Assigned(TagReader) then
+      begin
+        TakeCueFlag;
         Exit;
+      end;
 
       // OvoTag loads embedded pictures into TagReader.Tags.Images
       // even when ExtractPicture = False! Extract or purge those multi-megabyte
@@ -640,6 +723,7 @@ begin
           MaxTags := 250;
 
         Id3CommentTaken := False;
+        PreTagSeen := False;
         for I := 0 to MaxTags - 1 do
         begin
           Frame := TagReader.Tags.Frames[I];
@@ -697,6 +781,25 @@ begin
              TID3Frame(Frame).SplitTextPair(PairDesc, PairValue) and SameText(Trim(PairDesc), TAG_WORK) then
             Result.Work := SanitizeAndCompactTag(PairValue, 512);
 
+          // Pre-emphasis: a field of that name, or a TXXX frame with that
+          // description (the first one counts)
+          if not PreTagSeen then
+          begin
+            if ((UpperID = 'TXXX') or (UpperID = 'TXX')) and (Frame is TID3Frame) then
+            begin
+              if TID3Frame(Frame).SplitTextPair(PairDesc, PairValue) and IsPreEmphasisTag(PairDesc) then
+              begin
+                PreTagSeen := True;
+                Result.PreEmphasis := PreEmphasisTagSaysYes(PairValue);
+              end;
+            end
+            else if IsPreEmphasisTag(UpperID) then
+            begin
+              PreTagSeen := True;
+              Result.PreEmphasis := PreEmphasisTagSaysYes(CleanStr);
+            end;
+          end;
+
           case UpperID of
             'WORK':
               if Result.Work = '' then
@@ -750,6 +853,21 @@ begin
           end;
         end;
 
+        { the mark behind the frames read above: it is looked for in every
+          frame (a tag editor adds it at the end of a tag) }
+        if not PreTagSeen then
+          for I := MaxTags to TagReader.Tags.Count - 1 do
+          begin
+            Frame := TagReader.Tags.Frames[I];
+            if (not Assigned(Frame)) or (Frame is TImageElement) or (Frame.Size > MAX_FRAME_RAW_LEN) then
+              Continue;
+            if MarkOf(Frame, Yes) then
+            begin
+              Result.PreEmphasis := Yes;
+              Break;
+            end;
+          end;
+
         if Result.Genre = '' then
           Result.Genre := SanitizeAndCompactTag(CommonTags.Genre, 512);
         if Result.Artist = '' then
@@ -787,6 +905,7 @@ begin
     end;
   except
     Result := ClearMetaData;
+    TakeCueFlag;
   end;
 end;
 

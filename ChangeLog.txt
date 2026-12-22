@@ -6,6 +6,76 @@ Coming in the next version
 -------------------------------------------------------------------------------
 
 
+Version 1.1.0.36 (22 December 2026)
+-------------------------------------------------------------------------------
+
+Appearance
+  - The main window now has three layouts. Classic is the one there has
+    always been. Cover column shows the playing track in a tall column
+    at the right, with a large cover. Top bar has the seek bar and the
+    buttons right under the banner. Choose one in Preferences >
+    Appearance, in Main menu > View > Layout or in the banner's
+    right-click menu.
+  - The library can now be a rail: a narrow strip of icons at the left.
+    A click on an icon opens the library over the playlist, and a click
+    on the playlist closes it again. Ctrl+B switches the rail on and off.
+  - The parts of a window are now rounded cards with some space between
+    them. For the look of before, switch off Floating cards in
+    Preferences > Appearance.
+  - There are now six colour profiles, each for the dark and the light
+    theme: Slate, Graphite, Ocean, Walnut, Moss and Plum.
+  - The font can now be chosen: Standard, Technical, Soft or Book, in
+    Preferences > Appearance or in Main menu > View > Font.
+  - Preferences > Main window is gone. Its settings are now under
+    Appearance and Library.
+  - Aulumic Converter opened from Aulumic now takes its colour profile
+    and its font too.
+
+De-emphasis
+  - CDs that were made with pre-emphasis now sound as they should, not too
+    bright. A track marked as recorded with pre-emphasis (by the FLAGS PRE
+    line of its cue sheet, or by a PRE_EMPHASIS tag) plays through the
+    matching filter, and the Signal Path shows it. The filter can be
+    switched off in Preferences > Output.
+  - Properties now has a box to mark tracks as recorded with pre-emphasis.
+    It asks before files get the mark.
+  - Aulumic Converter keeps that mark in the files it makes, so they play
+    unchanged.
+
+Playlists
+  - The playlist can now be searched. The magnifier above the playlist,
+    Ctrl+Shift+F or Search in the playlist's right-click menu opens a
+    search line; the tracks found are marked, and Enter or F3 goes from
+    one to the next. The playlist itself stays as it is.
+
+General
+  - The spectrum now shows the treble of high-resolution files more accurately.
+  - The Now Playing banner's right-click menu now has Full screen and Mini
+    player.
+  - Menus now show a dot for the chosen one of a group, and a tick for a
+    setting that is on.
+  - Fixed: a soft plop could be heard after a click in the seek bar.
+  - The EQ window is lower, and the sliders of the 5-band EQ have a
+    lighter look.
+  - Every window now fits the screen, also when Windows makes everything
+    very large (175 % and more). A window that is too high for the
+    screen gets a scroll bar.
+  - Uses less graphics memory, above all on large screens.
+  - Fixed: the values under the sliders of the 5-band EQ weren't shown.
+  - Fixed: a window could end up under the taskbar when the resolution or
+    the scaling of the screen changed.
+  - Fixed: opening Preferences in the light theme could set the accent
+    colour back to Blue.
+  - Fixed: shuffle and repeat didn't always come back as they were after a
+    restart. Shuffle by album became shuffle tracks, and repeat was off
+    when shuffle was on.
+  - Fixed: the reversed order of the album tiles was lost after a restart.
+  - Fixed: the library stayed narrow after Aulumic was closed in a narrow
+    window.
+  - Fixed: Aulumic Converter didn't save its settings when it was closed
+    while minimized or when Windows shut down.
+
+
 Version 1.1.0.35 (20 December 2026)
 -------------------------------------------------------------------------------
 

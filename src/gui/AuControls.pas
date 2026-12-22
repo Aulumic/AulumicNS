@@ -67,6 +67,10 @@ type
     procedure EraseBackground(DC: HDC); override;
     procedure Paint; override;
     procedure DoPaint(G: TGfx); virtual;
+    { a picture of plain areas is painted straight onto the window, without a
+      render target or a buffer of the control's size; False = not such a
+      picture, nothing was painted: DoPaint is used }
+    function PaintFlat(DC: HDC): Boolean; virtual;
     procedure MouseEnter; override;
     procedure MouseLeave; override;
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
@@ -153,13 +157,24 @@ type
 
   TAuPanel = class(TAuControl)
   private
+    FCard: Boolean;
+    FCardMargin: TRect;
     FRadius: Integer;
     FBorderRole: TAuRole;
     FBorderSides: Byte;       // bit 0 left, 1 top, 2 right, 3 bottom (only when Radius = 0)
+    procedure SetCard(V: Boolean);
   protected
+    procedure AdjustClientRect(var ARect: TRect); override;
     procedure DoPaint(G: TGfx); override;
+    function PaintFlat(DC: HDC): Boolean; override;
   public
     constructor Create(AOwner: TComponent); override;
+    { a floating card: rounded, on the canvas colour. Aligned children keep
+      CARD_INSET from its edges, so that they never cover a rounded corner }
+    property Card: Boolean read FCard write SetCard;
+    { the space around the card inside the panel (unscaled): the gap to the
+      next card, where the panel keeps its place and size. Set before Card }
+    property CardMargin: TRect read FCardMargin write FCardMargin;
     property Radius: Integer read FRadius write FRadius;
     property BorderRole: TAuRole read FBorderRole write FBorderRole;
     property BorderSides: Byte read FBorderSides write FBorderSides;
@@ -241,7 +256,7 @@ type
     FIcon: TAuIcon;
     FIconSize: Integer;
     FStyle: TAuIconButtonStyle;
-    FActive, FPressed, FShowDot: Boolean;
+    FActive, FPressed, FShowDot, FShowLine: Boolean;
     FIconRole: TAuRole;
     procedure SetIcon(V: TAuIcon);
     procedure SetActive(V: Boolean);
@@ -258,6 +273,9 @@ type
     property Style: TAuIconButtonStyle read FStyle write FStyle;
     property Active: Boolean read FActive write SetActive;    // toggled state: accent icon
     property ShowDot: Boolean read FShowDot write FShowDot;   // small dot under an active icon
+    { an active button that opens something: a faint accent fill and an
+      accent line under the icon, the mark of a chosen part (ibRect) }
+    property ShowLine: Boolean read FShowLine write FShowLine;
     property IconRole: TAuRole read FIconRole write FIconRole;
   end;
 
@@ -267,8 +285,12 @@ type
   private
     FCaption: string;
     FChecked: Boolean;
+    FMixed: Boolean;
+    FCanBeMixed: Boolean;
+    FFlushLeft: Boolean;
     FOnChange: TNotifyEvent;
     procedure SetChecked(V: Boolean);
+    procedure SetMixed(V: Boolean);
     procedure SetCaption(const V: string);
   protected
     procedure DoPaint(G: TGfx); override;
@@ -278,6 +300,16 @@ type
     procedure Click; override;
     property Caption: string read FCaption write SetCaption;
     property Checked: Boolean read FChecked write SetChecked;
+    // a dash in the box: the things it stands for differ (some on, some off)
+    // and each keeps its own. A click ticks it. Setting Checked does not
+    // change it.
+    property Mixed: Boolean read FMixed write SetMixed;
+    // the clicks go round three states: dash, ticked, empty, dash again (the
+    // way back to 'each keeps its own'); off: ticked and empty only
+    property CanBeMixed: Boolean read FCanBeMixed write FCanBeMixed;
+    { the square at the control's left edge, in line with fields above it;
+      the focus ring then goes around the caption }
+    property FlushLeft: Boolean read FFlushLeft write FFlushLeft;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
   end;
 
@@ -450,7 +482,12 @@ type
     FSpinHot: Integer;            // -1 none, 0 up arrow, 1 down arrow
     FPlaceholder: string;
     FAllowedChars: string;
+    FRightRoom: Integer;          // design px kept free at the right for the owner's controls
+    FRightText: string;           // dim text left of that room (a count)
     FOnChange, FOnEnterKey: TNotifyEvent;
+    function ShowsClear: Boolean;
+    procedure SetRightRoom(V: Integer);
+    procedure SetRightText(const V: string);
     function GetText: string;
     function SpinLeft: Integer;
     procedure SetText(const V: string);
@@ -511,6 +548,10 @@ type
     property AllowedChars: string read FAllowedChars write FAllowedChars;
     property Spin: Boolean read FSpin write FSpin;
     property Search: Boolean read FSearch write FSearch;
+    { room inside the frame, at the right, for controls the owner puts there
+      (with BackRole crInput); a search field with room has no clear button }
+    property RightRoom: Integer read FRightRoom write SetRightRoom;
+    property RightText: string read FRightText write SetRightText;
     property ReadOnly: Boolean read FReadOnly write FReadOnly;
     property Placeholder: string read FPlaceholder write FPlaceholder;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
@@ -822,6 +863,7 @@ type
     { this drag resizes the panes while it moves (the graphics
       card draws: GpuPaintAllowed); else only the line moves until the end }
     FLive: Boolean;
+    FQuiet: Boolean;
     FMinSize, FMaxSize: Integer;
     FOnMoved: TNotifyEvent;
     { a drag taken over from a touch on a neighbouring control: that
@@ -858,6 +900,8 @@ type
     property OnMoved: TNotifyEvent read FOnMoved write FOnMoved;
     { True while it is being dragged }
     property Dragging: Boolean read FDrag;
+    { no line until the pointer is on it: the gap between two cards }
+    property Quiet: Boolean read FQuiet write FQuiet;
     { A finger went down at AScreenPt on the window AFrom (its press: AWP,
       ALP): the splitter takes the mouse and is dragged from there. }
     procedure TakeTouch(AFrom: HWND; AWP: WPARAM; ALP: LPARAM; const AScreenPt: TPoint);
@@ -952,7 +996,7 @@ type
   end;
 
 procedure ApplyPopupFrame(H: HWND);
-procedure DrawCheckBox(G: TGfx; X, Y, B: Single; Checked, Hot, Enabled: Boolean);
+procedure DrawCheckBox(G: TGfx; X, Y, B: Single; Checked, Hot, Enabled: Boolean; ADash: Boolean = False);
 
 var
   { the debug build's --ui-bench: paints per class and their time (nil = off) }
@@ -1114,13 +1158,14 @@ begin
   F(H, 34, @V, SizeOf(V));
 end;
 
-procedure DrawCheckBox(G: TGfx; X, Y, B: Single; Checked, Hot, Enabled: Boolean);
+procedure DrawCheckBox(G: TGfx; X, Y, B: Single; Checked, Hot, Enabled: Boolean; ADash: Boolean);
 begin
   if Checked then
   begin
     if Enabled then G.FillRound(X, Y, B, B, S(4), clAccent)
     else G.FillRound(X, Y, B, B, S(4), clBorderHi);
-    DrawIcon(G, icCheck, X + B / 2, Y + B / 2, B * 0.75, clOnAccent);
+    if ADash then G.FillRound(X + B * 0.25, Y + B / 2 - SF(1), B * 0.5, SF(2), SF(1), clOnAccent)
+    else DrawIcon(G, icCheck, X + B / 2, Y + B / 2, B * 0.75, clOnAccent);
   end
   else
   begin
@@ -1603,6 +1648,14 @@ begin
   if (W <= 0) or (H <= 0) or GfxStopped then Exit;
   DC := Canvas.Handle;
   TallyStep(' step: canvas', QS);
+  if PaintFlat(DC) then
+  begin
+    { (a panel can turn into such a picture while it is open) }
+    FreeAndNil(FWinTarget);
+    TallyStep(' step: flat', QS);
+  end
+  else
+  begin
   { a large control, or one that repaints all the time, has a
     render target of its own: the graphics card draws and shows it (a list of
     2400 x 1600 px: 3 ms; through the buffer below 29 ms, nearly all of it
@@ -1680,6 +1733,7 @@ begin
       GPaintBufs[I].Busy := False;
   end;
   end;
+  end;
   if PaintTally <> nil then
   begin
     { count and time per class (Objects: paints; the value: ticks) }
@@ -1692,6 +1746,11 @@ begin
   { a render target was lost with this paint (the graphics driver was
     restarted): everything is painted again, with new targets }
   if GfxTargetWasLost then RefreshAllForms;
+end;
+
+function TAuControl.PaintFlat(DC: HDC): Boolean;
+begin
+  Result := False;
 end;
 
 procedure TAuControl.DoPaint(G: TGfx);
@@ -1754,11 +1813,8 @@ begin
     P := Parent;
     while P <> nil do
     begin
-      if P is TAuScrollBox then
-      begin
-        TAuScrollBox(P).ScrollIntoView(Self, 28);
-        Break;
-      end;
+      { (a list that scrolls may stand in a window that scrolls) }
+      if P is TAuScrollBox then TAuScrollBox(P).ScrollIntoView(Self, 28);
       P := P.Parent;
     end;
   end;
@@ -1845,10 +1901,35 @@ begin
   FBorderSides := 15;
 end;
 
+procedure TAuPanel.SetCard(V: Boolean);
+begin
+  if V = FCard then Exit;
+  FCard := V;
+  ReAlign;
+  Invalidate;
+end;
+
+procedure TAuPanel.AdjustClientRect(var ARect: TRect);
+begin
+  inherited AdjustClientRect(ARect);
+  if not FCard then Exit;
+  Inc(ARect.Left, S(FCardMargin.Left + CARD_INSET));
+  Inc(ARect.Top, S(FCardMargin.Top + CARD_INSET));
+  Dec(ARect.Right, S(FCardMargin.Right + CARD_INSET));
+  Dec(ARect.Bottom, S(FCardMargin.Bottom + CARD_INSET));
+end;
+
 procedure TAuPanel.DoPaint(G: TGfx);
 var
   BC: TARGB;
 begin
+  if FCard then
+  begin
+    G.FillRect(0, 0, Width, Height, clCanvas);
+    G.FillRound(S(FCardMargin.Left), S(FCardMargin.Top), Width - S(FCardMargin.Left) - S(FCardMargin.Right),
+      Height - S(FCardMargin.Top) - S(FCardMargin.Bottom), S(CARD_RADIUS), EffBack);
+    Exit;
+  end;
   BC := 0;
   if FBorderRole <> crInherit then BC := RoleColor(FBorderRole);
   if FRadius > 0 then
@@ -1868,6 +1949,99 @@ begin
       if FBorderSides and 8 <> 0 then G.FillRect(0, Height - 1, Width, 1, BC);
     end;
   end;
+end;
+
+{ The panels of a window lie behind its lists and fill most of it, and their
+  own picture is a colour with a border or four rounded corners. A render
+  target for each would hold more graphics memory than those of the lists.
+  The areas are the same as in DoPaint: a change there is made here too
+  (TTestPanelPaint compares the two). }
+function TAuPanel.PaintFlat(DC: HDC): Boolean;
+
+  function Solid(C: TARGB): Boolean;
+  begin
+    Result := C shr 24 = $FF;
+  end;
+
+  procedure Fill(L, T, R, B: Integer; C: TARGB);
+  var
+    Br: HBRUSH;
+    Rc: TRect;
+  begin
+    if (R <= L) or (B <= T) then Exit;
+    Br := CreateSolidBrush(RGB((C shr 16) and $FF, (C shr 8) and $FF, C and $FF));
+    Rc := Rect(L, T, R, B);
+    Windows.FillRect(DC, Rc, Br);
+    DeleteObject(Br);
+  end;
+
+var
+  L, T, R, B, Rad, Buf: Integer;
+  BC: TARGB;
+
+  { one rounded corner of the card, drawn in a buffer of its size }
+  procedure Corner(X, Y: Integer);
+  var
+    G: TGfx;
+  begin
+    G := TGfx.Create(GPaintBufs[Buf].DC, Rad, Rad);
+    try
+      G.FillRect(0, 0, Rad, Rad, clCanvas);
+      G.FillRound(L - X, T - Y, R - L, B - T, Rad, EffBack);
+    finally
+      G.Free;
+    end;
+    BitBlt(DC, X, Y, Rad, Rad, GPaintBufs[Buf].DC, 0, 0, SRCCOPY);
+  end;
+
+var
+  M: procedure(G: TGfx) of object;
+begin
+  Result := False;
+  { a descendant with a picture of its own }
+  M := @DoPaint;
+  if TMethod(M).Code <> Pointer(@TAuPanel.DoPaint) then Exit;
+  if FocusEdge or not Solid(EffBack) then Exit;
+  if FCard then
+  begin
+    L := S(FCardMargin.Left);
+    T := S(FCardMargin.Top);
+    R := Width - S(FCardMargin.Right);
+    B := Height - S(FCardMargin.Bottom);
+    Rad := S(CARD_RADIUS);
+    if (R - L < 2 * Rad) or (B - T < 2 * Rad) or not Solid(clCanvas) then Exit;
+    Buf := TakePaintBuf(Rad, Rad);
+    if Buf < 0 then Exit;
+    try
+      Fill(0, 0, Width, T, clCanvas);
+      Fill(0, B, Width, Height, clCanvas);
+      Fill(0, T, L, B, clCanvas);
+      Fill(R, T, Width, B, clCanvas);
+      Fill(L + Rad, T, R - Rad, B, EffBack);
+      Fill(L, T + Rad, L + Rad, B - Rad, EffBack);
+      Fill(R - Rad, T + Rad, R, B - Rad, EffBack);
+      Corner(L, T);
+      Corner(R - Rad, T);
+      Corner(L, B - Rad);
+      Corner(R - Rad, B - Rad);
+    finally
+      GPaintBufs[Buf].Busy := False;
+    end;
+    Exit(True);
+  end;
+  if FRadius > 0 then Exit;
+  BC := 0;
+  if FBorderRole <> crInherit then BC := RoleColor(FBorderRole);
+  if (BC <> 0) and not Solid(BC) then Exit;
+  Fill(0, 0, Width, Height, EffBack);
+  if BC <> 0 then
+  begin
+    if FBorderSides and 1 <> 0 then Fill(0, 0, 1, Height, BC);
+    if FBorderSides and 2 <> 0 then Fill(0, 0, Width, 1, BC);
+    if FBorderSides and 4 <> 0 then Fill(Width - 1, 0, Width, Height, BC);
+    if FBorderSides and 8 <> 0 then Fill(0, Height - 1, Width, Height, BC);
+  end;
+  Result := True;
 end;
 
 { ---- TAuLabel ---- }
@@ -2162,6 +2336,8 @@ begin
     if FStyle = ibFilled then begin Bg := clBorderHi; Fg := EffBack; end
     else Bg := 0;
   end;
+  if FActive and FShowLine and Enabled and (FStyle = ibRect) and not FPressed then
+    Bg := Blend(IfC(Bg <> 0, Bg, EffBack), clAccent, 0.14);
   if FStyle = ibRect then
   begin
     if Bg <> 0 then G.FillRound(0, 0, Width, Height, S(7), Bg);
@@ -2174,6 +2350,8 @@ begin
   end;
   DrawIcon(G, FIcon, CX, CY, S(FIconSize), Fg);
   if FActive and FShowDot then G.FillCircle(CX, CY + S(FIconSize) / 2 + S(4), SF(1.8), clAccentText);
+  if FActive and FShowLine and Enabled then
+    G.FillRound(CX - S(FIconSize) / 2, Height - S(3) - SF(2.5), S(FIconSize), SF(2.5), SF(1.25), clAccent);
 end;
 
 procedure TAuIconButton.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -2227,6 +2405,13 @@ begin
   if Assigned(FOnChange) then FOnChange(Self);
 end;
 
+procedure TAuCheckBox.SetMixed(V: Boolean);
+begin
+  if V = FMixed then Exit;
+  FMixed := V;
+  Invalidate;
+end;
+
 procedure TAuCheckBox.SetCaption(const V: string);
 begin
   FCaption := V;
@@ -2235,17 +2420,26 @@ end;
 
 procedure TAuCheckBox.DoPaint(G: TGfx);
 var
-  B, Y0: Single;
+  B, Y0, X0, TX: Single;
   Fg: TARGB;
 begin
   G.FillRect(0, 0, Width, Height, EffBack);
   B := S(17);
   Y0 := (Height - B) / 2;
-  DrawCheckBox(G, S(5), Y0, B, FChecked, FHover, Enabled);
-  if ShowFocus then G.StrokeRound(S(5) - SF(3), Y0 - SF(3), B + SF(6), B + SF(6), S(6), SF(1.6), clAccent);
+  if FFlushLeft then X0 := SF(1) else X0 := S(5);
+  DrawCheckBox(G, X0, Y0, B, FChecked or FMixed, FHover, Enabled, FMixed);
+  TX := X0 + B + S(10);
+  if ShowFocus then
+  begin
+    if FFlushLeft then
+      G.StrokeRound(TX - S(5), S(2), Math.Min(TextWidth(FCaption, UIFont(13)) + S(10), Width - TX + S(4)),
+        Height - S(4), S(6), SF(1.6), clAccent)
+    else
+      G.StrokeRound(X0 - SF(3), Y0 - SF(3), B + SF(6), B + SF(6), S(6), SF(1.6), clAccent);
+  end;
   Fg := clText;
   if not Enabled then Fg := clTextFaint;
-  G.Text(FCaption, B + S(15), 0, Width - B - S(15), Height, UIFont(13), Fg, 0, 1);
+  G.Text(FCaption, TX, 0, Width - TX, Height, UIFont(13), Fg, 0, 1);
 end;
 
 procedure TAuCheckBox.KeyDown(var Key: Word; Shift: TShiftState);
@@ -2261,7 +2455,26 @@ end;
 procedure TAuCheckBox.Click;
 begin
   if not Enabled then Exit;
-  Checked := not Checked;
+  { a mixed box becomes ticked; an empty one mixed again where it may be }
+  if FMixed then
+  begin
+    FMixed := False;
+    if FChecked then
+    begin
+      Invalidate;
+      if Assigned(FOnChange) then FOnChange(Self);
+    end
+    else
+      Checked := True;
+  end
+  else if (not FChecked) and FCanBeMixed then
+  begin
+    FMixed := True;
+    Invalidate;
+    if Assigned(FOnChange) then FOnChange(Self);
+  end
+  else
+    Checked := not Checked;
   inherited Click;
 end;
 
@@ -3068,7 +3281,29 @@ function TAuEdit.TextAreaW: Integer;
 begin
   Result := Width - TextLeft - S(10);
   if FSpin then Dec(Result, S(18));
-  if FSearch then Dec(Result, S(22));
+  if FSearch and (FRightRoom = 0) then Dec(Result, S(22));
+  if FRightRoom > 0 then Dec(Result, S(FRightRoom));
+  if FRightText <> '' then Dec(Result, Ceil(TextWidth(FRightText, UIFont(13))) + S(10));
+end;
+
+function TAuEdit.ShowsClear: Boolean;
+begin
+  Result := FSearch and (FText <> '') and (FRightRoom = 0);
+end;
+
+procedure TAuEdit.SetRightRoom(V: Integer);
+begin
+  if V = FRightRoom then Exit;
+  FRightRoom := V;
+  Invalidate;
+end;
+
+procedure TAuEdit.SetRightText(const V: string);
+begin
+  if V = FRightText then Exit;
+  FRightText := V;
+  EnsureCaretVisible;
+  Invalidate;
 end;
 
 function TAuEdit.ClearRect: TRect;
@@ -3187,8 +3422,10 @@ begin
     if FSpinHot = 1 then DrawIcon(G, icChevronDown, Width - S(13), Height / 2 + S(5), S(12), clText)
     else DrawIcon(G, icChevronDown, Width - S(13), Height / 2 + S(5), S(12), clTextDim);
   end;
-  if FSearch and (FText <> '') then
+  if ShowsClear then
     DrawIcon(G, icClose, Width - S(16), Height / 2, S(12), clTextDim);
+  if FRightText <> '' then
+    G.Text(FRightText, TL, 0, Width - S(FRightRoom) - S(6) - TL, Height, F, clTextDim, 2, 1);
 end;
 
 procedure TAuEdit.KeyDown(var Key: Word; Shift: TShiftState);
@@ -3317,7 +3554,7 @@ begin
     if Y < Height div 2 then StepValue(1) else StepValue(-1);
     Exit;
   end;
-  if FSearch and (FText <> '') and (X >= ClearRect.Left) then
+  if ShowsClear and (X >= ClearRect.Left) then
   begin
     FText := '';
     FCaret := 0;
@@ -3355,7 +3592,7 @@ begin
   end;
   { arrow over the spin buttons and the clear button, I-beam over the text }
   if Hot >= 0 then Cursor := crArrow
-  else if FSearch and (FText <> '') and (X >= ClearRect.Left) then Cursor := crHandPoint
+  else if ShowsClear and (X >= ClearRect.Left) then Cursor := crHandPoint
   else Cursor := crIBeam;
 end;
 
@@ -5176,10 +5413,10 @@ begin
   if IsVertical then
   begin
     if FHover or FDrag then G.FillRect(0, (Height - S(2)) / 2, Width, S(2), clAccent)
-    else G.FillRect(0, Height div 2, Width, 1, clBorder);
+    else if not FQuiet then G.FillRect(0, Height div 2, Width, 1, clBorder);
   end
   else if FHover or FDrag then G.FillRect((Width - S(2)) / 2, 0, S(2), Height, clAccent)
-  else G.FillRect(Width div 2, 0, 1, Height, clBorder);
+  else if not FQuiet then G.FillRect(Width div 2, 0, 1, Height, clBorder);
 end;
 
 { the line of a drag: a layered popup in the accent colour, owned by the

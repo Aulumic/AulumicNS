@@ -27,6 +27,7 @@ type
     FIsDialog: Boolean;
     FTitleBar: TAuTitleBar;
     FBody: TAuPanel;
+    FBodyScroll: TAuScrollBox;
     FCloakPending: Boolean;     // shown cloaked, AUM_UNCLOAK posted
     FFade: TAuWindowFade;       // fades in when it opens (not the main window)
     FFadeIn: Boolean;
@@ -38,10 +39,15 @@ type
     procedure HelpButtonClick(Sender: TObject);
     procedure ThemeFade(Data: PtrInt);
     function GetBody: TWinControl;
+    function DialogArea(out AArea: TRect): Boolean;
+    procedure FitFixedWindow;
+    procedure StayOnScreen;
     function ParentFor(AParent: TWinControl): TWinControl;
     procedure ThemeChanged(Sender: TObject);
     procedure WMDpiChangedAu(var Msg: TLMessage); message LM_DPICHANGED;
   protected
+    { the colour of the window where no control covers it }
+    function FormBack: TARGB; virtual;
     procedure CreateWnd; override;
     procedure RealSetText(const AValue: TCaption); override;
     procedure WndProc(var TheMessage: TLMessage); override;
@@ -90,6 +96,9 @@ type
       follows its size (a sizable one, scrolling pages): a small screen at a
       large scaling (1920 x 1080 at 150 % leaves 1280 x 688). }
     procedure FitToWorkArea;
+    { the box a window of a fixed size scrolls in on a screen that is lower than
+      the window (nil: it fits, or can be resized) }
+    property BodyScroll: TAuScrollBox read FBodyScroll;
     { moves the window, at the size it has, back into AArea when it reaches
       out of it (its top left corner stays inside when it is larger) }
     procedure KeepInArea(const AArea: TRect);
@@ -155,6 +164,12 @@ const
   VIEWER_DROP_PX = 140;
   AppTitle = 'Aulumic';
 
+{ the font of the interface (AuGfx.UIFONT_*): in use at once, every open window
+  is laid out again }
+procedure SetUIFont(AKind: Integer);
+{ every open window is laid out again: the font or the size of the texts has
+  changed }
+procedure RelayoutAllForms;
 function AuMessage(const Msg: string; Kind: TAuMsgKind = amInfo; Buttons: TAuMsgButtons = abOK;
   const Title: string = AppTitle): TModalResult;
 function AuInput(const Title, Prompt: string; var Value: string): Boolean;
@@ -226,6 +241,7 @@ end;
 
 function TAuForm.BodyHeight: Integer;
 begin
+  if FBodyScroll <> nil then Exit(FBodyScroll.ContentHeight);
   Result := ClientHeight;
   if (FTitleBar <> nil) and FTitleBar.Visible then Dec(Result, FTitleBar.Height);
 end;
@@ -303,32 +319,94 @@ end;
 
 procedure TAuForm.KeepInArea(const AArea: TRect);
 var
-  R: TRect;
+  R, W: TRect;
+  P: Windows.TPoint;
 begin
   R := Bounds(Left, Top, Width, Height);
-  if MoveRectIntoArea(AArea, R) then SetBounds(R.Left, R.Top, Width, Height);
+  { with the own title bar the client area is all that is seen: the frame
+    beside and below it is invisible, and a caption is not there }
+  P.X := 0;
+  P.Y := 0;
+  if HandleAllocated and (FTitleBar <> nil) and Windows.GetClientRect(Handle, W) and Windows.ClientToScreen(Handle, P) then
+    R := Bounds(P.X, P.Y, W.Right, W.Bottom);
+  W := R;
+  if MoveRectIntoArea(AArea, R) then SetBounds(Left + R.Left - W.Left, Top + R.Top - W.Top, Width, Height);
 end;
 
-procedure TAuForm.FitToWorkArea;
+{ the work area this window opens in }
+function TAuForm.DialogArea(out AArea: TRect): Boolean;
 var
   M, MO: TMonitor;
-  WA: TRect;
-  Margin, MaxW, MaxH: Integer;
 begin
+  Result := False;
   M := nil;
   if (Application.MainForm <> nil) and Application.MainForm.HandleAllocated then
     M := Screen.MonitorFromWindow(Application.MainForm.Handle);
   if M = nil then M := Screen.PrimaryMonitor;
   if M = nil then Exit;
-  WA := M.WorkareaRect;
+  AArea := WorkAreaOf(M);
   { a dialog of a window that stands on a monitor with another scaling }
   if (Owner is TCustomForm) and TCustomForm(Owner).HandleAllocated and (Application.MainForm <> nil) then
   begin
     MO := Screen.MonitorFromWindow(TCustomForm(Owner).Handle);
     if MO <> nil then
-      WA := AreaForDialog(WA, MO.WorkareaRect, Application.MainForm.PixelsPerInch, TCustomForm(Owner).PixelsPerInch);
+      AArea := AreaForDialog(AArea, WorkAreaOf(MO), Application.MainForm.PixelsPerInch, TCustomForm(Owner).PixelsPerInch);
   end;
-  Margin := S(16);
+  Result := True;
+end;
+
+{ A window of a fixed size that is higher than the screen (1920 x 1080 at
+  175 % leaves 569 lines) becomes as high as the screen, and what is below its
+  title bar scrolls: the body moves into a scroll box at the height it was
+  built for. A window that fits is left as it is. }
+procedure TAuForm.FitFixedWindow;
+var
+  WA: TRect;
+  Full, Room: Integer;
+begin
+  if (FBody = nil) or (FTitleBar = nil) or (BorderStyle in [bsSizeable, bsSizeToolWin]) then Exit;
+  if not DialogArea(WA) then Exit;
+  Room := WA.Bottom - WA.Top - FTitleBar.Height;
+  if FBodyScroll <> nil then Full := FBodyScroll.ContentHeight
+  else Full := ClientHeight - FTitleBar.Height;
+  if (Room < S(120)) or ((FBodyScroll = nil) and (Full <= Room)) then Exit;
+  if FBodyScroll = nil then
+  begin
+    FBodyScroll := TAuScrollBox.Create(Self);
+    FBodyScroll.BackRole := FBody.BackRole;
+    FBodyScroll.TabStop := False;
+    FBodyScroll.Parent := Self;
+    FBodyScroll.Align := alClient;
+    FBodyScroll.Content.BackRole := FBody.BackRole;
+    FBodyScroll.Content.TabStop := False;
+    FBodyScroll.ContentHeight := Full;
+    FBody.Parent := FBodyScroll.Content;
+    { the scroll bar beside the body, not over it }
+    ClientWidth := ClientWidth + S(12);
+  end;
+  ClientHeight := FTitleBar.Height + Min(Full, Room);
+  FBodyScroll.Relayout;
+end;
+
+{ The window as it is on its screen now: not higher than it (FitFixedWindow)
+  and wholly inside its work area. Asked when the window is about to be seen
+  and when the resolution, the scaling or the taskbar changed while it is
+  open. The main window and a maximized one are the business of Windows. }
+procedure TAuForm.StayOnScreen;
+var
+  M: TMonitor;
+begin
+  if (FTitleBar = nil) or not HandleAllocated or (WindowState <> wsNormal) or (Self = Application.MainForm) then Exit;
+  FitFixedWindow;
+  M := Screen.MonitorFromWindow(Handle);
+  if M <> nil then KeepInArea(WorkAreaOf(M));
+end;
+
+procedure TAuForm.FitToWorkArea;var
+  WA: TRect;
+  Margin, MaxW, MaxH: Integer;
+begin
+  if not DialogArea(WA) then Exit;  Margin := S(16);
   MaxW := WA.Right - WA.Left - Margin;
   MaxH := WA.Bottom - WA.Top - Margin;
   if (MaxW < S(200)) or (MaxH < S(200)) then Exit;
@@ -356,7 +434,7 @@ begin
   B := nil;
   X := TGfx.CreateBitmap(ClientWidth, ClientHeight);
   try
-    X.FillRect(0, 0, ClientWidth, ClientHeight, clBg);
+    X.FillRect(0, 0, ClientWidth, ClientHeight, FormBack);
     for I := 0 to ControlCount - 1 do
     begin
       C := Controls[I];
@@ -427,9 +505,10 @@ begin
     if (ForcedDpi = 0) and (WindowState = wsNormal) then
     begin
       M := Screen.MonitorFromWindow(Handle);
-      if M <> nil then KeepInArea(M.WorkareaRect);
+      if M <> nil then KeepInArea(WorkAreaOf(M));
     end;
   end;
+  FitFixedWindow;
 end;
 
 procedure TAuForm.EnableCustomFrame;
@@ -459,6 +538,7 @@ begin
   if TheMessage.Msg = AUM_UNCLOAK then
   begin
     FCloakPending := False;
+    StayOnScreen;
     AboutToPaint;
     if FFadeIn then
     begin
@@ -468,6 +548,12 @@ begin
     else
       PaintAndUncloak(Handle);
     NowOnScreen;
+    TheMessage.Result := 0;
+    Exit;
+  end;
+  if TheMessage.Msg = AUM_STAYONSCREEN then
+  begin
+    if Visible then StayOnScreen;
     TheMessage.Result := 0;
     Exit;
   end;
@@ -531,7 +617,7 @@ end;
 procedure TAuForm.WMDpiChangedAu(var Msg: TLMessage);
 var
   R: PRect;
-  NewDpi: Integer;
+  NewDpi, W, H: Integer;
 begin
   Msg.Result := 0;
   if ForcedDpi > 0 then Exit;          // screenshot mode keeps its scaling
@@ -539,7 +625,18 @@ begin
   R := PRect(Msg.LParam);
   if (NewDpi >= 48) and (NewDpi <> PixelsPerInch) then RescaleTo(NewDpi);
   { the system suggests the new window rectangle (same physical size ratio) }
-  if R <> nil then
+  if (R <> nil) and (FTitleBar <> nil) and not (BorderStyle in [bsSizeable, bsSizeToolWin]) then
+  begin
+    { a window of a fixed size has the size its contents need: the rectangle
+      of Windows counts a caption and a frame the LCL would add once more }
+    W := ClientWidth;
+    H := ClientHeight;
+    SetBounds(R^.Left, R^.Top, Width, Height);
+    ClientWidth := W;
+    ClientHeight := H;
+    StayOnScreen;
+  end
+  else if R <> nil then
     SetBounds(R^.Left, R^.Top, R^.Right - R^.Left, R^.Bottom - R^.Top);
   Msg.Result := 0;
 end;
@@ -568,10 +665,12 @@ end;
 
 procedure TAuForm.RescaleTo(NewDpi: Integer);
 var
-  OldDpi: Integer;
+  OldDpi, W, H: Integer;
 begin
   OldDpi := PixelsPerInch;
   if (NewDpi < 48) or (OldDpi < 48) or (NewDpi = OldDpi) then Exit;
+  W := MulDiv(ClientWidth, NewDpi, OldDpi);
+  H := MulDiv(ClientHeight, NewDpi, OldDpi);
   { before anything has its new size }
   PrepareTree(Self);
   DisableAlign;
@@ -581,6 +680,14 @@ begin
     AutoAdjustLayout(lapAutoAdjustForDPI, OldDpi, NewDpi, Width, MulDiv(Width, NewDpi, OldDpi));
     PixelsPerInch := NewDpi;
     CurDpi := NewDpi;
+    { the LCL scales the size without the caption and frame of Windows, which
+      are client area here: a window of a fixed size would lose a strip at its
+      lower edge }
+    if HandleAllocated and (FTitleBar <> nil) and not (BorderStyle in [bsSizeable, bsSizeToolWin]) then
+    begin
+      ClientWidth := W;
+      ClientHeight := H;
+    end;
   finally
     EnableAlign;
   end;
@@ -596,8 +703,65 @@ begin
   { descendants re-layout DPI dependent parts here }
 end;
 
+function TAuForm.FormBack: TARGB;
+begin
+  Result := clBg;
+end;
+
+{ the owners that place controls in OnResize: the event comes only with
+  another size }
+procedure ResizeEvents(C: TWinControl);
+var
+  I: Integer;
+begin
+  for I := 0 to C.ControlCount - 1 do
+  begin
+    if (C.Controls[I] is TAuControl) and Assigned(C.Controls[I].OnResize) then C.Controls[I].OnResize(C.Controls[I]);
+    if C.Controls[I] is TWinControl then ResizeEvents(TWinControl(C.Controls[I]));
+  end;
+end;
+
+procedure RelayoutAllForms;
+var
+  I, Dpi: Integer;
+  F: TCustomForm;
+begin
+  if Screen = nil then Exit;
+  Dpi := CurDpi;
+  try
+    { as after a change of the scaling, with the same scaling: a control that
+      keeps measured texts lays itself out in DpiChanged or Resize }
+    for I := 0 to Screen.CustomFormCount - 1 do
+    begin
+      F := Screen.CustomForms[I];
+      if not (F is TAuForm) then Continue;
+      UseDpiOf(F);
+      F.DisableAlign;
+      try
+        PrepareTree(F);
+        RelayoutTree(F);
+        ResizeEvents(F);
+      finally
+        F.EnableAlign;
+      end;
+    end;
+  finally
+    CurDpi := Dpi;
+  end;
+  RefreshAllForms;
+end;
+
+procedure SetUIFont(AKind: Integer);
+begin
+  if (AKind < 0) or (AKind >= UIFONT_COUNT) then AKind := UIFONT_STANDARD;
+  if AKind = UIFontKind then Exit;
+  UIFontKind := AKind;
+  RelayoutAllForms;
+end;
+
 procedure TAuForm.ThemeChanged(Sender: TObject);
 begin
+  Color := ToTColor(FormBack);
   ThemeUpdated;
   { the fade starts when everybody has heard of the new theme }
   if FThemeShot <> nil then Application.QueueAsyncCall(@ThemeFade, 0);

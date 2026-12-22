@@ -6,7 +6,9 @@
        it is shown as a drive letter of its own (subst, removed at the end),
        so the paths in the screenshots are short and name nothing of this PC
     3. runs --shots at 150 % (--shot-dpi=144) with that library, and the
-       converter's --shot with the first album of it (61-converter.png)
+       converter's --shot with the first album of it (61-converter.png);
+       three more runs beside it for the other layouts and the library as a
+       rail (62-cover-column, 63-top-bar, 64-library-rail)
     4. copies the screenshots the help text uses (![caption](name) lines of
        help\AulumicNS_help.md, with or without {markers} behind them) into
        help\shots and shrinks them, and with them anchors.txt: where the
@@ -58,11 +60,30 @@ try {
   else {
     $lib = Join-Path $libRoot 'Demo Music'
     $args = @("`"--shots=$work\shots`"", "`"--add-folder=$lib`"", '--shot-dpi=144')
+    # the other layouts and the rail: the main window alone is taken from
+    # these runs, each a copy of its own beside the main one
+    $extra = @(@('62-cover-column', '--shot-layout=2'), @('63-top-bar', '--shot-layout=1'), @('64-library-rail', '--shot-rail=3'))
+    $runs = @()
+    foreach ($e in $extra) {
+      $d = "$work\$($e[0])"
+      New-Item -ItemType Directory -Force $d | Out-Null
+      Copy-Item "$proj\bin\Debug\AulumicNS.exe" "$d\"
+      $xargs = @("`"--shots=$d\shots`"", "`"--add-folder=$lib`"", '--shot-dpi=144', $e[1])
+      $x = Start-Process "$d\AulumicNS.exe" -ArgumentList $xargs -PassThru -WorkingDirectory $d
+      $null = $x.Handle
+      $runs += , @($e[0], $x)
+    }
     $p = Start-Process "$work\run\AulumicNS.exe" -ArgumentList $args -PassThru -WorkingDirectory "$work\run"
     if (-not $p.WaitForExit($TimeoutSec * 1000)) { $p.Kill(); 'the screenshots timed out'; $failed = 102 }
     else {
       $h = Join-Path "$work\run" 'heaptrc.log'
       if (Test-Path $h) { Get-Content $h | Select-String 'unfreed memory blocks' | ForEach-Object { $_.Line } }
+      foreach ($r in $runs) {
+        if (-not $r[1].WaitForExit(120000)) { "the run for $($r[0]) timed out" }
+        elseif (Test-Path "$work\$($r[0])\shots\02-dark-playing.png") {
+          Copy-Item "$work\$($r[0])\shots\02-dark-playing.png" "$work\shots\$($r[0]).png"
+        }
+      }
       # the converter's window with the first album of the demo library in its list
       $conv = Join-Path $proj 'AulumicConverter\bin\Debug\AulumicConverter.exe'
       $album = Get-ChildItem $lib -Recurse -Filter *.flac | Sort-Object FullName | Select-Object -First 1 | ForEach-Object { $_.DirectoryName }

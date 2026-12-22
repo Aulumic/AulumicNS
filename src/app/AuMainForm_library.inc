@@ -489,7 +489,7 @@ begin
   It.Enabled := (Node <> nil) and not IsTrack;
   It := FCtxMenu.Add('Collapse all', @MnLibCollapseAll, icTriRight);
   It.Enabled := FLib.Tree.RootCount > 0;
-  { the setting of Preferences > Appearance > Main window, at hand }
+  { the setting of Preferences > Library > Tree, at hand }
   It := FCtxMenu.Add('Auto-collapse other nodes', @MnLibAccordion);
   It.Checked := AppSettings.Data.AccordionEnabled;
   { the groups of the tree, as the four switches of the same card }
@@ -613,6 +613,7 @@ begin
   end;
   FCtxPath := '';
   FLib.RefreshLibrary;
+  UpdateRailItems;
 end;
 
 procedure TMainForm.MnLibExpandAll(Sender: TObject);

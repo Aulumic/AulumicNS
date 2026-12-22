@@ -52,6 +52,16 @@ type
     procedure TheSelectionSurvivesANewOrderOfTheSort;
     procedure OneCopyOfAFileStaysOneCopy;
     procedure ARowHiddenInAClosedAlbumIsNotSelected;
+    procedure AFindMarksTheTracksThatHoldEveryWord;
+    procedure AFindGoesFromTheSelectedTrackAndRound;
+    procedure AFoundTrackInAClosedAlbumOpensItWhenGoneTo;
+    procedure TheMarksFollowTheTracksThroughARebuild;
+    procedure AFindWorksInAFlatList;
+    procedure TheSearchLineOpensAndClosesWithItsButton;
+    procedure TheSearchLineCountsWhereTheSelectionIs;
+    procedure TheSearchLineKeysGoOnAndClose;
+    procedure ACardKeepsItsContentsOffItsRoundCorners;
+    procedure FloatingCardsAreOnAtFirstAndResetWithTheirPage;
     procedure ALongTotalReadsInDaysAndHours;
     procedure AnArtistThatOnlyAddsNamesIsNotRepeated;
     procedure ALineUpOnMostTracksIsNotShownAGuestIs;
@@ -62,7 +72,10 @@ type
 implementation
 
 uses
-  DateUtils, uAppConsts, uSignalText;
+  Types, LCLType, DateUtils, uAppConsts, uSignalText, AuTheme, AuControls, uSettingsManager, AuPrefs;
+
+type
+  TOpenPanel = class(TAuPanel);   // to call its protected AdjustClientRect
 
 const
   ADDED_UNIX = 1500000000;   // 14 Jul 2017
@@ -1134,6 +1147,285 @@ begin
   FPane.SortByColumn(pcNumber);
   AssertFalse('Not sorted', FPane.SortActive);
   AssertEquals('Echo Alpha Delta Bravo Foxtrot Charlie', Shown);
+end;
+
+{ Finding a text: the tracks whose title, artist, album or album artist hold
+  every word are marked - in any order, capitals, accents, full stops and
+  commas not counted. The list stays whole }
+procedure TTestPlaylistPane.AFindMarksTheTracksThatHoldEveryWord;
+var
+  I: Integer;
+begin
+  FTracks[2]^.Title := 'Summer: Presto';
+  FTracks[4]^.Title := 'Été. An evening, in Summer';
+  FTracks[5]^.Artist := 'A Guest';
+  FTracks[0]^.Title := 'R.E.M. live';
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  AssertEquals('No find, no marks', 0, FPane.FoundCount);
+  FPane.SetFind('summer');
+  AssertEquals(2, FPane.FoundCount);
+  for I := 0 to 5 do AssertEquals('Track ' + IntToStr(I), (I = 2) or (I = 4), FPane.IsFound(I));
+  AssertEquals('The list stays whole', 6, FPane.EntryCount);
+  FPane.SetFind('PRESTO  Summer');
+  AssertEquals('Every word, in any order', 1, FPane.FoundCount);
+  AssertTrue(FPane.IsFound(2));
+  FPane.SetFind('summer winter');
+  AssertEquals('A word that is nowhere', 0, FPane.FoundCount);
+  FPane.SetFind('ete evening in');
+  AssertEquals('Accents, full stops and commas do not count', 1, FPane.FoundCount);
+  AssertTrue(FPane.IsFound(4));
+  FPane.SetFind('rem');
+  AssertEquals('Full stops inside a word', 1, FPane.FoundCount);
+  AssertTrue(FPane.IsFound(0));
+  FPane.SetFind('r.e.m live');
+  AssertEquals('And typed with them', 1, FPane.FoundCount);
+  FPane.SetFind('album 2');
+  AssertEquals('The album, and a 2 in a title of another', 3, FPane.FoundCount);
+  AssertTrue(FPane.IsFound(1) and FPane.IsFound(2) and FPane.IsFound(3));
+  FPane.SetFind('guest');
+  AssertEquals('The artist', 1, FPane.FoundCount);
+  AssertTrue(FPane.IsFound(5));
+  FPane.SetFind('summer album 3');
+  AssertEquals('Words in different texts of one track', 1, FPane.FoundCount);
+  AssertTrue(FPane.IsFound(4));
+  FPane.SetFind('   ');
+  AssertEquals('Spaces alone find nothing', 0, FPane.FoundCount);
+  FPane.SetFind('summer');
+  FPane.SetFind('');
+  AssertEquals('The find is over', 0, FPane.FoundCount);
+  AssertFalse(FPane.IsFound(2));
+end;
+
+{ Going to a found track: the first at or after the selected one, then the
+  next or the one before, round past the ends; it is selected, nothing more }
+procedure TTestPlaylistPane.AFindGoesFromTheSelectedTrackAndRound;
+begin
+  FTracks[1]^.Title := 'Summer one';
+  FTracks[2]^.Title := 'Summer two';
+  FTracks[4]^.Title := 'Summer three';
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  FPane.SelectEntry(0);
+  FPane.SetFind('summer');
+  AssertEquals(3, FPane.FoundCount);
+  AssertEquals('The first after the selected track', 1, FPane.FindGo(0));
+  AssertEquals('It is selected', FPane.RowOfEntry(1), FPane.List.FocusedRow);
+  AssertEquals('The first of three', 1, FPane.FindPlace);
+  AssertEquals('On a found track: it stays', 1, FPane.FindGo(0));
+  AssertEquals('The next', 2, FPane.FindGo(1));
+  AssertEquals(2, FPane.FindPlace);
+  AssertEquals(4, FPane.FindGo(1));
+  AssertEquals(3, FPane.FindPlace);
+  AssertEquals('Round to the first', 1, FPane.FindGo(1));
+  AssertEquals('And back round to the last', 4, FPane.FindGo(-1));
+  AssertEquals(2, FPane.FindGo(-1));
+  { from a track that is not found }
+  FPane.SelectEntry(3);
+  AssertEquals('On no found track', 0, FPane.FindPlace);
+  AssertEquals('The first after it', 4, FPane.FindGo(0));
+  FPane.SelectEntry(3);
+  AssertEquals('The one before it', 2, FPane.FindGo(-1));
+  FPane.SelectEntry(5);
+  AssertEquals('After the last: the first', 1, FPane.FindGo(0));
+  FPane.SetFind('nowhere');
+  AssertEquals('Nothing found: nowhere to go', -1, FPane.FindGo(1));
+  AssertEquals('The selection stays', FPane.RowOfEntry(1), FPane.List.FocusedRow);
+end;
+
+{ A found track in a closed album: the album opens when the find goes to it,
+  not for its mark alone }
+procedure TTestPlaylistPane.AFoundTrackInAClosedAlbumOpensItWhenGoneTo;
+begin
+  FTracks[2]^.Title := 'Summer two';
+  FTracks[5]^.Title := 'Summer three';
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  FPane.SelectEntry(0);
+  FPane.CollapseAll;
+  FPane.SetFind('summer');
+  AssertEquals(2, FPane.FoundCount);
+  AssertFalse('Marking opens nothing', FPane.List.IsVisibleRow(FPane.RowOfEntry(2)));
+  AssertEquals(2, FPane.FindGo(0));
+  AssertTrue('Its album is open', FPane.List.IsVisibleRow(FPane.RowOfEntry(2)));
+  AssertEquals('The track is selected', FPane.RowOfEntry(2), FPane.List.FocusedRow);
+  AssertFalse('The other album stays closed', FPane.List.IsVisibleRow(FPane.RowOfEntry(5)));
+end;
+
+{ The marks belong to the tracks: after tracks left, a tag changed or another
+  order, the same text marks what holds it now }
+procedure TTestPlaylistPane.TheMarksFollowTheTracksThroughARebuild;
+var
+  Idx: TIntArray;
+begin
+  FTracks[2]^.Title := 'Summer two';
+  FTracks[4]^.Title := 'Summer three';
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  FPane.SetFind('summer');
+  Idx := nil;
+  SetLength(Idx, 1);
+  Idx[0] := 0;
+  FPane.RemoveEntries(Idx);
+  AssertEquals(2, FPane.FoundCount);
+  AssertTrue('One place up', FPane.IsFound(1) and FPane.IsFound(3));
+  AssertFalse(FPane.IsFound(2));
+  { a title read again from the library }
+  FTracks[5]^.Title := 'A late summer';
+  FPane.SyncWithLibrary;
+  AssertEquals('A new title that holds the text', 3, FPane.FoundCount);
+  AssertTrue(FPane.IsFound(4));
+  FTracks[2]^.Title := 'Autumn';
+  FPane.SyncWithLibrary;
+  AssertEquals('A title that lost it', 2, FPane.FoundCount);
+  AssertFalse(FPane.IsFound(1));
+  { everything gone }
+  FPane.Clear;
+  AssertEquals(0, FPane.FoundCount);
+  AssertFalse(FPane.IsFound(0));
+  AssertEquals(-1, FPane.FindGo(1));
+  { and tracks added while the find is on }
+  FPane.AddTracks(FTracks);
+  AssertEquals('New tracks are marked too', 2, FPane.FoundCount);
+end;
+
+procedure TTestPlaylistPane.AFindWorksInAFlatList;
+begin
+  FTracks[0]^.Title := 'Summer one';
+  FTracks[5]^.Title := 'Summer six';
+  FPane.SetView(gmFlat, '', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  FPane.SelectEntry(1);
+  FPane.SetFind('summer');
+  AssertEquals(2, FPane.FoundCount);
+  AssertEquals('The first after the selected track', 5, FPane.FindGo(0));
+  AssertEquals('Round to the first', 0, FPane.FindGo(1));
+  AssertEquals(5, FPane.FindGo(1));
+  AssertEquals('Selected', FPane.RowOfEntry(5), FPane.List.FocusedRow);
+  AssertEquals(2, FPane.FindPlace);
+end;
+
+{ The magnifier opens the search line and marks itself; a second click
+  closes it, and the marks go with it }
+procedure TTestPlaylistPane.TheSearchLineOpensAndClosesWithItsButton;
+begin
+  FTracks[2]^.Title := 'Summer two';
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  AssertFalse('Shut at first', FPane.FindOpen);
+  FPane.BtnFind.Click;
+  AssertTrue('Open', FPane.FindOpen);
+  AssertTrue('The button shows it', FPane.BtnFind.Active);
+  FPane.FindFor('summer');
+  AssertEquals(1, FPane.FoundCount);
+  AssertEquals('The text stays in the field', 'summer', FPane.FindEdit.Text);
+  FPane.BtnFind.Click;
+  AssertFalse('Shut again', FPane.FindOpen);
+  AssertFalse(FPane.BtnFind.Active);
+  AssertEquals('The marks are gone', 0, FPane.FoundCount);
+  AssertEquals('The field is empty', '', FPane.FindEdit.Text);
+  FPane.OpenFind;
+  AssertEquals('Opened again: nothing searched yet', 0, FPane.FoundCount);
+end;
+
+{ The count in the field: where the selection is among the tracks found }
+procedure TTestPlaylistPane.TheSearchLineCountsWhereTheSelectionIs;
+begin
+  FTracks[1]^.Title := 'Summer one';
+  FTracks[2]^.Title := 'Summer two';
+  FTracks[4]^.Title := 'Summer three';
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  FPane.SelectEntry(0);
+  FPane.OpenFind;
+  AssertEquals('Nothing typed: no count', '', FPane.FindEdit.RightText);
+  FPane.FindFor('summer');
+  AssertEquals('1 of 3', FPane.FindEdit.RightText);
+  FPane.FindStep(1);
+  AssertEquals('2 of 3', FPane.FindEdit.RightText);
+  FPane.SelectEntry(3);
+  FPane.UpdateFindCount;
+  AssertEquals('Off the tracks found', '3 found', FPane.FindEdit.RightText);
+  FPane.FindFor('winter');
+  AssertEquals('Nothing found', FPane.FindEdit.RightText);
+  FPane.FindFor('');
+  AssertEquals('Emptied', '', FPane.FindEdit.RightText);
+end;
+
+{ In the field: Enter goes on, Shift+Enter back, Escape closes the line }
+procedure TTestPlaylistPane.TheSearchLineKeysGoOnAndClose;
+var
+  Key: Word;
+begin
+  FTracks[1]^.Title := 'Summer one';
+  FTracks[2]^.Title := 'Summer wind';
+  FTracks[4]^.Title := 'Summer two';
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
+  FPane.AddTracks(FTracks);
+  FPane.SelectEntry(0);
+  FPane.FindFor('summer');
+  AssertEquals('Typing goes to the first', FPane.RowOfEntry(1), FPane.List.FocusedRow);
+  Key := VK_RETURN;
+  FPane.FindEdit.OnKeyDown(FPane.FindEdit, Key, []);
+  AssertEquals('The key is taken', 0, Key);
+  AssertEquals('Enter: the next', FPane.RowOfEntry(2), FPane.List.FocusedRow);
+  Key := VK_RETURN;
+  FPane.FindEdit.OnKeyDown(FPane.FindEdit, Key, []);
+  AssertEquals(FPane.RowOfEntry(4), FPane.List.FocusedRow);
+  Key := VK_RETURN;
+  FPane.FindEdit.OnKeyDown(FPane.FindEdit, Key, [ssShift]);
+  AssertEquals('Shift+Enter: the one before', FPane.RowOfEntry(2), FPane.List.FocusedRow);
+  { a text typed but not yet searched: Enter searches it and stays on its
+    first place at or after the selection }
+  FPane.FindEdit.Text := 'summer w';
+  Key := VK_RETURN;
+  FPane.FindEdit.OnKeyDown(FPane.FindEdit, Key, []);
+  AssertEquals('Searched at once', 2, FPane.FoundCount);
+  AssertEquals('Its first place', FPane.RowOfEntry(2), FPane.List.FocusedRow);
+  Key := VK_ESCAPE;
+  FPane.FindEdit.OnKeyDown(FPane.FindEdit, Key, []);
+  AssertFalse('Escape closes the line', FPane.FindOpen);
+  AssertEquals('And takes the marks away', 0, FPane.FoundCount);
+  AssertEquals('The selection stays', FPane.RowOfEntry(2), FPane.List.FocusedRow);
+end;
+
+{ The pane as a card: its aligned contents stay off the edges, far enough that
+  no square corner sticks out of the round one, and go back without the card }
+procedure TTestPlaylistPane.ACardKeepsItsContentsOffItsRoundCorners;
+var
+  Before, Rc: TRect;
+  In_: Integer;
+
+  { the area the aligned contents get }
+  function Inner: TRect;
+  begin
+    Result := Rect(0, 0, FPane.Width, FPane.Height);
+    TOpenPanel(TAuPanel(FPane)).AdjustClientRect(Result);
+  end;
+
+begin
+  Before := Inner;
+  FPane.Card := True;
+  In_ := S(CARD_INSET);
+  Rc := Inner;
+  AssertEquals('Left', Before.Left + In_, Rc.Left);
+  AssertEquals('Right', Before.Right - In_, Rc.Right);
+  AssertEquals('Bottom', Before.Bottom - In_, Rc.Bottom);
+  AssertTrue('Inside the round corner', In_ >= S(CARD_RADIUS) * 0.293);
+  FPane.Card := False;
+  AssertTrue('As before', Inner = Before);
+end;
+
+procedure TTestPlaylistPane.FloatingCardsAreOnAtFirstAndResetWithTheirPage;
+var
+  D, Def: TAppSettingsData;
+begin
+  Def := AppSettings.DefaultData;
+  AssertTrue('On at a first start', Def.FloatingCards);
+  D := Def;
+  D.FloatingCards := False;
+  CopyPageDefaults(PREFS_APPEARANCE, Def, D);
+  AssertTrue('Put back with its page', D.FloatingCards);
 end;
 
 initialization

@@ -439,6 +439,7 @@ begin
     D^.Current.Track := Meta.TrackNumber;
     D^.Current.Disc := Meta.DiscNumber;
     D^.Current.DateStr := Meta.DateStr;
+    D^.Current.PreEmphasis := Meta.PreEmphasis;
     if D^.Current.Title = '' then D^.Current.Title := ExtractFileName(D^.FilePath);
     { a tag that could not be read: never saved (it would clear the real tags) }
     if not Meta.ReadOk then

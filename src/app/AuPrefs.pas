@@ -9,7 +9,7 @@ unit AuPrefs;
   title bar): the pages on the left, every setting with a description
   line under its name (no hint bar).
 
-  Twelve pages, grouped by subject. A page may have a row of TABS under its
+  Eleven pages, grouped by subject. A page may have a row of TABS under its
   heading: the first tab holds what is changed now and then, the others what
   is set once and then left alone. Only the rows of the tab shown are on the
   page, so nothing opens, moves or scrolls: every tab of every page fits the
@@ -19,13 +19,13 @@ unit AuPrefs;
   tab where a neighbouring subject lives.
 
     Library      Folders: the library folders (with Scan and Repair),
-                 watching the folders, the scan at start. Cue files: reading
+                 watching the folders, the scan at start. Tree: its double
+                 click, the accordion, the groups shown. Cue files: reading
                  them, their code page
-    Appearance   General: theme and accent (shown at once; Cancel puts them
-                 back), the text size, compact rows. Pane sizes: the text
-                 and tile sizes of the panes
-    Main window  the library tree's double click and accordion; the groups
-                 and the peak meter shown or not
+    Appearance   Layout: the main window's layout, floating cards, the meter, the waveform. Colours:
+                 theme, colour profile and accent (shown at once; Cancel
+                 puts them back). Sizes: the text size, compact rows, the
+                 text and tile sizes of the panes
     Playlists    the default grouping and formats of the playlists, cursor
                  follows playback
     Output       WASAPI exclusive / ASIO, the device, the PCM buffer.
@@ -60,7 +60,7 @@ interface
 
 uses
   Classes, SysUtils, Math, Controls, Forms, LCLType,
-  AuGfx, AuAnim, AuTheme, AuIcons, AuControls, AuLists, AuForms, AuFolderPicker,
+  AuGfx, AuAnim, AuTheme, AuIcons, AuControls, AuLists, AuForms, AuMenus, AuFolderPicker, AuLayoutPicker,
   uAppConsts, uSettingsManager, uLibraryManager, uPlaybackManager, AuRemoteQr, AuRemoteAccess;
 
 type
@@ -73,25 +73,26 @@ type
 const
   PREFS_LIBRARY = 0;
   PREFS_APPEARANCE = 1;
-  PREFS_MAINWINDOW = 2;
-  PREFS_PLAYLISTS = 3;
-  PREFS_OUTPUT = 4;
-  PREFS_DSD = 5;
-  PREFS_RESAMPLER = 6;
-  PREFS_VOLUME = 7;
-  PREFS_SYSTEM = 8;
-  PREFS_NETWORK = 9;
-  PREFS_REMOTE = 10;
-  PREFS_SHORTCUTS = 11;
-  PREFS_PAGE_COUNT = 12;
+  PREFS_PLAYLISTS = 2;
+  PREFS_OUTPUT = 3;
+  PREFS_DSD = 4;
+  PREFS_RESAMPLER = 5;
+  PREFS_VOLUME = 6;
+  PREFS_SYSTEM = 7;
+  PREFS_NETWORK = 8;
+  PREFS_REMOTE = 9;
+  PREFS_SHORTCUTS = 10;
+  PREFS_PAGE_COUNT = 11;
 
   { the tabs of the pages that have a row of them (AppSettings.Data.PrefsTabs
     lists the ids of the shown ones while the program runs). The first tab of
     a page holds what is changed now and then, the others what is set once. }
   TAB_FOLDERS = 'folders';
   TAB_CUE = 'cue';
-  TAB_APPEARANCE = 'appearance';
-  TAB_PANETEXT = 'panetext';
+  TAB_TREE = 'tree';
+  TAB_LAYOUT = 'layout';
+  TAB_COLOURS = 'colours';
+  TAB_SIZES = 'sizes';
   TAB_RESAMPLER = 'resampler';
   TAB_FILTER = 'filter';
   TAB_SYSTEM = 'system';
@@ -138,14 +139,19 @@ procedure PrefsStoreValues(AForm: TAuForm);
 { A click on the accent circle AKind of the dialog AForm, and a drag of the
   custom accent's slider to AHue (tests) }
 procedure PrefsPickAccent(AForm: TAuForm; AKind: Integer);
+procedure PrefsPickProfile(AForm: TAuForm; AProfile: Integer);
+{ the choice of the font of kind AKind in the dialog AForm, and the names it
+  lists, with commas (tests) }
+procedure PrefsPickFont(AForm: TAuForm; AKind: Integer);
+function PrefsFontNames(AForm: TAuForm): string;
 procedure PrefsSlideHue(AForm: TAuForm; AHue: Integer);
 { one step of a drag of that slider, and a tick of the timer that puts the
   hue to work (tests) }
 procedure PrefsDragHue(AForm: TAuForm; AHue: Integer);
 procedure PrefsHueTick(AForm: TAuForm);
-{ The row of the custom accent's hue: whether it is shown, and the top of the
-  Text size row under it, in pixels of the dialog (tests) }
-function PrefsHueRowShown(AForm: TAuForm; out ATextSizeTop: Integer): Boolean;
+{ The row of the custom accent's hue: whether it is shown, and the height of
+  its tab (tests) }
+function PrefsHueRowShown(AForm: TAuForm; out ATabHeight: Integer): Boolean;
 { The dialog as ShowPreferences makes it, not shown: with the tabs that were
   shown last time (tests) }
 function PrefsFormAsOpened(AOwner: TComponent; AFolders: TStrings; APage: Integer): TAuForm;
@@ -173,11 +179,15 @@ var
   (the device is compared by the caller) }
 function PlaybackRestartNeeded(const A, B: TManagerConfig): Boolean;
 
+{ the menu AMenu anew: the fonts Windows has got, a dot at AKind (at Standard
+  where Windows has not got it), each entry's Tag its kind (UIFONT_*) }
+procedure FillFontMenu(AMenu: TAuMenu; AKind: Integer; AClick: TNotifyEvent);
+
 implementation
 
 uses
   Dialogs, uAppStrings, uOSUtils, uLibraryWatcher, uAudioUtils, uSettingsLog, AuDialogs,
-  ALAudioEngine, uPlaylistFormat, AuFormatBoxes, AuMenus, AuTagLoader, Clipbrd, AuRemoteServer, uDataBackup, AuSettings;
+  ALAudioEngine, uPlaylistFormat, AuFormatBoxes, AuTagLoader, Clipbrd, AuRemoteServer, uDataBackup, AuSettings;
 
 function PlaybackRestartNeeded(const A, B: TManagerConfig): Boolean;
 begin
@@ -203,6 +213,7 @@ begin
     (A.DSDBufferMs <> B.DSDBufferMs) or
     (A.DsdToPcmGain <> B.DsdToPcmGain) or
     (A.DsdLowPassFilter <> B.DsdLowPassFilter) or
+    (A.Deemphasis <> B.Deemphasis) or
     (A.UseHighResTimer <> B.UseHighResTimer) or
     (A.OptimizeAffinity <> B.OptimizeAffinity) or
     (A.EnableMMCSS <> B.EnableMMCSS);
@@ -250,7 +261,7 @@ type
     FOnScan: TPrefsScanEvent;
     FOnApply: TPrefsApplyEvent;
     FBtnReset, FBtnApply: TAuButton;
-    FOrigTheme, FOrigAccent, FOrigHue: Integer;
+    FOrigTheme, FOrigAccent, FOrigHue, FOrigProfile: Integer;
     { the row of the custom accent's hue: shown only while Custom is chosen;
       hidden, the rows under it move up by its height }
     FHuePanel: TWinControl;
@@ -262,6 +273,7 @@ type
       every window, which is far slower than the mouse moves }
     FHueTimer: TAuTimer;
     FHueDue: Boolean;
+    FFilling: Boolean;                 // the colour boxes are being filled in: no preview
     FNav: TAuListView;
     FPages: array of TAuScrollBox;
     FNeed: array of Integer;          // the height each page's content needs (logical)
@@ -286,7 +298,8 @@ type
     FBtnAdd, FBtnRemove, FBtnScan, FBtnRepair: TAuButton;
     FBtnOpenFolder: TAuButton;        // Explorer at the selected library folder
     FFolderMenu: TAuMenu;             // the menu of a right-clicked folder (kept until its entry ran)
-    FWatch, FRescan, FCueFiles, FAccordion, FCursorFollows, FStickyHeaders, FCompactRows: TAuSwitch;
+    FPageHost: TAuPanel;          // the pages' card (floating look; else they lie on Body)
+    FWatch, FRescan, FCueFiles, FAccordion, FCursorFollows, FStickyHeaders, FCompactRows, FCards, FRail: TAuSwitch;
     FDblClick: TAuCombo;
     FCuePage: TAuCombo;
     FScanning: Boolean;
@@ -295,7 +308,7 @@ type
     FDevice: TAuCombo;
     FDevIds: TStringList;
     FWasapiId, FAsioId: string;
-    FDoP, FDsdLowPass: TAuSwitch;
+    FDoP, FDsdLowPass, FDeemph: TAuSwitch;
     FDsdGain, FPcmBuffer, FDsdBuffer, FStartSilence: TAuCombo;
     { resampler }
     FResample, FNoDsdResample: TAuSwitch;
@@ -305,6 +318,11 @@ type
     FReplayGain, FPreamp: TAuCombo;
     { appearance }
     FTheme: TAuSegmented;
+    FProfile, FUIFont: TAuCombo;
+    { the kinds FUIFont lists: those Windows has }
+    FFontKinds: array of Integer;
+    FOrigFont: Integer;
+    FLayout: TLayoutPicker;
     FAccent: TAuSwatches;
     FAccentHue: TAuHueSlider;
     FAnimations, FGpuPaint: TAuSwitch;
@@ -368,7 +386,6 @@ type
     procedure BuildResampler;
     procedure BuildVolume;
     procedure BuildAppearance;
-    procedure BuildMainWindow;
     procedure BuildSystem;
     procedure BuildNetwork;
     procedure BuildRemote;
@@ -393,6 +410,10 @@ type
     procedure ApiChange(Sender: TObject);
     procedure DeviceChange(Sender: TObject);
     procedure ThemePreview(Sender: TObject);
+    procedure RailPreview(Sender: TObject);
+    procedure FontPreview(Sender: TObject);
+    procedure ShowFont(AKind: Integer);
+    function FontChosen: Integer;
     procedure HuePreview(Sender: TObject);
     procedure HueTick(Sender: TObject);
     procedure ApplyHue;
@@ -452,6 +473,9 @@ const
   TABROW_INSET = 14;         // a tab's text begins this far inside the row
   PAGE_W = DLG_W - SIDE_W;
   TEXT_SIZES: array[0..3] of Integer = (90, 100, 110, 120);
+  { the fonts UIFONT_* }
+  FONT_NAMES: array[0..UIFONT_COUNT - 1] of string = ('Standard (Segoe UI)', 'Technical (Bahnschrift)', 'Soft (Calibri)',
+    'Book (titles in Sitka)');
   { under the two target rate boxes of the Resampler page (the warning takes
     the description's place and must not need more lines than it) }
   TARGET_NOTE_44 = 'For the 44.1 kHz family. A DSD rate converts to DSD.';
@@ -459,7 +483,7 @@ const
   TARGET_NOTE_WARNING = 'DSD512 needs much power. Choose lower if it stutters.';
 
   { the keyboard shortcuts of the Shortcuts page }
-  SHORTCUTS: array[0..39, 0..1] of string = (
+  SHORTCUTS: array[0..42, 0..1] of string = (
     ('Space', 'Play / pause'),
     ('Ctrl+Left / Ctrl+Right', 'Back / forward 10 seconds'),
     ('Ctrl+Up / Ctrl+Down', 'Volume up / down'),
@@ -473,7 +497,10 @@ const
     ('Media keys', 'Play / pause, stop, next, previous'),
     ('Ctrl+O', 'Add files to the playlist'),
     ('Ctrl+F', 'Search the library'),
+    ('Ctrl+Shift+F', 'Search the playlist'),
+    ('F3 / Shift+F3', 'Next / previous place found'),
     ('Ctrl+G', 'Library as a tree / as album tiles'),
+    ('Ctrl+B', 'Library as a rail on / off'),
     ('F11', 'Full screen on / off'),
     ('F12', 'Mini player on / off'),
     ('Enter', 'Play the selection (library or playlist)'),
@@ -506,6 +533,23 @@ var
   { how far each page was scrolled when the window was closed (pixels); as
     the page and the tabs shown, kept only while the program runs }
   GPrefsScroll: array[0..PREFS_PAGE_COUNT - 1] of Integer;
+
+procedure FillFontMenu(AMenu: TAuMenu; AKind: Integer; AClick: TNotifyEvent);
+var
+  I: Integer;
+  It: TAuMenuItem;
+begin
+  if not UIFontAvailable(AKind) then AKind := UIFONT_STANDARD;
+  AMenu.Clear;
+  for I := 0 to UIFONT_COUNT - 1 do
+    if UIFontAvailable(I) then
+    begin
+      It := AMenu.Add(FONT_NAMES[I], AClick, icNone, '', I);
+      It.Tag := I;
+      It.Radio := True;
+      It.Checked := I = AKind;
+    end;
+end;
 
 procedure FillOptions(C: TAuCombo; const AOpts: array of TFormatDef);
 var
@@ -591,7 +635,7 @@ end;
 function PrefsPageTopic(APage: Integer): string;
 const
   { in the order of the PREFS_* constants, as the pages are named }
-  NAMES: array[0..PREFS_PAGE_COUNT - 1] of string = ('Library', 'Appearance', 'Main window',
+  NAMES: array[0..PREFS_PAGE_COUNT - 1] of string = ('Library', 'Appearance',
     'Playlists', 'Output', 'DSD', 'Resampler', 'Volume', 'System', 'Network', 'Remote control', 'Shortcuts');
 begin
   if (APage < 0) or (APage >= PREFS_PAGE_COUNT) then Exit('Preferences');
@@ -607,26 +651,28 @@ begin
         D.AutoRescanLibrary := ADef.AutoRescanLibrary;
         D.ReadCueFiles := ADef.ReadCueFiles;
         D.CueCodePage := ADef.CueCodePage;
-      end;
-    PREFS_APPEARANCE:
-      begin
-        D.ThemeMode := ADef.ThemeMode;
-        D.Accent := ADef.Accent;
-        D.AccentHue := ADef.AccentHue;
-        D.UIFontSize := ADef.UIFontSize;
-        D.CompactRows := ADef.CompactRows;
-        D.LibraryFontSize := ADef.LibraryFontSize;
-        D.PlaylistFontSize := ADef.PlaylistFontSize;
-        D.LibraryTileSize := ADef.LibraryTileSize;
-      end;
-    PREFS_MAINWINDOW:
-      begin
         D.DoubleClickAction := ADef.DoubleClickAction;
         D.AccordionEnabled := ADef.AccordionEnabled;
         D.ShowLibArtist := ADef.ShowLibArtist;
         D.ShowLibComposer := ADef.ShowLibComposer;
         D.ShowLibAlbum := ADef.ShowLibAlbum;
         D.ShowLibGenre := ADef.ShowLibGenre;
+      end;
+    PREFS_APPEARANCE:
+      begin
+        D.ThemeMode := ADef.ThemeMode;
+        D.Accent := ADef.Accent;
+        D.AccentHue := ADef.AccentHue;
+        D.ColourProfile := ADef.ColourProfile;
+        D.UIFont := ADef.UIFont;
+        D.UIFontSize := ADef.UIFontSize;
+        D.CompactRows := ADef.CompactRows;
+        D.WindowLayout := ADef.WindowLayout;
+        D.FloatingCards := ADef.FloatingCards;
+        D.LibraryRail := ADef.LibraryRail;
+        D.LibraryFontSize := ADef.LibraryFontSize;
+        D.PlaylistFontSize := ADef.PlaylistFontSize;
+        D.LibraryTileSize := ADef.LibraryTileSize;
         D.ShowPeakmeter := ADef.ShowPeakmeter;
         D.MeterSpectrum := ADef.MeterSpectrum;
         D.WaveformSeekBar := ADef.WaveformSeekBar;
@@ -643,6 +689,7 @@ begin
       begin
         D.Audio.PCMBufferMs := ADef.Audio.PCMBufferMs;
         D.Audio.StartSilenceMs := ADef.Audio.StartSilenceMs;
+        D.Audio.Deemphasis := ADef.Audio.Deemphasis;
       end;
     PREFS_DSD:
       begin
@@ -724,11 +771,13 @@ begin
       AFolders.Assign(F.FFolders);
     end
     else if (Ord(ThemeMode) <> F.FOrigTheme) or (AccentIndex <> F.FOrigAccent) or
-      (AccentHue <> F.FOrigHue) then
+      (AccentHue <> F.FOrigHue) or (ColourProfile <> F.FOrigProfile) then
     begin
+      ColourProfile := F.FOrigProfile;
       AccentHue := F.FOrigHue;
       SetTheme(TAuThemeMode(F.FOrigTheme), F.FOrigAccent);
     end;
+    if not Result then SetUIFont(F.FOrigFont);
   finally
     GPrefs := nil;
     F.Free;
@@ -765,6 +814,8 @@ begin
   FOrigTheme := Ord(ThemeMode);
   FOrigAccent := AccentIndex;
   FOrigHue := AccentHue;
+  FOrigProfile := ColourProfile;
+  FOrigFont := UIFontKind;
 
   Bottom := TAuPanel.Create(Self);
   Bottom.Parent := Body;
@@ -792,6 +843,27 @@ begin
   FNav.AddColumn('', 100, 0, True);
   FNav.AutoFit := True;
   FNav.BackRole := crPanel;
+  if CardsOn then
+  begin
+    { three cards: the page list, the page and the line of buttons. The gaps
+      come out of the list and the button line, so the pages keep their room }
+    TitleBar.BackRole := crCanvas;
+    TAuPanel(Body).BackRole := crCanvas;
+    Bottom.BackRole := crSurface;
+    Bottom.CardMargin := Rect(CARD_GAP, CARD_GAP, CARD_GAP, CARD_GAP);
+    Bottom.Card := True;
+    Side.BackRole := crSurface;
+    Side.CardMargin := Rect(CARD_GAP, 0, CARD_GAP, 0);
+    Side.Card := True;
+    FNav.BackRole := crSurface;
+    FNav.BorderSpacing.Around := S(2);
+    FPageHost := TAuPanel.Create(Self);
+    FPageHost.Parent := Body;
+    FPageHost.Align := alClient;
+    FPageHost.BackRole := crSurface;
+    FPageHost.CardMargin := Rect(0, 0, CARD_GAP, 0);
+    FPageHost.Card := True;
+  end;
   FNav.OnDrawCell := @NavCell;
   FNav.OnTypeText := @NavRowName;
   FNav.OnSelChange := @NavSel;
@@ -800,7 +872,6 @@ begin
   { in the order of the PREFS_* constants }
   BuildLibrary;
   BuildAppearance;
-  BuildMainWindow;
   BuildPlaylists;
   BuildOutput;
   BuildDsd;
@@ -905,7 +976,7 @@ var
   L: TAuLabel;
 begin
   Box := TAuScrollBox.Create(Self);
-  Box.Parent := Body;
+  if FPageHost <> nil then Box.Parent := FPageHost else Box.Parent := Body;
   Box.Align := alClient;
   Box.Visible := False;
   N := Length(FPages);
@@ -1381,6 +1452,17 @@ begin
     'New and changed files show up by themselves. Network folders need Rescan (Ctrl+F5).');
   FRescan := SwitchRow('Auto-scan on startup',
     'Check the library for changes every time Aulumic starts.');
+  BeginTab(TAB_TREE, 'Tree');
+  FDblClick := ComboRow('Double click',
+    'On a library folder: play it, or only open or close it.', DBLCLICK_OPTIONS);
+  FAccordion := SwitchRow('Auto-collapse other nodes (accordion)',
+    'Closes the other open folders when one is opened.');
+  { the switches of Show need no description: their names say it all }
+  Section('Show');
+  FShowArtist := SwitchRow('Artists', '');
+  FShowComposer := SwitchRow('Composers', '');
+  FShowAlbum := SwitchRow('Albums', '');
+  FShowGenre := SwitchRow('Genres', '');
   BeginTab(TAB_CUE, 'Cue files');
   FCueFiles := SwitchRow('Read cue files',
     'An album in one file with a cue file beside it shows as the tracks of the cue file.');
@@ -1421,6 +1503,8 @@ begin
     'Stutters or dropouts? Make it larger. Default: 250 ms.', BUFFER_SIZE_OPTIONS);
   FStartSilence := ComboRow(LBL_SET_START_SILENCE,
     'For a DAC that misses the first note after a change.', START_SILENCE_OPTIONS);
+  FDeemph := SwitchRow(LBL_SET_DEEMPHASIS,
+    'Tracks marked as recorded with pre-emphasis play through the matching filter.');
   LinkRow(['DSD', 'Performance'], [PREFS_DSD, PREFS_SYSTEM], ['', TAB_THREAD]);
   EndPage;
 end;
@@ -1503,15 +1587,36 @@ begin
 end;
 
 procedure TPrefsForm.BuildAppearance;
+var
+  I: Integer;
 begin
   NewPage('Appearance', icSun);
-  BeginTab(TAB_APPEARANCE, 'General');
-  Section('Theme');
+  BeginTab(TAB_LAYOUT, 'Layout');
+  Inc(FY, TextBlock('Main window', 'Where its parts are.', RW) + 10);
+  FLayout := TLayoutPicker.Create(Self);
+  FLayout.Parent := FCur;
+  FLayout.SetBounds(S(FX), S(FY), S(RW), S(LayoutPickerHeight));
+  AddRow(FLayout);
+  Inc(FY, LayoutPickerHeight);
+  FFirstRow := False;
+  FCards := SwitchRow('Floating cards',
+    'The parts of a window as rounded cards with space between them.');
+  FRail := SwitchRow('Library as a rail',
+    'A narrow strip of icons; the library opens over the playlist (Ctrl+B).');
+  FRail.OnChange := @RailPreview;
+  FMeterKind := ComboRow('Meter', 'With the playing track.', METER_OPTIONS);
+  FWaveSeek := SwitchRow('Waveform in the seek bar',
+    'The loudness of the playing track along the bar.');
+  BeginTab(TAB_COLOURS, 'Colours');
   FTheme := TAuSegmented.Create(Self);
   FTheme.SetItems(['Dark', 'Light', 'Follow Windows']);
   FTheme.SetIcons([icMoon, icSun, icSettings]);
   FTheme.OnChange := @ThemePreview;
   SideRow('Theme', 'Dark, light, or the Windows app setting.', FTheme, CTRL_W + 96, 36);
+  FProfile := ComboRow('Colour profile',
+    'The tint of the backgrounds, dark and light.', []);
+  for I := 0 to PROFILE_COUNT - 1 do FProfile.Items.Add(ProfileNames[I]);
+  FProfile.OnChange := @ThemePreview;
   FAccent := TAuSwatches.Create(Self);
   FAccent.OnChange := @ThemePreview;
   SideRow('Accent colour', 'For the selection, sliders and highlights.', FAccent,
@@ -1532,40 +1637,28 @@ begin
   FHueH := FY - FHueH;
   FHueLast := FCur.ControlCount - 1;
   FHueShown := True;
+  BeginTab(TAB_SIZES, 'Fonts and sizes');
+  FUIFont := ComboRow('Font', 'In all windows. Book changes titles only.', []);
+  for I := 0 to UIFONT_COUNT - 1 do
+    if UIFontAvailable(I) then
+    begin
+      SetLength(FFontKinds, Length(FFontKinds) + 1);
+      FFontKinds[High(FFontKinds)] := I;
+      FUIFont.Items.Add(FONT_NAMES[I]);
+    end;
+  FUIFont.OnChange := @FontPreview;
   FTextSize := TAuSegmented.Create(Self);
   FTextSize.SetItems(['Small', 'Normal', 'Large', 'Larger']);
   SideRow('Text size', 'In all windows. The panes have their own.',
     FTextSize, CTRL_W + 30, 36);
   FCompactRows := SwitchRow('Compact rows',
     'Lower rows in the playlist and the library tree.');
-  BeginTab(TAB_PANETEXT, 'Pane sizes');
   FLibFont := SpinRow('Library text size',
     'Also Ctrl+Plus / Ctrl+Minus in the library.', FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   FPlFont := SpinRow('Playlist text size',
     'Also Ctrl+Plus / Ctrl+Minus in the playlist.', FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   FTileSize := ComboRow('Album tile size',
     'Also Ctrl+Plus / Ctrl+Minus in the album tiles.', TILE_SIZE_OPTIONS);
-  EndPage;
-end;
-
-{ what the main window shows and how its library tree answers }
-procedure TPrefsForm.BuildMainWindow;
-begin
-  NewPage('Main window', icHome);
-  Section('Library tree');
-  FDblClick := ComboRow('Double click',
-    'On a library folder: play it, or only open or close it.', DBLCLICK_OPTIONS);
-  FAccordion := SwitchRow('Auto-collapse other nodes (accordion)',
-    'Closes the other open folders when one is opened.');
-  { the switches of Show need no description: their names say it all, and
-    without one the page fits a smaller window too }
-  Section('Show');
-  FShowArtist := SwitchRow('Artists in the library', '');
-  FShowComposer := SwitchRow('Composers in the library', '');
-  FShowAlbum := SwitchRow('Albums in the library', '');
-  FShowGenre := SwitchRow('Genres in the library', '');
-  FMeterKind := ComboRow('Meter', '', METER_OPTIONS);
-  FWaveSeek := SwitchRow('Waveform in the seek bar', '');
   EndPage;
 end;
 
@@ -1866,6 +1959,10 @@ begin
   FCursorFollows.Checked := D.CursorFollowsPlayback;
   FStickyHeaders.Checked := D.StickyHeaders;
   FCompactRows.Checked := D.CompactRows;
+  FLayout.Layout := D.WindowLayout;
+  FCards.Checked := D.FloatingCards;
+  FRail.Checked := D.LibraryRail;
+  FLayout.Rail := D.LibraryRail;
   { output }
   FWasapiId := D.WasapiDeviceID;
   FAsioId := D.AsioDriverID;
@@ -1876,6 +1973,7 @@ begin
   SelectOption(FDsdGain, DSD_GAIN_OPTIONS, IntToStr(D.Audio.DsdToPcmGain));
   SelectOption(FPcmBuffer, BUFFER_SIZE_OPTIONS, IntToStr(D.Audio.PCMBufferMs));
   SelectOption(FStartSilence, START_SILENCE_OPTIONS, IntToStr(D.Audio.StartSilenceMs));
+  FDeemph.Checked := D.Audio.Deemphasis;
   SelectOption(FDsdBuffer, BUFFER_SIZE_OPTIONS, IntToStr(D.Audio.DSDBufferMs));
   { resampler }
   FResample.Checked := D.Audio.ResamplePCM;
@@ -1897,10 +1995,16 @@ begin
     SelectOption(FPreamp, HEADROOM_OPTIONS, IntToStr(Round(D.Audio.PreampDB)));
   FSoftClip.Checked := D.Audio.EnableSoftClipping;
   { appearance }
+  { filling a box in is no choice: a preview after the first of them would put
+    the others, not filled in yet, to work }
+  FFilling := True;
   FTheme.ItemIndex := Ord(ThemeMode);
+  FProfile.ItemIndex := EnsureRange(ColourProfile, 0, PROFILE_COUNT - 1);
+  ShowFont(UIFontKind);
   FAccent.ItemIndex := AccentIndex;
   if (AccentHue >= 0) and (AccentHue <= 359) then FAccentHue.Position := AccentHue
   else FAccentHue.Position := AccentHueOf(clAccent);
+  FFilling := False;
   ShowHueRow(AccentIndex = ACCENT_CUSTOM);
   FAnimations.Checked := D.Animations;
   FGpuPaint.Checked := D.GpuPaint;
@@ -1951,6 +2055,9 @@ begin
   D.CursorFollowsPlayback := FCursorFollows.Checked;
   D.StickyHeaders := FStickyHeaders.Checked;
   D.CompactRows := FCompactRows.Checked;
+  D.WindowLayout := FLayout.Layout;
+  D.FloatingCards := FCards.Checked;
+  D.LibraryRail := FRail.Checked;
   { output }
   D.OutputApi := SelectedApi;
   D.WasapiDeviceID := FWasapiId;
@@ -1960,6 +2067,7 @@ begin
   D.Audio.DsdToPcmGain := OptionInt(FDsdGain, DSD_GAIN_OPTIONS, 6);
   D.Audio.PCMBufferMs := OptionInt(FPcmBuffer, BUFFER_SIZE_OPTIONS, 250);
   D.Audio.StartSilenceMs := OptionInt(FStartSilence, START_SILENCE_OPTIONS, 0);
+  D.Audio.Deemphasis := FDeemph.Checked;
   D.Audio.DSDBufferMs := OptionInt(FDsdBuffer, BUFFER_SIZE_OPTIONS, 500);
   { resampler }
   D.Audio.ResamplePCM := FResample.Checked;
@@ -1986,9 +2094,11 @@ begin
   D.ThemeMode := EnsureRange(FTheme.ItemIndex, 0, 2);
   D.Accent := EnsureRange(FAccent.ItemIndex, 0, AccentKinds - 1);
   D.AccentHue := AccentHue;
+  D.ColourProfile := EnsureRange(FProfile.ItemIndex, 0, PROFILE_COUNT - 1);
   D.Animations := FAnimations.Checked;
   D.GpuPaint := FGpuPaint.Checked;
   D.DarkMode := ThemeIsDark;
+  D.UIFont := FontChosen;
   D.UIFontSize := TEXT_SIZES[EnsureRange(FTextSize.ItemIndex, 0, High(TEXT_SIZES))];
   D.LibraryFontSize := EnsureRange(FLibFont.Value, FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   D.PlaylistFontSize := EnsureRange(FPlFont.Value, FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
@@ -2210,10 +2320,15 @@ begin
   { the theme and the accent are shown at once, as when they are picked }
   if P = PREFS_APPEARANCE then
   begin
+    FFilling := True;
     FTheme.ItemIndex := EnsureRange(Def.ThemeMode, 0, 2);
     AccentHue := Def.AccentHue;
+    FProfile.ItemIndex := Def.ColourProfile;
     FAccent.ItemIndex := EnsureRange(Def.Accent, 0, AccentKinds - 1);
+    ShowFont(Def.UIFont);
+    FFilling := False;
     ThemePreview(nil);
+    FontPreview(nil);
   end;
   AnyChange(nil);
 end;
@@ -2227,6 +2342,8 @@ begin
   FOrigTheme := Ord(ThemeMode);
   FOrigAccent := AccentIndex;
   FOrigHue := AccentHue;
+  FOrigProfile := ColourProfile;
+  FOrigFont := UIFontKind;
   if Assigned(FOnApply) then FOnApply(FFolders);
 end;
 
@@ -2251,8 +2368,41 @@ begin
   if SelectedApi = 1 then FAsioId := Id else FWasapiId := Id;
 end;
 
+{ the row of the font shows the kind AKind (Standard where Windows has not
+  got it) }
+procedure TPrefsForm.ShowFont(AKind: Integer);
+var
+  I: Integer;
+begin
+  FUIFont.ItemIndex := 0;
+  for I := 0 to High(FFontKinds) do
+    if FFontKinds[I] = AKind then FUIFont.ItemIndex := I;
+end;
+
+{ the kind chosen; one that Windows has not got is kept while Standard,
+  shown in its place, is left as it is }
+function TPrefsForm.FontChosen: Integer;
+begin
+  Result := FFontKinds[EnsureRange(FUIFont.ItemIndex, 0, High(FFontKinds))];
+  if (Result = UIFONT_STANDARD) and not UIFontAvailable(UIFontKind) then Result := UIFontKind;
+end;
+
+{ all windows in the font chosen, at once }
+procedure TPrefsForm.FontPreview(Sender: TObject);
+begin
+  if not FFilling then SetUIFont(FontChosen);
+end;
+
+{ the drawings of the layouts show the library as it will be }
+procedure TPrefsForm.RailPreview(Sender: TObject);
+begin
+  FLayout.Rail := FRail.Checked;
+end;
+
 procedure TPrefsForm.ThemePreview(Sender: TObject);
 begin
+  if FFilling then Exit;
+  ColourProfile := EnsureRange(FProfile.ItemIndex, 0, PROFILE_COUNT - 1);
   SetTheme(TAuThemeMode(EnsureRange(FTheme.ItemIndex, 0, 2)), FAccent.ItemIndex);
   { a first choice of Custom takes the hue of the accent before it }
   if (FAccentHue <> nil) and (AccentHue >= 0) then FAccentHue.Position := AccentHue;
@@ -2264,6 +2414,7 @@ end;
   fade (a fade per step would cover the slider with a picture of itself) }
 procedure TPrefsForm.HuePreview(Sender: TObject);
 begin
+  if FFilling then Exit;
   AccentHue := EnsureRange(Round(FAccentHue.Position), 0, 359);
   FAccent.Invalidate;
   FHueDue := True;
@@ -2519,6 +2670,25 @@ begin
   if AForm is TPrefsForm then TPrefsForm(AForm).FAccent.ItemIndex := AKind;
 end;
 
+procedure PrefsPickProfile(AForm: TAuForm; AProfile: Integer);
+begin
+  if not (AForm is TPrefsForm) then Exit;
+  TPrefsForm(AForm).FProfile.ItemIndex := AProfile;
+  TPrefsForm(AForm).ThemePreview(nil);
+end;
+
+procedure PrefsPickFont(AForm: TAuForm; AKind: Integer);
+begin
+  if not (AForm is TPrefsForm) then Exit;
+  TPrefsForm(AForm).ShowFont(AKind);
+  TPrefsForm(AForm).FontPreview(nil);
+end;
+
+function PrefsFontNames(AForm: TAuForm): string;
+begin
+  Result := TPrefsForm(AForm).FUIFont.Items.CommaText;
+end;
+
 procedure PrefsSlideHue(AForm: TAuForm; AHue: Integer);
 var
   F: TPrefsForm;
@@ -2546,15 +2716,15 @@ begin
   if AForm is TPrefsForm then TPrefsForm(AForm).HueTick(nil);
 end;
 
-function PrefsHueRowShown(AForm: TAuForm; out ATextSizeTop: Integer): Boolean;
+function PrefsHueRowShown(AForm: TAuForm; out ATabHeight: Integer): Boolean;
 var
   F: TPrefsForm;
 begin
-  ATextSizeTop := -1;
+  ATabHeight := -1;
   Result := False;
   if not (AForm is TPrefsForm) then Exit;
   F := TPrefsForm(AForm);
-  ATextSizeTop := F.FTextSize.Top;
+  ATabHeight := F.FTabs[F.FHueTab].H;
   Result := F.FAccentHue.Visible;
 end;
 

@@ -62,6 +62,12 @@ type
     OutValidBits   : Integer;   //   and valid bits (24 in 32)
     Channels       : Integer;
     MonoSource     : Boolean;   // a file of one channel, made stereo in the chain
+    // The recording was made with pre-emphasis and plays through the
+    // de-emphasis filter (never bit-perfect)
+    Deemphasis     : Boolean;
+    // The playing track is marked as recorded with pre-emphasis (filled by
+    // the playback manager; True also where the filter is switched off)
+    PreEmphasisMarked: Boolean;
     ToneActive     : Boolean;
     // The parametric equalizer: EqActive = it changes the samples now (the
     // engine's answer); EqWanted = it is switched on, with its profile's

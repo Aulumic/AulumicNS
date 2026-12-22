@@ -452,6 +452,16 @@ type
     ['{8339FDE3-106F-47AB-8373-1C6295EB10B3}']
   end;
 
+  { OpenType features of a font. A feature and a range of a text are records
+    of two 32-bit numbers passed by value: one 64-bit number here, the first
+    of the two in its lower half. }
+  IDWriteTypography = interface(IUnknown)
+    ['{55F1112B-1DC2-4B3C-9541-F46894ED85B6}']
+    function AddFontFeature(AFeature: QWord): HRESULT; stdcall;      // tag, parameter
+    procedure Slot_GetFontFeatureCount; stdcall;
+    procedure Slot_GetFontFeature; stdcall;
+  end;
+
   IDWriteTextFormat = interface(IUnknown)
     ['{9C906818-31D7-4FD3-A151-7C5E225DB55A}']
     function SetTextAlignment(AAlign: UINT): HRESULT; stdcall;
@@ -495,7 +505,7 @@ type
     procedure Slot_SetStrikethrough; stdcall;
     procedure Slot_SetDrawingEffect; stdcall;
     procedure Slot_SetInlineObject; stdcall;
-    procedure Slot_SetTypography; stdcall;
+    function SetTypography(ATypography: IDWriteTypography; ARange: QWord): HRESULT; stdcall;     // start, length
     procedure Slot_SetLocaleName; stdcall;
     procedure Slot_GetMaxWidth; stdcall;
     procedure Slot_GetMaxHeight; stdcall;
@@ -534,7 +544,7 @@ type
     procedure Slot_UnregisterFontFileLoader; stdcall;
     function CreateTextFormat(AFamily: PWideChar; ACollection: IDWriteFontCollection; AWeight, AStyle, AStretch: UINT;
       ASize: Single; ALocale: PWideChar; out AFormat: IDWriteTextFormat): HRESULT; stdcall;
-    procedure Slot_CreateTypography; stdcall;
+    function CreateTypography(out ATypography: IDWriteTypography): HRESULT; stdcall;
     procedure Slot_GetGdiInterop; stdcall;
     function CreateTextLayout(AText: PWideChar; ALength: UINT; AFormat: IDWriteTextFormat; AMaxWidth, AMaxHeight: Single;
       out ALayout: IDWriteTextLayout): HRESULT; stdcall;

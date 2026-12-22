@@ -320,6 +320,7 @@ begin
   begin
     K := TILE_SORT_MENU[I];
     It := FSortMenu.Add(TILE_SORT_NAMES[K], @SortItemClick, icNone, '', Ord(K));
+    It.Radio := True;
     It.Checked := K = FSort;
   end;
   FSortMenu.PopupBelow(FBtnSort, True);

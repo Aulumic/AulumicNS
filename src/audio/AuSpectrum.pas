@@ -11,10 +11,12 @@ unit AuSpectrum;
 
   TSpectrumTap - the samples, on the play thread. Beside its peak meter pass
   the play thread hands every output frame to Add (the mean of the two
-  channels, -1 .. +1); every FDecim-th mean is stored in a ring. FDecim brings
-  the stream's rate down to 44.1 .. 48 kHz (a plain mean of the frames in
-  between: what it folds back from above 22 kHz is far below what a display
-  shows). One writer, one reader, no lock: the writer stores the sample and
+  channels, -1 .. +1); every FDecim-th of them is stored in a ring. FDecim brings
+  the stream's rate down to 44.1 .. 48 kHz, through a low-pass first (a
+  windowed sinc of SPECTRUM_TAPS_PER_OUT taps per sample stored, to 21.6 kHz):
+  a plain mean of the frames in between dimmed the treble by up to 1.7 dB and
+  let ultrasonic noise (DSD converted to PCM) fold into the top bands by up to
+  6 dB. A stream of 44.1 .. 88 kHz is stored as it is. One writer, one reader, no lock: the writer stores the sample and
   then counts it; a reader copies the window it wants and checks afterwards
   that the writer did not come round to it meanwhile. Nothing is stored unless
   SpectrumTapOn is set (by whoever shows a spectrum).
@@ -44,6 +46,8 @@ const
   SPECTRUM_HOLD_MS  = 700;
   SPECTRUM_PEAK_FALL_DB = 25;   // a second, after the hold
   SPECTRUM_RING     = 131072;   // samples the tap keeps (2.7 s: more than the meter's slices and a long device buffer lag behind)
+  SPECTRUM_TAPS_PER_OUT = 32;   // taps of the tap's low-pass per sample it stores
+  SPECTRUM_TAP_CUT_HZ = 21600;  // where that low-pass ends (at most 0.49 of the rate stored)
 
 type
   { TSpectrumTap }
@@ -54,8 +58,11 @@ type
     FWrite: LongInt;          // samples stored so far (wraps)
     FStreamRate: Cardinal;
     FDecim, FFill: Integer;
-    FAcc, FInvDecim: Double;
     FRate: Double;            // of the samples in the ring
+    FTaps: array of Double;   // the low-pass (FDecim > 1)
+    FHist: array of Double;   // the newest FLen frames, twice (the sum needs no wrap)
+    FLen, FAt: Integer;
+    procedure StoreFiltered;
   public
     { play thread }
     // The rate of the frames that follow (a new rate starts a new mean)
@@ -154,34 +161,109 @@ end;
 
 { TSpectrumTap }
 
-procedure TSpectrumTap.SetStreamRate(ARate: Cardinal);
+{ the Bessel function I0, for the Kaiser window }
+function KaiserI0(X: Double): Double;
 var
-  D: Integer;
+  S, T: Double;
+  K: Integer;
+begin
+  S := 1;
+  T := 1;
+  for K := 1 to 50 do
+  begin
+    T := T * Sqr(X / (2 * K));
+    S := S + T;
+    if T < 1e-15 * S then Break;
+  end;
+  Result := S;
+end;
+
+procedure TSpectrumTap.SetStreamRate(ARate: Cardinal);
+const
+  BETA = 8.0;
+var
+  D, I: Integer;
+  Fc, M, X, W, Sum: Double;
 begin
   if (ARate = FStreamRate) or (ARate = 0) then Exit;
   FStreamRate := ARate;
   D := 1;
   while ARate div Cardinal(D + 1) >= 44100 do Inc(D);
   FDecim := D;
-  FInvDecim := 1.0 / D;
-  FAcc := 0;
   FFill := 0;
   FRate := ARate / D;
+  FAt := 0;
+  if D <= 1 then
+  begin
+    FLen := 0;
+    FTaps := nil;
+    FHist := nil;
+    Exit;
+  end;
+  { a windowed sinc to 21.6 kHz (at most 0.49 of the rate stored), its sum 1 }
+  FLen := SPECTRUM_TAPS_PER_OUT * D;
+  SetLength(FTaps, FLen);
+  SetLength(FHist, 2 * FLen);
+  for I := 0 to High(FHist) do FHist[I] := 0;
+  Fc := SPECTRUM_TAP_CUT_HZ;
+  if Fc > 0.49 * FRate then Fc := 0.49 * FRate;
+  Fc := Fc / ARate;
+  M := (FLen - 1) / 2;
+  Sum := 0;
+  for I := 0 to FLen - 1 do
+  begin
+    X := I - M;
+    if Abs(X) < 1e-9 then W := 2 * Fc else W := Sin(2 * Pi * Fc * X) / (Pi * X);
+    W := W * KaiserI0(BETA * Sqrt(Max(0.0, 1 - Sqr(X / (M + 0.5))))) / KaiserI0(BETA);
+    FTaps[I] := W;
+    Sum := Sum + W;
+  end;
+  for I := 0 to FLen - 1 do FTaps[I] := FTaps[I] / Sum;
+end;
+
+procedure TSpectrumTap.StoreFiltered;
+var
+  I: Integer;
+  S0, S1, S2, S3: Double;
+  T, H: PDouble;
+begin
+  { FHist[FAt .. FAt + FLen - 1] runs from the oldest frame to the newest;
+    four sums side by side (FLen is a multiple of SPECTRUM_TAPS_PER_OUT) }
+  T := @FTaps[0];
+  H := @FHist[FAt];
+  S0 := 0; S1 := 0; S2 := 0; S3 := 0;
+  I := 0;
+  while I < FLen do
+  begin
+    S0 := S0 + T[I] * H[I];
+    S1 := S1 + T[I + 1] * H[I + 1];
+    S2 := S2 + T[I + 2] * H[I + 2];
+    S3 := S3 + T[I + 3] * H[I + 3];
+    Inc(I, 4);
+  end;
+  FRing[FWrite and (SPECTRUM_RING - 1)] := (S0 + S1) + (S2 + S3);
+  Inc(FWrite);
+  FFill := 0;
 end;
 
 {$PUSH}{$Q-}{$R-}
 procedure TSpectrumTap.Add(V: Double);
 begin
-  FAcc := FAcc + V;
-  Inc(FFill);
-  if FFill >= FDecim then
+  { the sample first, its count after it: a reader never sees a count whose
+    sample is not written }
+  if FDecim <= 1 then
   begin
-    { the sample first, its count after it: a reader never sees a count
-      whose sample is not written }
-    FRing[FWrite and (SPECTRUM_RING - 1)] := FAcc * FInvDecim;
+    FRing[FWrite and (SPECTRUM_RING - 1)] := V;
     Inc(FWrite);
-    FAcc := 0;
-    FFill := 0;
+  end
+  else
+  begin
+    FHist[FAt] := V;
+    FHist[FAt + FLen] := V;
+    Inc(FAt);
+    if FAt >= FLen then FAt := 0;
+    Inc(FFill);
+    if FFill >= FDecim then StoreFiltered;
   end;
 end;
 

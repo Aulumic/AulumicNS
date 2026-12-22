@@ -349,6 +349,7 @@ begin
   BorderIcons := [biSystemMenu, biMinimize, biMaximize];
   Constraints.MinWidth := S(560);
   Constraints.MinHeight := S(400);
+  FitToWorkArea;
   FFiles := TStringList.Create;
   FFileMenu := TAuMenu.Create;
   FZoom := 1;
@@ -903,6 +904,7 @@ begin
   for I := 0 to FFiles.Count - 1 do
   begin
     It := FFileMenu.Add(ExtractFileName(FFiles[I]), @FilePick, icDocument, '', I);
+    It.Radio := True;
     It.Checked := I = FFileIdx;
   end;
   FFileMenu.PopupBelow(FBtnFile);

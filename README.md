@@ -17,6 +17,7 @@ Aulumic is one program file, `AulumicNS.exe` (NS stands for Native Sound). It ne
 - Lossless, Ogg Vorbis and Opus files with more than two channels (5.1, for example) play as a stereo mix.
 - Cue files (.cue): an album stored as one file plays as its tracks, and never shows twice. The cue sheet may also be a tag inside a FLAC or APE file. Cue files of older rips in Cyrillic, Japanese, Chinese, Korean or other code pages are recognized.
 - Gapless playback, and Stop after current track.
+- De-emphasis for CDs made with pre-emphasis: tracks marked in their cue sheet or by a tag play through the matching filter.
 - A resampler you can leave off, or set up in detail (quality, phase, bandwidth, anti-aliasing).
 - PCM to DSD, for a DAC that treats DSD differently from PCM: all music can go out as DSD64 to DSD512.
 - A full screen view and a mini player.
@@ -30,14 +31,15 @@ Aulumic is one program file, `AulumicNS.exe` (NS stands for Native Sound). It ne
 - A library of your music folders with a tree (folders, artists, composers, albums, genres), search and virtual folders. Local folders are watched for changes.
 - For classical music: the movements of a work under a heading of their own, and browsing by composer.
 - Album tiles: the albums of any part of the library as covers, next to the tree.
-- Playlists and auto-playlists with a query builder, M3U import and export, ratings and favourites.
+- Playlists and auto-playlists with a query builder, a search, M3U import and export, ratings and favourites.
 - A tag editor, a check of the tags for things that don't agree, a check of the files for damage, a cover viewer, a booklet viewer for PDF booklets and artist information.
 
 **Converter**
 - Aulumic Converter, a second program in the same download, converts music files into FLAC, WAV, AIFF, DSF or APE (Monkey's Audio). FLAC and APE compress without losing anything: a converted file plays back every sample of the original, bit for bit, at every compression level. It reads everything Aulumic plays: FLAC, WAV, AIFF, Apple Lossless, AAC, MP3, Ogg Vorbis, Opus, Monkey's Audio, WMA Lossless and DSD (DSF and DFF). It can change the sample rate or bit depth, convert PCM to DSD and back, and copies the tags and covers along. Your original files are never touched. It starts from Aulumic's menus, or on its own.
 
 **Look and feel**
-- Dark and light theme (or follow Windows), an accent colour of choice (one of six, the one of Windows, or any colour), touch scrolling.
+- Three layouts of the main window, and a library that folds into a narrow strip of icons.
+- Dark and light theme (or follow Windows), six colour profiles, an accent colour of choice (one of six, the one of Windows, or any colour), four fonts, touch scrolling.
 - A complete help inside the program (F1).
 
 ![The library as album tiles](help/shots/11-library-tiles.png)
@@ -61,6 +63,7 @@ Aulumic does one thing: it plays your own music files, unchanged, on Windows. So
 - **Other lossy formats (HE-AAC, WMA):** not played; MP3, plain AAC, Ogg Vorbis and Opus are. Aulumic uses no external DLLs, so every format needs its own decoder inside the program. An HE-AAC or WMA file is refused with a message.
 - **Other lossless formats (WavPack):** not at present. APE files made before Monkey's Audio 3.99, with 32 bits or with more than two channels are refused with a message.
 - **SACD ISO images:** not played. DSD plays from DSF and DFF files.
+- **HDCD:** not decoded. HDCD discs play as ordinary 16-bit CDs.
 - **Streaming services (Qobuz, Tidal, Spotify) and internet radio:** no. The services only open their catalogues to programs with a contract, and Aulumic plays files, not streams.
 - **Network playback (UPnP / DLNA):** no. The music has to be in folders the PC can reach; a network share or NAS is fine. A phone or tablet can control Aulumic in its browser, but the sound always comes from the PC.
 - **Remote control from outside the home:** no. The remote control works on the home network only, over plain http.

@@ -21,7 +21,12 @@ unit AuBanner;
   spectrum are own child controls (they repaint up to 20 times a second).
   When the banner is made lower (the splitter below it) the fonts shrink
   and the rows disappear one by one; the spectrum gets lower with them and
-  goes when it would be too low. The background is a
+  goes when it would be too low.
+  As a column (Column) the same things stand below each other: a large
+  cover, the text lines, one person a line, the source at the foot, and the
+  spectrum below it (or the peak meter beside the text). In a low window
+  people, genre and track line give way before the cover gets small.
+  The background is a
   vertical gradient tinted with the main colour of the cover.
   =============================================================================}
 
@@ -54,6 +59,11 @@ type
     FGenreOn, FPeopleOn: Boolean;           // the genre and the people line are shown (Layout)
     FCover: TGfxBitmap;
     FAmbient: TARGB;
+    FCard: Boolean;
+    FColumn: Boolean;
+    { the column's lines (LayoutColumn) }
+    FTitleRect, FGenreRect, FMetaRect, FSourceRect: TRect;
+    FSourceText: string;
     FPlaying: Boolean;
     FTitle, FAlbum, FGenre, FMeta: string;
     FPeople: TPersonArray;
@@ -74,11 +84,16 @@ type
     procedure MeterBack(Sender: TObject; G: TGfx);
     procedure SpectrumBack(Sender: TObject; G: TGfx);
     procedure SetWantSpectrum(V: Boolean);
+    procedure SetCard(V: Boolean);
     procedure PaintBackground(G: TGfx; OffX, OffY, W, H: Single);
     function Ratio: Single;
     function InfoColumnW(R: Single; InfoR, TextL: Integer): Integer;
     function MinH: Integer;
     function MaxH: Integer;
+    procedure SetColumn(V: Boolean);
+    procedure LayoutColumn;
+    procedure PaintColumn(G: TGfx);
+    procedure PaintMarks(G: TGfx);
     procedure Layout;
     { the left end of the badge, booklet and heart row (the right end of the
       source column while none is shown) }
@@ -151,6 +166,14 @@ type
     property Favorite: Boolean read FFavorite write FFavorite;
     property HasBooklet: Boolean read FHasBooklet write FHasBooklet;
     property AmbientColor: TARGB read FAmbient write FAmbient;
+    { the banner as a rounded card on the canvas colour }
+    property Card: Boolean read FCard write SetCard;
+    { everything below each other, for a high and narrow place at the side }
+    property Column: Boolean read FColumn write SetColumn;
+    { where the column shows the cover }
+    property CoverRect: TRect read FRects[bhCover];
+    { the top of the source lines at the column's foot }
+    property ColumnFootTop: Integer read FSourceRect.Top;
     property ShowMeter: Boolean read FShowMeter write SetShowMeter;
     property ShowSpectrum: Boolean read FWantSpectrum write SetWantSpectrum;
     { the spectrum is wanted, but the banner is too narrow for it (the menus
@@ -173,6 +196,9 @@ const
   BannerDefaultHeight = 200;    // unscaled
   BannerMinHeight = 60;
   BannerMaxHeight = 400;
+  ColumnDefaultWidth = 340;     // as a column
+  ColumnMinWidth = 260;
+  ColumnMaxWidth = 560;
 
 { the main colour of a cover for the tint of the banner (the ambient
   colour): the average of about 48 x 48 sampled pixels, colourful pixels
@@ -239,6 +265,10 @@ const
   SpectrumMaxH = 48;   // its height at the default banner height (when there is room)
   RolePt = 10.5;      // the roles behind a name (the names are 12 pt)
   RoleGap = 6;        // between a name and its roles
+  { the column }
+  ColCoverMin = 140;  // lines give way before the cover gets smaller than this
+  ColSpectrumH = 56;  // the spectrum at the foot ...
+  ColSpectrumLowH = 28;  // ... and in a low window
 
 constructor TNowPlayingBanner.Create(AOwner: TComponent);
 begin
@@ -411,7 +441,21 @@ end;
 
 function TNowPlayingBanner.GradBottom: TARGB;
 begin
-  Result := clPanel;
+  if FCard then Result := clSurface else Result := clPanel;
+end;
+
+procedure TNowPlayingBanner.SetCard(V: Boolean);
+begin
+  if V = FCard then Exit;
+  FCard := V;
+  Invalidate;
+end;
+
+procedure TNowPlayingBanner.SetColumn(V: Boolean);
+begin
+  if V = FColumn then Exit;
+  FColumn := V;
+  Changed;
 end;
 
 procedure TNowPlayingBanner.PaintBackground(G: TGfx; OffX, OffY, W, H: Single);
@@ -495,6 +539,11 @@ begin
   FShownArtists := 0;
   H := Height;
   if (Width <= 0) or (H <= 0) then Exit;
+  if FColumn then
+  begin
+    LayoutColumn;
+    Exit;
+  end;
   R := Ratio;
   Step := (MaxH - MinH) div 4;
   TopY := S(20);
@@ -568,7 +617,7 @@ begin
   end;
   { text column: title, album, genre, artists, meta }
   Y := TopY;
-  F := UIFont(FontPx(16 - (1 - R) * 6), True);
+  F := UITitleFont(FontPx(16 - (1 - R) * 6));
   Inc(Y, Ceil(F.LineHeight) + S(10));
   if FAlbum <> '' then
   begin
@@ -657,12 +706,177 @@ begin
   FSpectrum.Visible := SpecOn;
 end;
 
+{ The column, from its top: cover, title (two lines at the most), album,
+  genre, the people, the track line. From its foot: the spectrum, the row of
+  the badge, the rate, the source. The cover is as wide as the column while
+  the height allows it; the people get what is left. }
+procedure TNowPlayingBanner.LayoutColumn;
+const
+  SEP = '  •  ';
+var
+  L, R, TextR, Foot, TopY, X, Y, W, I, N, Rows, MinRows, Avail, CoverSz, SpecH, TitleH, AlbumH, LineH, RowH, MetaH,
+    SrcH, FootH: Integer;
+  FT, FA, F, FR: TGfxFont;
+  SpecOn, MetaOn: Boolean;
+
+  function TextH: Integer;
+  begin
+    Result := TitleH + S(4) + AlbumH;
+    if FGenreOn then Inc(Result, S(8) + LineH);
+    if MinRows > 0 then Inc(Result, S(8) + MinRows * RowH);
+    if MetaOn then Inc(Result, S(8) + MetaH);
+  end;
+
+  function Room: Integer;
+  begin
+    FootH := S(14) + SrcH + S(2) + SrcH + S(8) + S(28);
+    if SpecOn then Inc(FootH, S(10) + SpecH);
+    Result := Foot - TopY - S(16) - TextH - FootH;
+  end;
+
+  procedure AddSource(const T: string);
+  begin
+    if T = '' then Exit;
+    if FSourceText = '' then FSourceText := T
+    else if TextWidth(FSourceText + SEP + T, UIFont(FontPx(11))) <= TextR - L then
+      FSourceText := FSourceText + SEP + T;
+  end;
+
+begin
+  L := S(EdgeW);
+  R := Width - S(EdgeW);
+  TopY := S(EdgeW);
+  Foot := Height - S(16);
+  SpecOn := FShowMeter and FWantSpectrum;
+  FSqueezed := False;
+  FMeter.Visible := FShowMeter and not FWantSpectrum;
+  TextR := R;
+  if FMeter.Visible then Dec(TextR, S(MeterW) + S(16));
+  FT := UITitleFont(FontPx(16));
+  FA := UIFont(FontPx(13), True);
+  F := UIFont(FontPx(12));
+  FR := RoleFont;
+  TitleH := Ceil(FT.LineHeight);
+  if TextHeightWrapped(FTitle, FT, TextR - L) > TitleH * 1.5 then TitleH := Ceil(2 * FT.LineHeight);
+  if FAlbum <> '' then AlbumH := Ceil(FA.LineHeight) else AlbumH := 0;
+  LineH := Ceil(F.LineHeight);
+  RowH := LineH + S(3);
+  MetaH := Ceil(UIFont(FontPx(10)).LineHeight);
+  SrcH := Ceil(UIFont(FontPx(11)).LineHeight) + S(2);
+  N := Length(FPeople);
+  FGenreOn := FGenre <> '';
+  MetaOn := FMeta <> '';
+  MinRows := Math.Min(N, 2);
+  SpecH := S(ColSpectrumH);
+  FootH := 0;
+  { what gives way in a low window, in this order }
+  W := Math.Min(R - L, S(ColCoverMin));
+  if Room < W then SpecH := S(ColSpectrumLowH);
+  if Room < W then MinRows := 0;
+  if Room < W then FGenreOn := False;
+  if Room < W then MetaOn := False;
+  if Room < W then SpecOn := False;
+  Avail := Room;
+  FPeopleOn := MinRows > 0;
+  CoverSz := EnsureRange(Avail, S(48), Math.Max(S(48), R - L));
+  X := L + (R - L - CoverSz) div 2;
+  FRects[bhCover] := Rect(X, TopY, X + CoverSz, TopY + CoverSz);
+  { the text }
+  Y := TopY + CoverSz + S(16);
+  if FMeter.Visible then FMeter.SetBounds(R - S(MeterW), Y, S(MeterW), Math.Max(1, Foot - Y));
+  FTitleRect := Rect(L, Y, TextR, Y + TitleH);
+  Inc(Y, TitleH + S(4));
+  if FAlbum <> '' then
+    FRects[bhAlbum] := Rect(L, Y, L + Math.Min(Ceil(TextWidth(FAlbum, FA)), TextR - L), Y + AlbumH);
+  Inc(Y, AlbumH);
+  FGenreRect := Rect(0, 0, 0, 0);
+  if FGenreOn then
+  begin
+    Inc(Y, S(8));
+    FGenreRect := Rect(L, Y, TextR, Y + LineH);
+    Inc(Y, LineH);
+  end;
+  { one person a line, as many as there is room for, then "+n more" }
+  FShowRoles := True;
+  if FPeopleOn then
+  begin
+    Inc(Y, S(8));
+    I := Foot - FootH - Y;
+    if MetaOn then Dec(I, S(8) + MetaH);
+    Rows := EnsureRange(I div RowH, MinRows, N);
+    if Rows < N then FShownArtists := Math.Max(1, Rows - 1) else FShownArtists := N;
+    SetLength(FArtistRects, FShownArtists);
+    for I := 0 to FShownArtists - 1 do
+    begin
+      W := Ceil(TextWidth(FPeople[I].Name, F));
+      if FPeople[I].Roles <> '' then W := W + S(RoleGap) + Ceil(TextWidth(FPeople[I].Roles, FR));
+      FArtistRects[I] := Rect(L, Y, Math.Min(L + W, TextR), Y + LineH);
+      Inc(Y, RowH);
+    end;
+    if FShownArtists < N then
+    begin
+      FRects[bhMoreArtists] := Rect(L, Y, L + Ceil(TextWidth(MoreText, F)), Y + LineH);
+      Inc(Y, RowH);
+    end;
+  end;
+  FMetaRect := Rect(0, 0, 0, 0);
+  if MetaOn then
+  begin
+    Inc(Y, S(8));
+    FMetaRect := Rect(L, Y, TextR, Y + MetaH);
+    Inc(Y, MetaH);
+  end;
+  FTextL := L;
+  FTextR := TextR;
+  FTextBottom := Y;
+  { the foot, upwards }
+  Y := Foot;
+  if SpecOn then
+  begin
+    W := FSpectrum.FitWidth(R - L);
+    FSpectrum.SetBounds(L, Y - SpecH, W, SpecH);
+    Dec(Y, SpecH + S(10));
+  end;
+  FSpectrum.Visible := SpecOn;
+  Dec(Y, S(28));
+  if FPlaying then
+  begin
+    X := L;
+    if FBadge <> bbNone then
+    begin
+      W := Ceil(TextWidth(BADGE_TITLE, UIFont(11.5, True))) + S(26);
+      FRects[bhBadge] := Rect(X, Y + S(4), X + W, Y + S(24));
+      Inc(X, W + S(10));
+    end
+    else Dec(X, S(5));       // the first icon on the text's edge
+    if FHasBooklet then
+    begin
+      FRects[bhBooklet] := Rect(X, Y, X + S(28), Y + S(28));
+      Inc(X, S(32));
+    end;
+    FRects[bhHeart] := Rect(X, Y, X + S(28), Y + S(28));
+  end;
+  Dec(Y, S(8) + SrcH);
+  if FRate <> '' then
+    FRects[bhRate] := Rect(L, Y, L + Math.Min(TextR - L, Ceil(TextWidth(FRate, UIFont(FontPx(11))))), Y + SrcH);
+  Dec(Y, S(2) + SrcH);
+  FSourceText := '';
+  if FNotice <> '' then AddSource(FNotice)
+  else
+  begin
+    AddSource(FCodec);
+    AddSource(FResolution);
+    AddSource(FChannels);
+  end;
+  FSourceRect := Rect(L, Y, TextR, Y + SrcH);
+end;
+
 { the foot of the text column's last line: title, and the album's row (also
   without an album: Layout keeps its room), the genre and the people line
   when asked for }
 function TNowPlayingBanner.TextFoot(ATopY: Integer; R: Single; AAlbum, AGenre, APeople: Boolean): Integer;
 begin
-  Result := ATopY + Ceil(UIFont(FontPx(16 - (1 - R) * 6), True).LineHeight);
+  Result := ATopY + Ceil(UITitleFont(FontPx(16 - (1 - R) * 6)).LineHeight);
   if AAlbum then
     Result := Result + S(10) + Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight);
   if AGenre then
@@ -694,7 +908,7 @@ var
   K, Y: Integer;
 begin
   R := Ratio;
-  Fs[0] := UIFont(FontPx(16 - (1 - R) * 6), True);
+  Fs[0] := UITitleFont(FontPx(16 - (1 - R) * 6));
   Fs[1] := UIFont(FontPx(14 - (1 - R) * 4), True);
   Fs[2] := UIFont(FontPx(12 - (1 - R) * 3));
   Fs[3] := UIFont(FontPx(12));
@@ -744,22 +958,19 @@ var
   NameW, RoleDY: Integer;
   IsHot: Boolean;
   F, FR, BF: TGfxFont;
-  Fg, C: TARGB;
+  Fg: TARGB;
   Rc: TRect;
   T: string;
   Rows: array[0..3] of string;
 
-  procedure HotBack(HB: TBannerHot);
-  var
-    RR: TRect;
-  begin
-    RR := FRects[HB];
-    if FHot = HB then
-      G.FillRound(RR.Left, RR.Top, RR.Right - RR.Left, RR.Bottom - RR.Top, S(6), WithAlpha(clText, 22));
-  end;
-
 begin
-  PaintBackground(G, 0, 0, Width, Height);
+  if FCard then
+  begin
+    G.FillRect(0, 0, Width, Height, clCanvas);
+    G.FillRoundGrad(0, 0, Width, Height, S(CARD_RADIUS), GradTop, GradBottom, False);
+  end
+  else
+    PaintBackground(G, 0, 0, Width, Height);
   H := Height;
   R := Ratio;
   Step := (MaxH - MinH) div 4;
@@ -776,6 +987,12 @@ begin
     DrawAppLogo(G, Rc.Left, Rc.Top, Rc.Right - Rc.Left, True);
   if FPlaying and (FHot = bhCover) then
     G.StrokeRound(Rc.Left, Rc.Top, Rc.Right - Rc.Left, Rc.Bottom - Rc.Top, S(8), SF(1.5), WithAlpha(clText, 120));
+  if FColumn then
+  begin
+    PaintColumn(G);
+    PaintMarks(G);
+    Exit;
+  end;
   { columns }
   InfoR := Width - S(EdgeW);
   if FMeter.Visible then InfoR := FMeter.Left - S(20);
@@ -784,7 +1001,7 @@ begin
   TextR := InfoL - S(12);
   { title }
   Y := TopY;
-  F := UIFont(FontPx(16 - (1 - R) * 6), True);
+  F := UITitleFont(FontPx(16 - (1 - R) * 6));
   G.Text(FTitle, TextL, Y, TextR - TextL, Ceil(F.LineHeight) + S(2), F, clText, 0, 0);
   Inc(Y, Ceil(F.LineHeight) + S(10));
   { album }
@@ -870,7 +1087,70 @@ begin
     G.Text(FRate, InfoL, Rc.Top, InfoR - InfoL, RowH, F, Fg, 2, 0);
     if FHot = bhRate then G.FillRect(Rc.Left, Rc.Top + Ceil(F.LineHeight) - S(1), Rc.Right - Rc.Left, SF(1.2), Fg);
   end;
-  { badge, booklet, heart }
+  PaintMarks(G);
+end;
+
+{ the lines of the column, each in its place (LayoutColumn) }
+procedure TNowPlayingBanner.PaintColumn(G: TGfx);
+var
+  F, FR: TGfxFont;
+  I, NameW, RoleX, RoleDY: Integer;
+  Rc: TRect;
+
+  { a line that is clicked: in the accent colour and underlined under the pointer }
+  procedure Link(const T: string; const R: TRect; AFont: TGfxFont; AHot: Boolean; AColor: TARGB);
+  begin
+    if R.Right <= R.Left then Exit;
+    if AHot then AColor := clAccentText;
+    G.Text(T, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top + S(2), AFont, AColor, 0, 0);
+    if AHot then
+      G.FillRect(R.Left, R.Top + Ceil(AFont.LineHeight) - S(1), R.Right - R.Left, SF(1.2), AColor);
+  end;
+
+begin
+  G.Text(FTitle, FTitleRect.Left, FTitleRect.Top, FTitleRect.Right - FTitleRect.Left,
+    FTitleRect.Bottom - FTitleRect.Top + S(1), UITitleFont(FontPx(16)), clText, 0, 0, tfWrap);
+  Link(FAlbum, FRects[bhAlbum], UIFont(FontPx(13), True), FHot = bhAlbum, clText);
+  F := UIFont(FontPx(12));
+  G.Text(FGenre, FGenreRect.Left, FGenreRect.Top, FGenreRect.Right - FGenreRect.Left,
+    FGenreRect.Bottom - FGenreRect.Top + S(2), F, clTextDim, 0, 0);
+  FR := RoleFont;
+  RoleDY := Round(F.Baseline - FR.Baseline);
+  for I := 0 to High(FArtistRects) do
+  begin
+    Rc := FArtistRects[I];
+    NameW := Math.Min(Rc.Right - Rc.Left, Ceil(TextWidth(FPeople[I].Name, F)));
+    Link(FPeople[I].Name, Rect(Rc.Left, Rc.Top, Rc.Left + NameW, Rc.Bottom), F, (FHot = bhArtist) and (FHotArtist = I), clText);
+    RoleX := Rc.Left + NameW + S(RoleGap);
+    if (FPeople[I].Roles <> '') and (Rc.Right - RoleX > S(16)) then
+      G.Text(FPeople[I].Roles, RoleX, Rc.Top + RoleDY, Rc.Right - RoleX, Rc.Bottom - Rc.Top + S(2), FR, clTextDim, 0, 0);
+  end;
+  if FRects[bhMoreArtists].Right > 0 then
+    Link(MoreText, FRects[bhMoreArtists], F, FHot = bhMoreArtists, clTextDim);
+  G.Text(FMeta, FMetaRect.Left, FMetaRect.Top, FMetaRect.Right - FMetaRect.Left,
+    FMetaRect.Bottom - FMetaRect.Top + S(2), UIFont(FontPx(10)), clTextDim, 0, 0);
+  F := UIFont(FontPx(11));
+  G.Text(FSourceText, FSourceRect.Left, FSourceRect.Top, FSourceRect.Right - FSourceRect.Left,
+    FSourceRect.Bottom - FSourceRect.Top + S(2), F, clText, 0, 0);
+  Link(FRate, FRects[bhRate], F, FHot = bhRate, clTextDim);
+end;
+
+{ badge, booklet, heart }
+procedure TNowPlayingBanner.PaintMarks(G: TGfx);
+var
+  Rc: TRect;
+  C: TARGB;
+
+  procedure HotBack(HB: TBannerHot);
+  var
+    RR: TRect;
+  begin
+    RR := FRects[HB];
+    if FHot = HB then
+      G.FillRound(RR.Left, RR.Top, RR.Right - RR.Left, RR.Bottom - RR.Top, S(6), WithAlpha(clText, 22));
+  end;
+
+begin
   Rc := FRects[bhBadge];
   if Rc.Right > Rc.Left then
   begin

@@ -130,6 +130,7 @@ type
     FControlsShown: Boolean;
     function P(V: Single): Integer;
     function Px(V: Single; ABold: Boolean = False): TGfxFont;
+    function TitlePx(V: Single): TGfxFont;
     procedure SetShowMeter(V: Boolean);
     procedure SetShowSpectrum(V: Boolean);
     procedure SetCoverBackdrop(V: Boolean);
@@ -582,6 +583,11 @@ begin
   Result := UIFont(V * FUnit / UIScale / FontScale, ABold);
 end;
 
+function TFullScreenForm.TitlePx(V: Single): TGfxFont;
+begin
+  Result := UITitleFont(V * FUnit / UIScale / FontScale);
+end;
+
 procedure TFullScreenForm.SetShowSpectrum(V: Boolean);
 begin
   if V = FShowSpectrum then Exit;
@@ -772,16 +778,16 @@ begin
   { the title at TITLE_PX design lines, smaller for a long one (a classical
     work's full name) down to TITLE_MIN_PX; only longer than that it is cut }
   TS := TITLE_PX;
-  FT := Px(TS, True);
+  FT := TitlePx(TS);
   while (TS > TITLE_MIN_PX) and (TextWidth(Title, FT) > W) do
   begin
     Dec(TS, 2);
-    FT := Px(TS, True);
+    FT := TitlePx(TS);
   end;
   FA := Px(42);
   FB := Px(32);
   { the room of the title stays that of TITLE_PX: the lines below it do not move }
-  HT := Ceil(Px(TITLE_PX, True).LineHeight);
+  HT := Ceil(TitlePx(TITLE_PX).LineHeight);
   HA := Ceil(FA.LineHeight);
   HB := Ceil(FB.LineHeight);
   HS := Ceil(FS.LineHeight);
@@ -922,7 +928,7 @@ begin
     DrawAppLogo(G, FCoverRect.Left, FCoverRect.Top, CoverSide, True);
   TextL := FCoverRect.Right + S(12);
   W := BtnMain.Left - S(6) - TextL;
-  F := UIFont(14, True);
+  F := UITitleFont(14);
   if FInfo.HasTrack then T := FInfo.Title else T := AppTitle;
   G.Text(T, TextL, S(7), W, S(22), F, clText, 0, 1);
   F := UIFont(12);

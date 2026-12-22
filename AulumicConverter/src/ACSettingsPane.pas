@@ -105,11 +105,26 @@ procedure ChooseStartTheme(const AThemeOpt, AAccentOpt: string; AStoredMode, ASt
 { The hue of the custom accent a start uses: --accent-hue (Aulumic hands over
   its own) wins over the stored one; -1 when neither is a hue (0 .. 359). }
 function ChooseStartHue(const AHueOpt: string; AStoredHue: Integer): Integer;
+{ The same for a choice of ACount (the colour profile, the font): the command
+  line's, else the stored one, else the first. }
+function ChooseStartKind(const AOpt: string; AStored, ACount: Integer): Integer;
+{ A remembered window (ALeft .. AHeight in pixels of now) on the work areas
+  that are there now: False when too little of it can be seen to take hold of
+  (AReachX, AReachY), or when the numbers cannot be right. One that is larger
+  than its area is made as large as that and moved into it. }
+function PlaceOnScreen(const AAreas: array of TRect; AReachX, AReachY: Integer;
+  var ALeft, ATop, AWidth, AHeight: Integer): Boolean;
+{ The settings file: read as a whole, changed in memory (AChange), and put in
+  the place of the old one only when it is written completely. False when it
+  could not be read or written; the old one is then as it was. }
+type
+  TIniChangeEvent = procedure(AIni: TCustomIniFile) of object;
+function ChangeIniFile(const AFile: string; AChange: TIniChangeEvent): Boolean;
 
 implementation
 
 uses
-  AuAudioTypes, AuFolderPicker;
+  Types, AuAudioTypes, AuFolderPicker, uOSUtils;
 
 const
   SEC = 'Convert';
@@ -147,9 +162,82 @@ begin
   if (Result < 0) or (Result > 359) then Result := -1;
 end;
 
+function ChooseStartKind(const AOpt: string; AStored, ACount: Integer): Integer;
+begin
+  Result := StrToIntDef(AOpt, -1);
+  if (Result < 0) or (Result >= ACount) then Result := AStored;
+  if (Result < 0) or (Result >= ACount) then Result := 0;
+end;
+
+function PlaceOnScreen(const AAreas: array of TRect; AReachX, AReachY: Integer;
+  var ALeft, ATop, AWidth, AHeight: Integer): Boolean;
+const
+  FAR_OUT = 100000;
+var
+  I: Integer;
+  A, X: TRect;
+begin
+  Result := False;
+  if (AWidth <= 0) or (AHeight <= 0) or (AWidth > FAR_OUT) or (AHeight > FAR_OUT) or
+     (ALeft < -FAR_OUT) or (ALeft > FAR_OUT) or (ATop < -FAR_OUT) or (ATop > FAR_OUT) then Exit;
+  for I := 0 to High(AAreas) do
+  begin
+    A := AAreas[I];
+    X := Default(TRect);
+    if not IntersectRect(X, A, Bounds(ALeft, ATop, AWidth, AHeight)) then Continue;
+    if (X.Right - X.Left < AReachX) or (X.Bottom - X.Top < AReachY) then Continue;
+    if AWidth > A.Right - A.Left then
+    begin
+      AWidth := A.Right - A.Left;
+      ALeft := A.Left;
+    end;
+    if AHeight > A.Bottom - A.Top then
+    begin
+      AHeight := A.Bottom - A.Top;
+      ATop := A.Top;
+    end;
+    Exit(True);
+  end;
+end;
+
+function ChangeIniFile(const AFile: string; AChange: TIniChangeEvent): Boolean;
+var
+  Ini: TMemIniFile;
+  L: TStringList;
+  M: TMemoryStream;
+  Tries: Integer;
+begin
+  Result := False;
+  L := TStringList.Create;
+  M := TMemoryStream.Create;
+  { (without a name it writes no file of its own) }
+  Ini := TMemIniFile.Create('');
+  try
+    { held for a moment by another program: tried again }
+    for Tries := 1 to 5 do
+      try
+        if FileExists(AFile) then L.LoadFromFile(AFile);
+        Break;
+      except
+        if Tries = 5 then Exit;
+        Sleep(50);
+      end;
+    Ini.SetStrings(L);
+    AChange(Ini);
+    L.Clear;
+    Ini.GetStrings(L);
+    L.SaveToStream(M);
+    M.Position := 0;
+    Result := SaveStreamAtomic(M, AFile);
+  finally
+    Ini.Free;
+    M.Free;
+    L.Free;
+  end;
+end;
+
 procedure ChooseStartTheme(const AThemeOpt, AAccentOpt: string; AStoredMode, AStoredAccent: Integer;
   out AMode, AAccent: Integer);
-
   function ModeOk(M: Integer): Boolean;
   begin
     Result := (M >= Ord(Low(TAuThemeMode))) and (M <= Ord(High(TAuThemeMode)));

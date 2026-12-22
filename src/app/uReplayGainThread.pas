@@ -62,6 +62,7 @@ type
     // How many tracks of an album are measured at the same
     // time (1 .. RG_MAX_THREADS; the decode buffers belong to the workers)
     FThreadCount         : Integer;
+    FDeemphasis          : Boolean;
 
     FLogMsg              : string;
     FLogIsError          : Boolean;
@@ -104,6 +105,9 @@ type
     // after the other; the tracks of an album are measured by this many
     // threads at once. The results and their order do not depend on it.
     property ThreadCount: Integer read FThreadCount write SetThreadCount;
+    // A file marked as recorded with pre-emphasis is measured through the
+    // de-emphasis filter, as it is played; on unless switched off
+    property Deemphasis: Boolean read FDeemphasis write FDeemphasis;
     // Set before Start; called on the main thread
     property OnProgress: TRGProgressEvent read FOnProgress write FOnProgress;
     property OnResults: TRGResultsEvent read FOnResults write FOnResults;
@@ -118,7 +122,7 @@ implementation
 
 uses
   AuAudioTypes, Windows, SysUtils, Math, uAppConsts, ALMetadata, ALReaderFLAC,
-  ALReaderWAV, ALReaderAIFF, ALReaderALAC, ALReaderMP3, ALReaderAAC, ALReaderOpus, ALReaders,
+  ALReaderWAV, ALReaderAIFF, ALReaderALAC, ALReaderMP3, ALReaderAAC, ALReaderOpus, ALReaders, AuDeemphasis,
   uAudioUtils, uOSUtils, AuLog, uAppStrings,  // AuLog: AddLog
   uMetadataPayloads;                          // GetScanStamp
 
@@ -140,6 +144,7 @@ type
     Done    : LongInt;              // tracks finished (measured or failed)
     Started : LongInt;              // the track taken last
     Cancel  : LongBool;             // the scan was stopped
+    Deemphasis: Boolean;            // marked files are measured through the de-emphasis filter
     Meters  : TLoudnessMeterArray;  // nil: the track failed
     Peaks   : array of Double;
     Pct     : array of LongInt;     // 0 .. 100 per track
@@ -181,6 +186,7 @@ begin
   FTotalHarvestedCount := 0;
   FStaleFileCount      := 0;
   FThreadCount         := 1;
+  FDeemphasis          := True;
   FHealedFiles         := TStringList.Create;
   FHarvestedResults    := TList.Create;
 end;
@@ -470,6 +476,7 @@ var
   MixBits            : Integer;
   DsdNatural         : Cardinal;
   MixScale, Makeup   : Double;
+  Deemph             : TDeemphasis;
   BytesRead, FramesRead, I, Channels, SampleRate, BitsPerSample, SampleCount, FrameSize, ReqBytes, ReqSamples: Integer;
   TotalFramesDecoded : Int64;
   ExpectedFrames     : Int64;
@@ -500,6 +507,7 @@ begin
   Mp3Reader  := nil;
   AacReader  := nil;
   ChainSource  := nil;
+  Deemph       := nil;
   FileType   := 0;
 
   if not FileExists(LongPath(FilePath)) then
@@ -674,6 +682,11 @@ begin
       // The built-in meter (integrated loudness + sample peak)
       OutState := TAuLoudnessMeter.Create(SampleRate, Channels);
 
+      // A PCM file recorded with pre-emphasis is measured as it is played:
+      // through the de-emphasis filter
+      if FWork.Deemphasis and (not IsDSDFile(FilePath)) and ReadTrackTextTags(FilePath).PreEmphasis then
+        Deemph := TDeemphasis.Create(SampleRate, Channels);
+
       // Only grow reusable buffers if needed
       ReqBytes   := CHUNK_FRAMES * FrameSize;
       ReqSamples := CHUNK_FRAMES * Channels;
@@ -738,6 +751,9 @@ begin
         if MixScale <> 1.0 then
           for I := 0 to SampleCount - 1 do
             FFloatBuffer[I] := FFloatBuffer[I] * MixScale;
+
+        if Deemph <> nil then
+          Deemph.ProcessSingles(@FFloatBuffer[0], FramesRead);
 
         OutState.AddSingle(@FFloatBuffer[0], FramesRead);
 
@@ -838,6 +854,7 @@ begin
       AacReader.Free;
     if Assigned(ChainSource) then
       ChainSource.Free;
+      Deemph.Free;
   end;
 end;
 
@@ -1019,6 +1036,7 @@ begin
         // 2. THE TRACKS, MEASURED BY FThreadCount THREADS
         // =====================================================================
         Work := TRGAlbumWork.Create(AlbumFiles);
+        Work.Deemphasis := FDeemphasis;
         try
           MeasureTracks(Work, AlbumName, I);
 

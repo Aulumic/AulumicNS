@@ -367,8 +367,15 @@ begin
   if Length(Sel) > 0 then RevealPath(FPl.Entry(Sel[0]).FilePath);
 end;
 
+{ the sub menu Layout, as in Main menu > View }
+procedure TMainForm.AddLayoutMenu(AMenu: TAuMenu);
+begin
+  FillLayoutMenu(AMenu.AddSub('Layout', icSidebar), AppSettings.Data.WindowLayout, ClientWidth, AppSettings.Data.LibraryRail, @MnLayout);
+end;
+
 { the banner's right-click menu (also of its meter and spectrum): Open folder
-  while a track plays, and the meter's three choices }
+  while a track plays, the other views and layouts, and the meter's three
+  choices }
 procedure TMainForm.BannerContext(Sender: TObject; ScreenPt: TPoint);
 begin
   FCtxMenu.Free;
@@ -378,6 +385,11 @@ begin
     FCtxMenu.Add('Open folder...', @MnBannerOpenFolder, icFolder);
     FCtxMenu.AddSeparator;
   end;
+  { the two other views of the playing track, as in Main menu > View }
+  FCtxMenu.Add('Full screen', @MnFullScreen, icFit, 'F11');
+  FCtxMenu.Add('Mini player', @MnMiniPlayer, icMiniPlayer, 'F12');
+  AddLayoutMenu(FCtxMenu);
+  FCtxMenu.AddSeparator;
   AddMeterChoices(FCtxMenu);
   FCtxMenu.Popup(ScreenPt.X, ScreenPt.Y);
 end;
@@ -389,12 +401,15 @@ var
 begin
   It := AMenu.Add('Meter: off', @MnViewMeter, icNone, '', 0);
   It.Tag := 0;
+  It.Radio := True;
   It.Checked := not AppSettings.Data.ShowPeakmeter;
   It := AMenu.Add('Peak meter', @MnViewMeter, icNone, '', 1);
   It.Tag := 1;
+  It.Radio := True;
   It.Checked := AppSettings.Data.ShowPeakmeter and not AppSettings.Data.MeterSpectrum;
   It := AMenu.Add(SpectrumMenuCaption(FBanner.SpectrumSqueezed), @MnViewMeter, icNone, '', 2);
   It.Tag := 2;
+  It.Radio := True;
   It.Checked := AppSettings.Data.ShowPeakmeter and AppSettings.Data.MeterSpectrum;
 end;
 

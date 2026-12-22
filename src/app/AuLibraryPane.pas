@@ -103,6 +103,8 @@ type
     function GetFlags(N: TAuTreeNode): PtrInt;
   public
     Search: TAuEdit;
+    { at the left of the search: the pane becomes a rail (AuLibraryRail) }
+    BtnRail: TAuIconButton;
     BtnRescan: TAuIconButton;
     { tree or tiles: one switch of two parts; a narrow pane shows one button
       instead (BtnTiles), which switches to and fro }
@@ -147,7 +149,14 @@ type
     procedure RebuildTiles(AKeep: Boolean = False);
     { the tiles take the text size of the tree }
     procedure TextSizeChanged;
+    { the top row again (its buttons came or went) }
+    procedure LayoutTop;
     function ListFocused: Boolean;
+    { the group of the tree the focused node is in (lcNone: no tree) }
+    function FocusedGroup: TLibCategory;
+    { a search is left; the group is opened and shown from its first row. In a
+      group that is open and has the focus already the place is kept }
+    procedure GoToGroup(AGroup: TLibCategory);
     procedure FocusList;
     { back to the tree, at the folder of this tile (during a search: at what
       was found) }
@@ -216,8 +225,14 @@ begin
   Search := TAuEdit.Create(Self);
   Search.Parent := FTop;
   Search.Search := True;
-  Search.Placeholder := 'Search here... (Ctrl+F)';
+  Search.Placeholder := 'Search the library (Ctrl+F)';
   Search.OnChange := @SearchChange;
+  BtnRail := TAuIconButton.Create(Self);
+  BtnRail.Parent := FTop;
+  BtnRail.Icon := icSidebar;
+  BtnRail.IconSize := 18;
+  BtnRail.Hint := 'Show the library as a rail of icons (Ctrl+B)';
+  BtnRail.ShowHint := True;
   BtnRescan := TAuIconButton.Create(Self);
   BtnRescan.Parent := FTop;
   BtnRescan.Icon := icRefresh;
@@ -262,10 +277,11 @@ begin
   FSearchTimer.Enabled := False;
   FSearchTimer.Interval := LIB_SEARCH_DELAY_MS;
   FSearchTimer.OnTimer := @SearchTimer;
-  Search.TabOrder := 0;
-  ViewSwitch.TabOrder := 1;
-  BtnTiles.TabOrder := 2;
-  BtnRescan.TabOrder := 3;
+  BtnRail.TabOrder := 0;
+  Search.TabOrder := 1;
+  ViewSwitch.TabOrder := 2;
+  BtnTiles.TabOrder := 3;
+  BtnRescan.TabOrder := 4;
   TopResize(nil);
 end;
 
@@ -280,9 +296,9 @@ end;
 
 procedure TLibraryPane.TopResize(Sender: TObject);
 var
-  Right: Integer;
+  X, Right: Integer;
 begin
-  if (Search = nil) or (BtnRescan = nil) or (ViewSwitch = nil) or (BtnTiles = nil) then Exit;
+  if (Search = nil) or (BtnRail = nil) or (BtnRescan = nil) or (ViewSwitch = nil) or (BtnTiles = nil) then Exit;
   BtnRescan.SetBounds(FTop.Width - S(10) - S(36), S(9), S(36), S(34));
   BtnTiles.SetBounds(BtnRescan.Left - S(32), S(9), S(32), S(34));
   ViewSwitch.SetBounds(BtnRescan.Left - S(4) - S(VIEW_SWITCH_W), S(9), S(VIEW_SWITCH_W), S(34));
@@ -291,7 +307,13 @@ begin
   ViewSwitch.Visible := FTop.Width >= S(NARROW_PANE_WIDTH);
   BtnTiles.Visible := not ViewSwitch.Visible;
   if ViewSwitch.Visible then Right := ViewSwitch.Left else Right := BtnTiles.Left;
-  Search.SetBounds(S(10), S(10), Math.Max(S(40), Right - S(16)), S(32));
+  X := S(10);
+  if BtnRail.Visible then
+  begin
+    BtnRail.SetBounds(S(6), S(9), S(36), S(34));
+    X := S(46);
+  end;
+  Search.SetBounds(X, S(10), Math.Max(S(40), Right - S(6) - X), S(32));
 end;
 
 { a node's path for the settings file: its captions joined by '|' (a '|' or
@@ -363,6 +385,7 @@ end;
 
 procedure TLibraryPane.Init(ALib: TLibraryManager; ARestoreView: Boolean);
 var
+  Rev: Boolean;
   Parts: TStringList;
   I: Integer;
   N: TAuTreeNode;
@@ -429,8 +452,11 @@ begin
     Application.QueueAsyncCall(@ScrollLater, 0);
   end;
   Tiles.Grid.TileSize := AppSettings.Data.LibraryTileSize;
+  { (setting the order stores order and direction as they are then:
+    TileSortChange - the stored direction is taken first) }
+  Rev := AppSettings.Data.LibraryTileSortRev;
   Tiles.Sort := TTileSort(EnsureRange(AppSettings.Data.LibraryTileSort, Ord(Low(TTileSort)), Ord(High(TTileSort))));
-  Tiles.Reverse := AppSettings.Data.LibraryTileSortRev;
+  Tiles.Reverse := Rev;
   if AppSettings.Data.LibraryTiles then
   begin
     SetTileMode(True, False);
@@ -1219,6 +1245,38 @@ begin
   Result := Tree.Focused or Tiles.Grid.Focused;
 end;
 
+procedure TLibraryPane.LayoutTop;
+begin
+  TopResize(nil);
+end;
+
+function TLibraryPane.FocusedGroup: TLibCategory;
+var
+  N: TAuTreeNode;
+begin
+  N := Tree.FocusedNode;
+  while (N <> nil) and (N.Parent <> nil) and (N.Parent.Level >= 0) and (NodeType(N) <> lntCategory) do N := N.Parent;
+  Result := Category(N);
+end;
+
+procedure TLibraryPane.GoToGroup(AGroup: TLibCategory);
+var
+  I: Integer;
+  N: TAuTreeNode;
+begin
+  ClearSearch;
+  for I := 0 to Tree.RootCount - 1 do
+  begin
+    N := Tree.Roots(I);
+    if Category(N) <> AGroup then Continue;
+    if N.Expanded and (FocusedGroup = AGroup) then Exit;
+    Tree.SelectNode(N);
+    Tree.Expand(N);
+    Tree.ScrollNodeToTop(N);
+    Exit;
+  end;
+end;
+
 procedure TLibraryPane.FocusList;
 begin
   if FTileMode then
@@ -1295,7 +1353,8 @@ begin
       if not (C is TWinControl) then Continue;
       W := TWinControl(C);
       if (W.TabOrder <> T) or not W.Visible or not W.TabStop then Continue;
-      if W = Search then What := 'search'
+      if W = BtnRail then What := 'rail'
+      else if W = Search then What := 'search'
       else if W = ViewSwitch then What := 'view'
       else if W = BtnTiles then What := 'tiles'
       else if W = BtnRescan then What := 'rescan'

@@ -40,6 +40,9 @@ type
     Icon: TAuIcon;
     OnClick: TNotifyEvent;
     Enabled, Checked, Separator: Boolean;
+    { one choice of a group (choosing another replaces it): Checked draws a
+      dot; otherwise a switch, which Checked draws as a tick }
+    Radio: Boolean;
     Tag: PtrInt;
     SubMenu: TAuMenu;
     { a stepper line: the value as shown, and whether it is at its lowest /
@@ -512,7 +515,7 @@ end;
 
 function TAuMenuList.ItemH(I: Integer): Integer;
 begin
-  if FMenu.Item(I).Separator then Result := S(9) else Result := S(32);
+  if FMenu.Item(I).Separator then Result := S(11) else Result := S(32);
 end;
 
 function TAuMenuList.ItemTop(I: Integer): Integer;
@@ -644,7 +647,7 @@ begin
       Continue;
     end;
     if It.Separator then
-      G.FillRect(S(12), T + H div 2, W - S(24), 1, clBorder)
+      G.FillRect(S(12), T + H div 2, W - S(24), 1, clBorderHi)
     else
     begin
       Open := (FPopup.ChildPopup <> nil) and (It.SubMenu <> nil) and
@@ -653,7 +656,8 @@ begin
       else if It.Enabled and (HotLevel(FHot, I) > 0) then
         G.FillRound(S(5), T, W - S(10), H, S(6), Blend(clCard, clHover, HotLevel(FHot, I)));
       if It.Enabled then C := clText else C := clTextFaint;
-      if It.Checked then DrawIcon(G, icCheck, S(22), T + H / 2, S(14), clAccentText)
+      if It.Checked and It.Radio then G.FillCircle(S(22), T + H / 2, SF(3.5), clAccentText)
+      else if It.Checked then DrawIcon(G, icCheck, S(22), T + H / 2, S(14), clAccentText)
       else if It.Icon <> icNone then
       begin
         if It.Enabled then DrawIcon(G, It.Icon, S(22), T + H / 2, S(15), clTextDim)

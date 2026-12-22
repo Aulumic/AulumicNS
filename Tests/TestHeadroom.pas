@@ -352,7 +352,7 @@ begin
   AssertEquals('DSD as DSD has no peak', 'dop', HeadroomChainKey(D, 'a.dsf', 176400, 176400));
 
   AssertEquals('Off: no key (and no file is read)', '',
-    CalcHeadroomKey(C, 'Z:\no such folder\a.flac', 44100, 352800));
+    CalcHeadroomKey(C, 'Z:\no such folder\a.flac', 44100, 352800, False));
 end;
 
 { TTestHeadroomPlayback }

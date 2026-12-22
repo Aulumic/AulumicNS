@@ -209,7 +209,7 @@ implementation
 
 uses
   Windows, Math, LazUTF8, AuAudioTypes, uAudioUtils, ALReaders, ALSourceFactory, ALCueSheet, ALPcmToDsdSource,
-  ALDecApe, ACWriters, ACFlacWriter, ACApeWriter, ACDsd, ACTags, ACStream;
+  ALDecApe, ALMetadata, ACWriters, ACFlacWriter, ACApeWriter, ACDsd, ACTags, ACStream;
 
 const
   BUFFER_FRAMES = 32768;
@@ -644,6 +644,19 @@ begin
     (A.FromDsd = B.FromDsd) and (A.WantRate = B.WantRate) and (A.Mask = B.Mask) and (A.Level = B.Level);
 end;
 
+{ The file or cue track is marked as recorded with pre-emphasis (its tag, or
+  the FLAGS line of its cue sheet); False when it cannot be read. The
+  converter never undoes the pre-emphasis: the mark goes into the new file,
+  so a player that knows it can. }
+function SourceIsMarked(const ASource: string): Boolean;
+begin
+  try
+    Result := ReadTrackTextTags(ASource).PreEmphasis;
+  except
+    Result := False;
+  end;
+end;
+
 { The stages of one track: the file, its part of a cue sheet, DSD made into
   PCM, the mix to stereo. Fills the fields of ARes that are about the source.
   AToDsd > 0: the chain will end in the PCM to DSD converter at that multiple
@@ -821,17 +834,27 @@ procedure ReadTags(const ASource: string; const AOpt: TConvertOptions; ALevelKep
   var ARes: TConvertResult; out ATags: TNewTags);
 var
   Kind: TTagTarget;
+  NoMark: Boolean;
 begin
   ATags := Default(TNewTags);
-  if not AOpt.CopyTags then Exit;
   case AOpt.Target of
     ctFlac: Kind := ttVorbis;
     ctApe: Kind := ttApe;
   else
     Kind := ttId3;
   end;
+  { a DSD file is never de-emphasised by a player: as PCM, its mark would be
+    taken at its word }
+  NoMark := IsDSDFile(ASource) and (AOpt.Target <> ctDsf);
   try
-    BuildTags(ASource, Kind, ALevelKept, FLAC_VENDOR, ATags);
+    { without its tags, a marked file still gets its mark: its sound keeps
+      the pre-emphasis }
+    if not AOpt.CopyTags then
+    begin
+      if (not NoMark) and SourceIsMarked(ASource) then BuildMarkTag(Kind, FLAC_VENDOR, ATags);
+      Exit;
+    end;
+    BuildTags(ASource, Kind, ALevelKept, NoMark, FLAC_VENDOR, ATags);
     ARes.TagNote := ATags.Note;
   except
     on E: Exception do

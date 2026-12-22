@@ -78,6 +78,14 @@
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>
+        <Filename Value="TestDeemphPlayback.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestDeemphasis.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
         <Filename Value="TestParamEq.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
@@ -470,6 +478,18 @@
         <Filename Value="TestThemeColours.pas"/>
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestThemeColours"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestLayouts.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestFonts.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestPanelPaint.pas"/>
+        <IsPartOfProject Value="True"/>
       </Unit>
     </Units>
   </ProjectOptions>

@@ -678,21 +678,21 @@ var
   What: string;
 begin
   MakeTaggedFlac('in.flac');
-  AssertTrue('there are tags', BuildTags(FDir + 'in.flac', ttVorbis, True, 'Test', Tags));
+  AssertTrue('there are tags', BuildTags(FDir + 'in.flac', ttVorbis, True, False, 'Test', Tags));
   AssertTrue('the source reads as itself', TagsAsExpected(FDir + 'in.flac', Tags, What));
   Tags.Title := 'Another title';
   AssertFalse('another title', TagsAsExpected(FDir + 'in.flac', Tags, What));
   AssertEquals('title', What);
-  AssertTrue(BuildTags(FDir + 'in.flac', ttVorbis, True, 'Test', Tags));
+  AssertTrue(BuildTags(FDir + 'in.flac', ttVorbis, True, False, 'Test', Tags));
   Tags.Cover[10] := Tags.Cover[10] xor 1;
   AssertFalse('another picture', TagsAsExpected(FDir + 'in.flac', Tags, What));
   AssertEquals('picture', What);
-  AssertTrue(BuildTags(FDir + 'in.flac', ttVorbis, True, 'Test', Tags));
+  AssertTrue(BuildTags(FDir + 'in.flac', ttVorbis, True, False, 'Test', Tags));
   Tags.TrackNumber := 4;
   AssertFalse('another track number', TagsAsExpected(FDir + 'in.flac', Tags, What));
   { a file without tags is not what was asked for }
   MakeWav('plain.wav', 2, 1000);
-  AssertTrue(BuildTags(FDir + 'in.flac', ttVorbis, True, 'Test', Tags));
+  AssertTrue(BuildTags(FDir + 'in.flac', ttVorbis, True, False, 'Test', Tags));
   AssertFalse('no tags at all', TagsAsExpected(FDir + 'plain.wav', Tags, What));
 end;
 

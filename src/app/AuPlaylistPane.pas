@@ -40,7 +40,7 @@ interface
 
 uses
   Windows, Classes, SysUtils, Math, Contnrs, Controls, Forms, LCLType,
-  AuGfx, AuTheme, AuIcons, AuControls, AuLists, AuMenus, AuExtra, AuGroupList,
+  AuGfx, AuTheme, AuIcons, AuAnim, AuControls, AuLists, AuMenus, AuExtra, AuGroupList,
   uAppConsts, uLibraryTypes, uPlaylistFile;
 
 type
@@ -137,6 +137,9 @@ type
     FSplitNext: Integer;
     FAddsNames: array of Integer;      // per header: tracks whose artist only adds names (-1: not counted; BuildTexts)
     FPlaying: Integer;
+    FFindText: string;            // the text being looked for ('' = no find)
+    FFound: array of Boolean;     // per entry: it holds that text
+    FFoundCount: Integer;
     FDemo: Boolean;
     FNextId: Integer;
     FOnLookup: TPlLookupEvent;
@@ -155,6 +158,14 @@ type
     FSortCol, FSortCol2: TPlColumn;
     FSortRev, FSortRev2: Boolean;
     FFlatStarsX: Single;               // where the rating column begins in a row (< 0: not shown)
+    { the search line under the buttons (FindOpen): the field, the count in
+      it, previous / next / close inside its frame }
+    FFindBar: TAuPanel;
+    FFindEdit: TAuEdit;
+    FFindPrev, FFindNext, FFindClose: TAuIconButton;
+    FFindAnim: TAuAnim;
+    FFindOpen: Boolean;
+    FFindTimer: TAuTimer;                // a search waits for a pause in the typing
     FOnViewChange: TNotifyEvent;
     FLastAdded: Integer;               // the first of the entries added last
     FWantTop: string;                  // ScrollToFile waiting for the list to have its size
@@ -164,10 +175,21 @@ type
     FRowW: Single;                     // content width of the rows (painting)
     FOnChange, FOnRatingChange, FOnCollapseChange: TNotifyEvent;
     FOnCoverClick: TPlCoverEvent;
+    procedure FindBarResize(Sender: TObject);
+    procedure FindAnimStep(Sender: TObject; ADone: Boolean);
+    procedure FindEditChange(Sender: TObject);
+    procedure FindTimerTick(Sender: TObject);
+    procedure FindEditKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FindButtonClick(Sender: TObject);
+    procedure FindPrevClick(Sender: TObject);
+    procedure FindNextClick(Sender: TObject);
+    procedure FindCloseClick(Sender: TObject);
+    procedure ApplyFindNow;
     procedure TopResize(Sender: TObject);
     procedure ListResize(Sender: TObject);
     function SeqOrder: TIntArray;
     procedure RenumberSeq;
+    procedure MarkFound;
     procedure ApplySort;
     procedure FillStats;
     function NeedsStats: Boolean;
@@ -201,7 +223,7 @@ type
   public
     BtnPlaylist: TAuDropButton;
     BtnView, BtnSort: TAuButton;
-    BtnEdit, BtnSortDir: TAuIconButton;
+    BtnEdit, BtnSortDir, BtnFind: TAuIconButton;
     List: TAuGroupList;
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -315,6 +337,34 @@ type
     function WorkOfEntry(E: Integer; out AFirst, ALast: Integer): Boolean;
     { selects them, with the first as the focused one (False: no work) }
     function SelectWork(E: Integer): Boolean;
+    { Finding a text in the playlist: the tracks that hold every word of it
+      (title, artist, album, album artist) are marked, the list stays whole.
+      The marks follow the tracks through every rebuild. '' ends the find }
+    procedure SetFind(const AText: string);
+    function IsFound(E: Integer): Boolean;
+    { The found track the selection is on, counted from 1 (0: on none) }
+    function FindPlace: Integer;
+    { Selects a found track and brings it into view, opening its group:
+      AStep 0 the first at or after the selected track, 1 the next, -1 the
+      one before; past the end it goes round. Returns its entry, -1 when
+      nothing is found }
+    function FindGo(AStep: Integer): Integer;
+    property FindText: string read FFindText;
+    { the search line: OpenFind shows it (or, when it is shown, selects its
+      text) and puts the focus in it; CloseFind ends the search, the marks go
+      and the focus goes to the list when it was in the line. FindStep goes
+      to the next (1) or previous (-1) place found }
+    procedure OpenFind;
+    procedure CloseFind;
+    procedure FindStep(AStep: Integer);
+    { opens the line with this text, searched at once (as typed and paused) }
+    procedure FindFor(const AText: string);
+    { the count in the line, after the selection moved }
+    procedure UpdateFindCount;
+    function FindHasFocus: Boolean;
+    property FindOpen: Boolean read FFindOpen;
+    property FindEdit: TAuEdit read FFindEdit;
+    property FoundCount: Integer read FFoundCount;
     property IsDemo: Boolean read FDemo;
     property OnLookup: TPlLookupEvent read FOnLookup write FOnLookup;
     { the entries changed (added, removed, moved, cleared) }
@@ -362,6 +412,7 @@ const
   COL_DROP_ORDER: array[0..9] of TPlColumn = (pcAdded, pcLastPlayed, pcPlays, pcFormat, pcGenre, pcYear,
     pcAlbumArtist, pcAlbum, pcArtist, pcRating);
   LIST_READY_MIN_H = 120;         // a list lower than this has not been laid out yet
+  FIND_BAR_H = 44;                // the search line, open
   SORT_BUTTON_MIN_PANE_W = 520;   // a narrower pane has no room for the sort button
   HEADER_TEXT_MIN_W = 220;   // a header keeps this much for its text before the track count and time appear
   ARTIST_TEXT_MIN_W = 70;    // a track's artist is shown from this much room behind the title
@@ -1117,6 +1168,65 @@ begin
   BtnEdit.IconSize := 16;
   BtnEdit.Hint := 'Playlist Manager (Alt+P)';
   BtnEdit.ShowHint := True;
+  BtnFind := TAuIconButton.Create(Self);
+  BtnFind.Parent := FTop;
+  BtnFind.Icon := icSearch;
+  BtnFind.IconSize := 16;
+  BtnFind.Style := ibRect;
+  BtnFind.ShowLine := True;
+  BtnFind.Hint := 'Search the playlist (Ctrl+Shift+F)';
+  BtnFind.ShowHint := True;
+  BtnFind.OnClick := @FindButtonClick;
+  { the search line, shut until it is opened }
+  FFindBar := TAuPanel.Create(Self);
+  FFindBar.Parent := Self;
+  FFindBar.Top := FTop.Height;
+  FFindBar.Align := alTop;
+  FFindBar.Height := 0;
+  FFindBar.Visible := False;
+  FFindBar.OnResize := @FindBarResize;
+  FFindEdit := TAuEdit.Create(Self);
+  FFindEdit.Parent := FFindBar;
+  FFindEdit.Search := True;
+  FFindEdit.Placeholder := 'Search the playlist (Ctrl+Shift+F)';
+  FFindEdit.RightRoom := 94;
+  FFindEdit.OnChange := @FindEditChange;
+  FFindEdit.OnKeyDown := @FindEditKeyDown;
+  FFindPrev := TAuIconButton.Create(Self);
+  FFindPrev.Parent := FFindBar;
+  FFindPrev.Icon := icChevronUp;
+  FFindPrev.IconSize := 14;
+  FFindPrev.Style := ibRect;
+  FFindPrev.BackRole := crInput;
+  FFindPrev.Hint := 'Previous (Shift+F3)';
+  FFindPrev.ShowHint := True;
+  FFindPrev.OnClick := @FindPrevClick;
+  FFindNext := TAuIconButton.Create(Self);
+  FFindNext.Parent := FFindBar;
+  FFindNext.Icon := icChevronDown;
+  FFindNext.IconSize := 14;
+  FFindNext.Style := ibRect;
+  FFindNext.BackRole := crInput;
+  FFindNext.Hint := 'Next (F3)';
+  FFindNext.ShowHint := True;
+  FFindNext.OnClick := @FindNextClick;
+  FFindClose := TAuIconButton.Create(Self);
+  FFindClose.Parent := FFindBar;
+  FFindClose.Icon := icClose;
+  FFindClose.IconSize := 12;
+  FFindClose.Style := ibRect;
+  FFindClose.BackRole := crInput;
+  FFindClose.Hint := 'Close (Esc)';
+  FFindClose.ShowHint := True;
+  FFindClose.OnClick := @FindCloseClick;
+  FFindEdit.TabOrder := 0;
+  FFindPrev.TabOrder := 1;
+  FFindNext.TabOrder := 2;
+  FFindClose.TabOrder := 3;
+  FFindTimer := TAuTimer.Create(Self);
+  FFindTimer.Enabled := False;
+  FFindTimer.Interval := 150;
+  FFindTimer.OnTimer := @FindTimerTick;
   List := TAuGroupList.Create(Self);
   List.Parent := Self;
   List.Align := alClient;
@@ -1134,7 +1244,8 @@ begin
   BtnSortDir.TabOrder := 1;
   BtnSort.TabOrder := 2;
   BtnView.TabOrder := 3;
-  BtnEdit.TabOrder := 4;
+  BtnFind.TabOrder := 4;
+  BtnEdit.TabOrder := 5;
   TopResize(nil);
 end;
 
@@ -1151,10 +1262,13 @@ procedure TPlaylistPane.TopResize(Sender: TObject);
 var
   VW, Right: Integer;
 begin
-  if (BtnPlaylist = nil) or (BtnView = nil) or (BtnSort = nil) or (BtnSortDir = nil) or (BtnEdit = nil) then Exit;
+  if (BtnPlaylist = nil) or (BtnView = nil) or (BtnSort = nil) or (BtnSortDir = nil) or (BtnEdit = nil) or
+     (BtnFind = nil) then Exit;
   BtnEdit.SetBounds(FTop.Width - S(10) - S(34), S(9), S(34), S(34));
+  { the two icon buttons stand together at the end }
+  BtnFind.SetBounds(BtnEdit.Left - S(2) - S(34), S(9), S(34), S(34));
   VW := BtnView.PreferredWidth;
-  BtnView.SetBounds(BtnEdit.Left - S(4) - VW, S(10), VW, S(32));
+  BtnView.SetBounds(BtnFind.Left - S(4) - VW, S(10), VW, S(32));
   Right := BtnView.Left;
   { the sort buttons (direction, order): for grouped lists, where the pane
     is wide enough for them }
@@ -1805,6 +1919,8 @@ begin
   { an auto-playlist cannot take dropped music: its own text }
   if AReadOnly then List.EmptyText := PL_AUTO_EMPTY_TEXT else List.EmptyText := PL_EMPTY_TEXT;
   List.DragEnabled := True;
+  { the heading row stays under the search line }
+  if FFindBar <> nil then FColHead.Top := FFindBar.Top + FFindBar.Height + 1;
   FColHead.Visible := FGroupMode = gmFlat;
   FColHead.Invalidate;
   { the view button shows the grouping in its icon and its text (the icons
@@ -2151,7 +2267,7 @@ end;
 
 function TPlaylistPane.HeaderTextWidth(const S: string): Integer;
 begin
-  Result := Round(TextWidth(S, UIFont(List.TextSize + 1, True)));
+  Result := Round(TextWidth(S, UITitleFont(List.TextSize + 1)));
 end;
 
 { The two lines of a header that does not fit one. Finding them measures the
@@ -2594,6 +2710,276 @@ begin
       FQuietCollapse := False;
     end;
   end;
+  MarkFound;
+end;
+
+procedure TPlaylistPane.MarkFound;
+var
+  Words: TFindWords;
+  Title, Artist, Album, AlbumArtist: string;
+  I: Integer;
+begin
+  FFoundCount := 0;
+  FFound := nil;
+  Words := FindWordsOf(FFindText);
+  if Length(Words) = 0 then
+  begin
+    UpdateFindCount;
+    Exit;
+  end;
+  SetLength(FFound, FCount);
+  Artist := '';
+  Album := '';
+  AlbumArtist := '';
+  for I := 0 to FCount - 1 do
+  begin
+    Title := FindForm(FEntries[I].Title);
+    { the tracks of an album follow each other with the same texts: their
+      form is made once }
+    if (I = 0) or (FEntries[I].Artist <> FEntries[I - 1].Artist) then Artist := FindForm(FEntries[I].Artist);
+    if (I = 0) or (FEntries[I].Album <> FEntries[I - 1].Album) then Album := FindForm(FEntries[I].Album);
+    if (I = 0) or (FEntries[I].AlbumArtist <> FEntries[I - 1].AlbumArtist) then
+      AlbumArtist := FindForm(FEntries[I].AlbumArtist);
+    FFound[I] := FindWordsIn(Words, [Title, Artist, Album, AlbumArtist]);
+    if FFound[I] then Inc(FFoundCount);
+  end;
+  UpdateFindCount;
+end;
+
+procedure TPlaylistPane.SetFind(const AText: string);
+begin
+  if AText = FFindText then Exit;
+  FFindText := AText;
+  MarkFound;
+  List.Invalidate;
+end;
+
+function TPlaylistPane.IsFound(E: Integer): Boolean;
+begin
+  Result := (E >= 0) and (E < Length(FFound)) and (E < FCount) and FFound[E];
+end;
+
+function TPlaylistPane.FindPlace: Integer;
+var
+  Sel: TIntArray;
+  I: Integer;
+begin
+  Result := 0;
+  Sel := SelectedEntries;
+  if (Length(Sel) = 0) or not IsFound(Sel[0]) then Exit;
+  for I := 0 to Sel[0] do
+    if IsFound(I) then Inc(Result);
+end;
+
+function TPlaylistPane.FindGo(AStep: Integer): Integer;
+var
+  Sel: TIntArray;
+  From, I, K: Integer;
+begin
+  Result := -1;
+  if FFoundCount = 0 then Exit;
+  Sel := SelectedEntries;
+  if Length(Sel) > 0 then From := Sel[0] else From := -1;
+  if AStep < 0 then
+  begin
+    if From < 0 then From := 0;
+    for K := 1 to FCount do
+    begin
+      I := ((From - K) mod FCount + FCount) mod FCount;
+      if IsFound(I) then
+      begin
+        Result := I;
+        Break;
+      end;
+    end;
+  end
+  else
+  begin
+    { 0 looks at the selected track itself first, 1 behind it }
+    if (AStep = 0) and (From >= 0) then Dec(From);
+    for K := 1 to FCount do
+    begin
+      I := ((From + K) mod FCount + FCount) mod FCount;
+      if IsFound(I) then
+      begin
+        Result := I;
+        Break;
+      end;
+    end;
+  end;
+  if Result >= 0 then SelectEntry(Result, True);
+end;
+
+{ ---- the search line ---- }
+
+procedure TPlaylistPane.FindBarResize(Sender: TObject);
+var
+  X, Y: Integer;
+begin
+  if (FFindEdit = nil) or (FFindClose = nil) then Exit;
+  FFindEdit.SetBounds(S(10), S(4), Math.Max(S(160), FFindBar.Width - S(20)), S(34));
+  { previous, next and close inside the field's frame, in the room it keeps }
+  X := FFindEdit.Left + FFindEdit.Width - S(3);
+  Y := FFindEdit.Top + S(3);
+  FFindClose.SetBounds(X - S(28), Y, S(28), S(28));
+  FFindNext.SetBounds(FFindClose.Left - S(2) - S(28), Y, S(28), S(28));
+  FFindPrev.SetBounds(FFindNext.Left - S(2) - S(28), Y, S(28), S(28));
+end;
+
+procedure TPlaylistPane.FindAnimStep(Sender: TObject; ADone: Boolean);
+begin
+  FFindBar.Height := Round(FFindAnim.Value);
+  if ADone or not FFindAnim.Running then
+  begin
+    if FFindOpen then
+      FFindBar.Height := S(FIND_BAR_H)
+    else
+    begin
+      FFindBar.Height := 0;
+      FFindBar.Visible := False;
+    end;
+  end;
+end;
+
+procedure TPlaylistPane.OpenFind;
+begin
+  if not FFindOpen then
+  begin
+    FFindOpen := True;
+    BtnFind.Active := True;
+    { right under the buttons, above the heading row of a flat list }
+    DisableAlign;
+    try
+      FFindBar.Top := FTop.Top + FTop.Height;
+      FFindBar.Visible := True;
+      if FColHead.Visible then FColHead.Top := FFindBar.Top + 1;
+    finally
+      EnableAlign;
+    end;
+    AnimTo(FFindAnim, S(FIND_BAR_H), ANIM_NORMAL, Self, @FindAnimStep);
+    if not FFindAnim.Running then FindAnimStep(nil, True);
+    UpdateFindCount;
+  end;
+  if FFindEdit.CanSetFocus then FFindEdit.SetFocus;
+  FFindEdit.SelectAll;
+end;
+
+procedure TPlaylistPane.CloseFind;
+var
+  HadFocus: Boolean;
+begin
+  if not FFindOpen then Exit;
+  HadFocus := FindHasFocus;
+  FFindOpen := False;
+  BtnFind.Active := False;
+  FFindTimer.Enabled := False;
+  FFindEdit.Text := '';
+  FFindEdit.RightText := '';
+  SetFind('');
+  if HadFocus and List.CanSetFocus then List.SetFocus;
+  AnimTo(FFindAnim, 0, ANIM_NORMAL, Self, @FindAnimStep);
+  if not FFindAnim.Running then FindAnimStep(nil, True);
+end;
+
+function TPlaylistPane.FindHasFocus: Boolean;
+begin
+  Result := FFindEdit.Focused or FFindPrev.Focused or FFindNext.Focused or FFindClose.Focused;
+end;
+
+{ the marks and the first place found follow the text after a pause in the
+  typing: a long playlist is not searched at every key }
+procedure TPlaylistPane.FindEditChange(Sender: TObject);
+begin
+  FFindTimer.Enabled := False;
+  FFindTimer.Enabled := True;
+end;
+
+procedure TPlaylistPane.FindTimerTick(Sender: TObject);
+begin
+  ApplyFindNow;
+end;
+
+procedure TPlaylistPane.ApplyFindNow;
+begin
+  FFindTimer.Enabled := False;
+  if FFindEdit.Text <> FFindText then
+  begin
+    SetFind(FFindEdit.Text);
+    if FFoundCount > 0 then FindGo(0);
+  end;
+  UpdateFindCount;
+end;
+
+procedure TPlaylistPane.FindStep(AStep: Integer);
+begin
+  { a text not yet searched: its first place is the step }
+  if FFindTimer.Enabled or (FFindEdit.Text <> FFindText) then
+  begin
+    ApplyFindNow;
+    Exit;
+  end;
+  FindGo(AStep);
+  UpdateFindCount;
+end;
+
+procedure TPlaylistPane.FindFor(const AText: string);
+begin
+  OpenFind;
+  FFindEdit.Text := AText;
+  ApplyFindNow;
+end;
+
+procedure TPlaylistPane.UpdateFindCount;
+var
+  P: Integer;
+begin
+  if (FFindEdit = nil) or not FFindOpen then Exit;
+  if FFound = nil then
+    FFindEdit.RightText := ''
+  else if FFoundCount = 0 then
+    FFindEdit.RightText := 'Nothing found'
+  else
+  begin
+    P := FindPlace;
+    if P > 0 then FFindEdit.RightText := Format('%d of %d', [P, FFoundCount])
+    else FFindEdit.RightText := Format('%d found', [FFoundCount]);
+  end;
+end;
+
+procedure TPlaylistPane.FindEditKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  case Key of
+    VK_RETURN: if ssShift in Shift then FindStep(-1) else FindStep(1);
+    VK_ESCAPE: CloseFind;
+    VK_DOWN:
+      begin
+        ApplyFindNow;
+        if List.CanSetFocus then List.SetFocus;
+      end;
+  else
+    Exit;
+  end;
+  Key := 0;
+end;
+
+procedure TPlaylistPane.FindButtonClick(Sender: TObject);
+begin
+  if FFindOpen then CloseFind else OpenFind;
+end;
+
+procedure TPlaylistPane.FindPrevClick(Sender: TObject);
+begin
+  FindStep(-1);
+end;
+
+procedure TPlaylistPane.FindNextClick(Sender: TObject);
+begin
+  FindStep(1);
+end;
+
+procedure TPlaylistPane.FindCloseClick(Sender: TObject);
+begin
+  CloseFind;
 end;
 
 procedure TPlaylistPane.ListCollapse(Sender: TObject);
@@ -2827,13 +3213,13 @@ begin
     TW := X + W - RightW - S(16) - TX;
     { the header text: one line in the larger font when it fits,
       else two lines (split at a ' • ') in the smaller one }
-    HF := UIFont(List.TextSize + 2, True);
+    HF := UITitleFont(List.TextSize + 2);
     if TextWidth(Hdr.Text, HF) <= TW then
     begin
       G.Text(Hdr.Text, TX, Y, TW, H, HF, clAccentText, 0, 1);
       Exit;
     end;
-    HF := UIFont(List.TextSize + 1, True);
+    HF := UITitleFont(List.TextSize + 1);
     SplitHeader(Hdr.Text, Round(TW), HF.LineHeight, L1, L2);
     if L2 = '' then
       G.Text(L1, TX, Y, TW, H, HF, clAccentText, 0, 1)
@@ -2847,6 +3233,9 @@ begin
   E := List.Data[Row];
   if (E < 0) or (E >= FCount) then Exit;
   D := FEntries[E];
+  { a found track: a bar at the row's left edge, inside the rounded edge of
+    the selection (the list draws it from 4 px, the row from 30 px) }
+  if IsFound(E) then G.FillRound(S(6), Y + S(6), SF(3), H - S(12), SF(1.5), clAccentText);
   Playing := E = FPlaying;
   if Playing then
   begin

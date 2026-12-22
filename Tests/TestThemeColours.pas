@@ -25,7 +25,7 @@ type
   private
     FMode: TAuThemeMode;
     FAccent: Integer;
-    FHue: Integer;
+    FHue, FProfile: Integer;
     FReader: TWindowsAccentReader;
     procedure CheckNear(const AWhere: string; AWant, AGot: TARGB; AWithin: Integer);
     procedure CheckTheme(AMode: TAuThemeMode; const AName: string; AMinOnField: Double);
@@ -49,6 +49,8 @@ type
     procedure TheWindowsAccentIsReadAgainAtEveryThemeChange;
     procedure CustomStartsAtTheHueOfTheAccentBefore;
     procedure EveryKindHasAName;
+    procedure EveryColourProfileIsReadableInBothThemes;
+    procedure EveryColourProfileLooksLikeItselfInEachTheme;
   end;
 
 implementation
@@ -58,12 +60,15 @@ begin
   FMode := ThemeMode;
   FAccent := AccentIndex;
   FHue := AccentHue;
+  FProfile := ColourProfile;
+  ColourProfile := 0;
   FReader := WindowsAccentReader;
 end;
 
 procedure TTestThemeColours.TearDown;
 begin
   AccentHue := FHue;
+  ColourProfile := FProfile;
   WindowsAccentReader := FReader;
   SetTheme(FMode, FAccent);
 end;
@@ -435,6 +440,88 @@ begin
   AssertEquals('Windows accent', AccentKindName(ACCENT_WINDOWS));
   AssertEquals('Custom', AccentKindName(ACCENT_CUSTOM));
   AssertEquals('', AccentKindName(AccentKinds));
+end;
+
+{ Texts and accents stand out in every profile about as much as in Slate, on
+  every background they are drawn on }
+procedure TTestThemeColours.EveryColourProfileIsReadableInBothThemes;
+var
+  P, A, B: Integer;
+  M: TAuThemeMode;
+  Backs: array[0..3] of TARGB;
+  Where: string;
+  Need: Double;
+begin
+  for M := tmDark to tmLight do
+    for P := 0 to PROFILE_COUNT - 1 do
+      for A := 0 to AccentCount - 1 do
+      begin
+        ColourProfile := P;
+        SetTheme(M, A);
+        Backs[0] := clBg;
+        Backs[1] := clCanvas;
+        Backs[2] := clSurface;
+        Backs[3] := clCard;
+        for B := 0 to High(Backs) do
+        begin
+          Where := Format('%s, theme %d, %s, background %d: ', [ProfileNames[P], Ord(M), AccentNames[A], B]);
+          if B = 1 then Need := 9 else Need := 12;
+          AssertTrue(Where + Format('text %.2f', [ContrastOf(clText, Backs[B])]), ContrastOf(clText, Backs[B]) >= Need);
+          AssertTrue(Where + Format('dim text %.2f', [ContrastOf(clTextDim, Backs[B])]), ContrastOf(clTextDim, Backs[B]) >= 4.5);
+          { on the canvas stand the title bar and the status line: no accent text }
+          if B = 1 then Need := 2.0 else if M = tmDark then Need := 4.5 else Need := 3.0;
+          AssertTrue(Where + Format('accent %.2f', [ContrastOf(clAccentText, Backs[B])]),
+            ContrastOf(clAccentText, Backs[B]) >= Need);
+        end;
+        AssertTrue(Where + 'text on its selection', ContrastOf(clText, clTextSelection) >= 4.5);
+      end;
+end;
+
+{ With AULUMIC_WRITE_PROFILES set to a file name, the canvas and the surface
+  of every profile are written there, to measure how far they are apart. }
+procedure WriteProfileList;
+var
+  L: TStringList;
+  P: Integer;
+  M: TAuThemeMode;
+begin
+  if GetEnvironmentVariable('AULUMIC_WRITE_PROFILES') = '' then Exit;
+  L := TStringList.Create;
+  try
+    for M := tmDark to tmLight do
+      for P := 0 to PROFILE_COUNT - 1 do
+      begin
+        ColourProfile := P;
+        SetTheme(M, 0);
+        L.Add(Format('%d %s %.6x %.6x', [Ord(M), ProfileNames[P], Int64(clCanvas and $FFFFFF), Int64(clSurface and $FFFFFF)]));
+      end;
+    L.SaveToFile(GetEnvironmentVariable('AULUMIC_WRITE_PROFILES'));
+  finally
+    L.Free;
+  end;
+end;
+
+{ no two profiles give the same window, dark or light, and Graphite is grey }
+procedure TTestThemeColours.EveryColourProfileLooksLikeItselfInEachTheme;
+var
+  P, Q: Integer;
+  M: TAuThemeMode;
+  Seen: array[0..PROFILE_COUNT - 1] of TARGB;
+begin
+  WriteProfileList;
+  for M := tmDark to tmLight do
+    for P := 0 to PROFILE_COUNT - 1 do
+    begin
+      ColourProfile := P;
+      SetTheme(M, 0);
+      Seen[P] := clCanvas;
+      AssertTrue(ProfileNames[P] + ': a card stands off the canvas', clSurface <> clCanvas);
+      for Q := 0 to P - 1 do
+        AssertTrue(ProfileNames[P] + ' is not ' + ProfileNames[Q], Seen[P] <> Seen[Q]);
+      if P = 1 then
+        AssertTrue('Graphite is a plain grey', ((clCanvas shr 16) and $FF = (clCanvas shr 8) and $FF) and
+          ((clCanvas shr 8) and $FF = clCanvas and $FF));
+    end;
 end;
 
 initialization

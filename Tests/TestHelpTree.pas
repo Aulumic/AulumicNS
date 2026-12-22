@@ -221,7 +221,7 @@ begin
   AssertEquals('Preferences stands for its one topic', IndexOf('Preferences'),
     HelpSoloTopic(FView.Topics, FView.Groups, 6));
   AssertEquals('A page of Preferences is a section of it', IndexOf('Preferences'),
-    HelpTopicOf(FView.Topics, IndexOf('9. System page')));
+    HelpTopicOf(FView.Topics, IndexOf('8. System page')));
   AssertTrue('The shortcuts have three sections', (IndexOf('In other windows') >= 0) and
     (IndexOf('Shortcuts in dialogs') < 0) and (IndexOf('Playback and navigation') >= 0));
   AssertEquals('The sections that left the list', -1, IndexOf('Managing playlists'));

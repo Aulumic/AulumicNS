@@ -60,6 +60,8 @@ uses
   ALSourceFactory, ALAudioTypes, ALAudioOutput, TestMemoryOutput, AuParamEq;
 
 type
+  TSmallIntArr = array of SmallInt;
+
   { TPlaybackTestBase: what every playback test needs (not registered) }
   TPlaybackTestBase = class(TTestCase)
   protected
@@ -74,6 +76,8 @@ type
     FEqOn     : Boolean;    // the parametric equalizer of Play
     FEqProfile: TEqProfile;
     FLeadMs   : Integer;    // TPlayThreadConfig.LeadSilenceMs of Play (0 = none)
+    FSeekFade : Boolean;    // TPlayThreadConfig.SeekFadeIn of Play
+    FDeemph   : Boolean;    // TPlayThreadConfig.Deemphasis of Play
     FLastOutKey: Int64;     // TPlayThreadConfig.LastOutKey of Play (0 = the device played nothing yet)
     procedure SetUp; override;
     procedure TearDown; override;
@@ -155,9 +159,14 @@ type
     procedure SeekAtBuffers(AFullBuffers: Integer);
     procedure SeeTheSwapThenSeek(AFullBuffers: Integer);
     procedure SeekThenLook(AFullBuffers: Integer);
+    function SteadyAfterASeek(AFade: Boolean): TSmallIntArr;
+    procedure SeekNow;
   published
     procedure AWaitingSeekShowsItsTarget;
     procedure ADroppedSeekIsNotShown;
+    procedure TheMusicComesInQuietlyAfterASeek;
+    procedure ATrackStartedAtAPlaceComesInQuietly;
+    procedure WithoutTheFadeASeekStartsAtFullLevel;
     procedure AnOpenThatTimedOutIsNotTriedAgain;
     procedure AReopenThatTimedOutIsNotTriedAgain;
     procedure AStopDuringTheOpenStartsNothing;
@@ -279,6 +288,8 @@ begin
   FEqOn      := False;
   FEqProfile := EqFlatProfile;
   FLeadMs    := 0;
+  FSeekFade  := False;
+  FDeemph    := False;
   FLastOutKey := 0;
 end;
 
@@ -307,6 +318,8 @@ begin
   C.ToneTrebleHz := 10000;
   C.SettleMs     := FSettleMs;
   C.LeadSilenceMs := FLeadMs;
+  C.SeekFadeIn   := FSeekFade;
+  C.Deemphasis   := FDeemph;
   C.LastOutKey   := FLastOutKey;
   C.AutoHeadroom := FHeadroom;
   C.ToneTrebleDB := FTrebleDB;
@@ -1084,6 +1097,107 @@ begin
   { counted on from the target again (not held at it) }
   AssertTrue('Later on from the target', (FShownLater > 0.6 + 1e-6) and (FShownLater < 0.8));
   AssertEquals('The device was reset once', 1, FRecorder.Resets);
+end;
+
+{ A file of one steady value: any place in it is 'the middle of a wave'.
+  Plays it with a seek and returns the left samples (16 bit) from the
+  device's reset on }
+function TTestPlaybackEdges.SteadyAfterASeek(AFade: Boolean): TSmallIntArr;
+const
+  FRAMES = 88200;
+  LEVEL  = 12000;
+var
+  W, D: TBytes;
+  I, N: Integer;
+  At: Int64;
+begin
+  SetLength(W, FRAMES * 4);
+  for I := 0 to FRAMES * 2 - 1 do
+    PSmallInt(@W[I * 2])^ := LEVEL;
+  WriteWavData(FDir + 's.wav', 44100, 16, 2, W);
+  FSeekFade := AFade;
+  FRecorder.SetDeviceBits(16, 16);
+  FRecorder.HoldAfterBuffers(2);
+  Play(FDir + 's.wav');
+  AssertTrue('Held after two buffers', FRecorder.WaitUntilHeld(5000));
+  FThread.Seek(0.5);
+  FRecorder.GoOn;
+  AssertTrue('Ends', WaitForEnd(END_WAIT_MS));
+  CheckNoError;
+  AssertEquals('The device was reset once', 1, FRecorder.Resets);
+  D  := FRecorder.Data;
+  At := FRecorder.ResetDataPos;
+  N  := Integer((Length(D) - At) div 4);
+  AssertTrue('Music after the seek', N > 4410);
+  Result := nil;
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+    Result[I] := PSmallInt(@D[At + I * 4])^;
+end;
+
+{ After a seek the music rises from silence within a few milliseconds, in
+  small steps, and is then the file's samples again }
+procedure TTestPlaybackEdges.TheMusicComesInQuietlyAfterASeek;
+var
+  S: TSmallIntArr;
+  I, Biggest: Integer;
+begin
+  S := SteadyAfterASeek(True);
+  AssertTrue('It begins near silence: ' + IntToStr(S[0]), Abs(S[0]) < 200);
+  Biggest := 0;
+  for I := 1 to 4409 do
+  begin
+    AssertTrue('It never falls', S[I] >= S[I - 1]);
+    if S[I] - S[I - 1] > Biggest then Biggest := S[I] - S[I - 1];
+  end;
+  AssertTrue('No step: ' + IntToStr(Biggest), Biggest < 100);
+  AssertTrue('Half way up after 5 ms', (S[220] > 4000) and (S[220] < 8000));
+  for I := 882 to 4409 do
+    AssertEquals('The file''s samples again after 20 ms', 12000, S[I]);
+end;
+
+procedure TTestPlaybackEdges.SeekNow;
+begin
+  FThread.Seek(FSeekTo);
+end;
+
+{ Play followed at once by a seek (a track taken up where it was left, a
+  restart after a setting changed): the seek is carried out before the first
+  buffer, and that buffer comes in quietly too }
+procedure TTestPlaybackEdges.ATrackStartedAtAPlaceComesInQuietly;
+const
+  FRAMES = 88200;
+var
+  W, D: TBytes;
+  I: Integer;
+begin
+  SetLength(W, FRAMES * 4);
+  for I := 0 to FRAMES * 2 - 1 do
+    PSmallInt(@W[I * 2])^ := 12000;
+  WriteWavData(FDir + 's.wav', 44100, 16, 2, W);
+  FSeekFade := True;
+  FSeekTo   := 0.5;
+  FRecorder.SetDeviceBits(16, 16);
+  FRecorder.OnOpened := @SeekNow;
+  Play(FDir + 's.wav');
+  AssertTrue('Ends', WaitForEnd(END_WAIT_MS));
+  CheckNoError;
+  AssertEquals('No reset: the seek came before the first buffer', 0, FRecorder.Resets);
+  D := FRecorder.Data;
+  AssertTrue('Music', Length(D) > 4 * 4410);
+  AssertTrue('It begins near silence: ' + IntToStr(PSmallInt(@D[0])^), Abs(PSmallInt(@D[0])^) < 200);
+  AssertEquals('The file''s samples after 20 ms', 12000, PSmallInt(@D[882 * 4])^);
+  AssertTrue('Half the file was played', Abs(Length(D) div 4 - FRAMES div 2) < 2 * 44100 div 10 * 4);
+end;
+
+{ the play thread on its own (no fade asked for) starts at the sample: the
+  bit-exact seek tests of every format rest on that }
+procedure TTestPlaybackEdges.WithoutTheFadeASeekStartsAtFullLevel;
+var
+  S: TSmallIntArr;
+begin
+  S := SteadyAfterASeek(False);
+  AssertEquals(12000, S[0]);
 end;
 
 { A seek dropped at the change to the next track is not shown: the progress

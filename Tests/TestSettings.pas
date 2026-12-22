@@ -33,7 +33,7 @@ interface
 
 uses
   Classes, SysUtils, IniFiles, Forms, fpcunit, testregistry, uSettingsManager, uTonePresets, uEqStore, uLibraryManager, AuForms,
-  AuPrefs, AuTheme, TestHelpers;
+  AuPrefs, AuGfx, AuTheme, uPlaybackManager, uAppConsts, uAppStrings, uPlaylistFormat, uAudioUtils, TestHelpers;
 
 type
   TTestLastFmKeyFile = class(TTestCase)
@@ -58,6 +58,8 @@ type
   TTestSettingsStore = class(TTestCase)
   private
     FDir: string;
+    procedure MakeDefaultFile(const AFile: string; AKeys: TStrings);
+    procedure ReadAndSave(const AFile: string);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -72,9 +74,15 @@ type
     procedure AFileOfAnEarlierVersionGetsItsBuildKeyFirst;
     procedure AChangeIsSavedOnceItHasSettled;
     procedure TheSilenceAtANewRateIsStoredAndChecked;
+    procedure TheDeemphasisSwitchIsStored;
     procedure TheSecondLanguageIsStoredAndChecked;
     procedure TheSoundChoicesAreStoredAndChecked;
     procedure TheAccentAndItsHueAreStoredAndChecked;
+    procedure EverySettingIsWrittenAndReadBack;
+    procedure NoDamagedValueStopsTheStartOrStays;
+    procedure DamagedFileNumbersChangeNoSetting;
+    procedure TheLibraryWidthDoesNotDependOnTheWindow;
+    procedure TextsComeBackAsTheyWere;
   end;
 
   { Scan now in Preferences > Library applies the folder list at once: a
@@ -104,6 +112,8 @@ type
     procedure TearDown; override;
   published
     procedure TheResampleAnswerSurvivesOkOfAnOpenDialog;
+    procedure TheDeemphasisSwitchIsShownAndStored;
+    procedure OkKeepsEverySettingThatWasNotTouched;
   end;
 
   { The tabs of a page of Preferences: one tab's rows at a time, and the
@@ -124,6 +134,10 @@ type
     procedure TheTabsShownAreRememberedWhileTheProgramRuns;
     procedure TheDialogCanBeMadeWithATabShown;
     procedure TheCustomColourRowIsThereOnlyForCustom;
+    procedure AColourProfileIsPreviewedAndStored;
+    procedure AFontIsPreviewedAndStored;
+    procedure AFontThatIsMissingIsNotOfferedAndNotForgotten;
+    procedure OpeningPreferencesKeepsTheColours;
     procedure TheCustomColourIsStoredWithOk;
     procedure DraggingTheColourPaintsAtAPaceAndWithoutAFade;
   end;
@@ -182,6 +196,7 @@ begin
   AssertEquals('The plain title', '%title%', D.DefaultTrackFormat);
   AssertEquals('PCM buffer', 250, D.Audio.PCMBufferMs);
   AssertEquals('No silence at a new sample rate', 0, D.Audio.StartSilenceMs);
+  AssertTrue('Marked tracks are de-emphasised', D.Audio.Deemphasis);
   AssertEquals('DSD buffer', 500, D.Audio.DSDBufferMs);
   AssertTrue('Automatic headroom', D.Audio.AutoHeadroom);
   AssertFalse('Volume not locked', D.Audio.VolumeLocked);
@@ -211,6 +226,7 @@ begin
   D.Audio.ResampleQuality := Def.Audio.ResampleQuality + 1;
   D.Audio.PCMBufferMs := 1000;
   D.Audio.StartSilenceMs := 500;
+  D.Audio.Deemphasis := False;
   D.Audio.DSDBufferMs := 1000;
   D.CheckUpdatesAtStart := True;
   D.ArtistInfoLanguage := 'nl';
@@ -223,6 +239,7 @@ begin
   AssertEquals(Def.Audio.ResampleQuality, D.Audio.ResampleQuality);
   AssertEquals('The Output page is untouched', 1000, D.Audio.PCMBufferMs);
   AssertEquals('Its silence too', 500, D.Audio.StartSilenceMs);
+  AssertFalse('And its de-emphasis', D.Audio.Deemphasis);
   AssertEquals('The DSD page', 1000, D.Audio.DSDBufferMs);
   AssertTrue('The Network page', D.CheckUpdatesAtStart);
   AssertEquals('nl', D.ArtistInfoLanguage);
@@ -235,6 +252,7 @@ begin
   CopyPageDefaults(PREFS_OUTPUT, Def, D);
   AssertEquals('Now the PCM buffer', Def.Audio.PCMBufferMs, D.Audio.PCMBufferMs);
   AssertEquals('And the silence at a new sample rate', 0, D.Audio.StartSilenceMs);
+  AssertTrue('And the de-emphasis', D.Audio.Deemphasis);
   AssertEquals('Not the DSD buffer', 1000, D.Audio.DSDBufferMs);
   CopyPageDefaults(PREFS_DSD, Def, D);
   AssertEquals(Def.Audio.DSDBufferMs, D.Audio.DSDBufferMs);
@@ -249,9 +267,19 @@ begin
   AssertFalse('The remote control', D.RemoteEnabled);
   AssertEquals('Its port', Def.RemotePort, D.RemotePort);
   CopyPageDefaults(PREFS_APPEARANCE, Def, D);
-  AssertTrue('Not with the Appearance page: the main window has its own', D.ShowLibComposer);
-  CopyPageDefaults(PREFS_MAINWINDOW, Def, D);
+  AssertTrue('Not with the Appearance page: the tree is on the Library page', D.ShowLibComposer);
+  CopyPageDefaults(PREFS_LIBRARY, Def, D);
   AssertFalse(D.ShowLibComposer);
+  D.ColourProfile := 3;
+  D.UIFont := UIFONT_BOOK;
+  D.WindowLayout := 1;
+  D.WaveformSeekBar := not Def.WaveformSeekBar;
+  D.ShowPeakmeter := not Def.ShowPeakmeter;
+  CopyPageDefaults(PREFS_APPEARANCE, Def, D);
+  AssertEquals('The colour profile', 0, D.ColourProfile);
+  AssertEquals('The font', UIFONT_STANDARD, D.UIFont);
+  AssertEquals('The layout', 0, D.WindowLayout);
+  AssertTrue('The waveform and the meter are its layout', (D.WaveformSeekBar = Def.WaveformSeekBar) and (D.ShowPeakmeter = Def.ShowPeakmeter));
   CopyPageDefaults(PREFS_PLAYLISTS, Def, D);
   AssertEquals(Def.DefaultHeaderFormat, D.DefaultHeaderFormat);
 end;
@@ -303,9 +331,9 @@ begin
     for P := 0 to PREFS_PAGE_COUNT - 1 do
       AssertTrue('the help has no heading ' + PrefsPageTopic(P), Help.IndexOf('## ' + PrefsPageTopic(P)) >= 0);
     AssertEquals('1. Library page', PrefsPageTopic(PREFS_LIBRARY));
-    AssertEquals('3. Main window page', PrefsPageTopic(PREFS_MAINWINDOW));
-    AssertEquals('11. Remote control page', PrefsPageTopic(PREFS_REMOTE));
-    AssertEquals('12. Shortcuts page', PrefsPageTopic(PREFS_SHORTCUTS));
+    AssertEquals('3. Playlists page', PrefsPageTopic(PREFS_PLAYLISTS));
+    AssertEquals('10. Remote control page', PrefsPageTopic(PREFS_REMOTE));
+    AssertEquals('11. Shortcuts page', PrefsPageTopic(PREFS_SHORTCUTS));
   finally
     Help.Free;
   end;
@@ -788,8 +816,413 @@ begin
   end;
 end;
 
+{ De-emphasis: on without a file, written, read back after a restart }
+procedure TTestSettingsStore.TheDeemphasisSwitchIsStored;
+var
+  S: TAppSettings;
+  Ini: TMemIniFile;
+  F: string;
+begin
+  F := FDir + 'AulumicNS.ini';
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertTrue('On without a file', S.Data.Audio.Deemphasis);
+    S.Data.Audio.Deemphasis := False;
+    AssertTrue(S.SaveValues);
+  finally
+    S.Free;
+  end;
+  Ini := TMemIniFile.Create(F);
+  try
+    AssertFalse('Written', Ini.ReadBool('Audio', 'Deemphasis', True));
+  finally
+    Ini.Free;
+  end;
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertFalse('Read back after a restart', S.Data.Audio.Deemphasis);
+  finally
+    S.Free;
+  end;
+end;
+
 { The second language of artist texts: automatic without a file, written,
   a value that is no choice becomes automatic again, read back after a restart }
+{ a settings file as a first start writes it; AKeys gets "section|key" of all }
+procedure TTestSettingsStore.MakeDefaultFile(const AFile: string; AKeys: TStrings);
+var
+  S: TAppSettings;
+  Ini: TMemIniFile;
+  Secs, Keys: TStringList;
+  I, K: Integer;
+begin
+  S := TAppSettings.CreateFor(AFile);
+  try
+    S.Load;
+    { a place on the screen and no automatic headroom: both lock other values }
+    S.Data.WinLeft := 40;
+    S.Data.WinTop := 40;
+    S.Data.ToneWinLeft := 60;
+    S.Data.ToneWinTop := 60;
+    S.Data.MiniLeft := 80;
+    S.Data.MiniTop := 80;
+    S.Data.CoverWinW := 500;
+    S.Data.CoverWinH := 500;
+    S.Data.ArtistWinW := 500;
+    S.Data.ArtistWinH := 500;
+    S.Data.PropsWinW := 500;
+    S.Data.PropsWinH := 500;
+    S.Data.WinState := wsNormal;
+    S.Data.LeftPanelWidth := 300;
+    S.Data.WinWidth := 1000;
+    S.Data.Audio.AutoHeadroom := False;
+    AssertTrue('A first save', S.SaveValues);
+  finally
+    S.Free;
+  end;
+  Secs := TStringList.Create;
+  Keys := TStringList.Create;
+  Ini := TMemIniFile.Create(AFile);
+  try
+    Ini.ReadSections(Secs);
+    for I := 0 to Secs.Count - 1 do
+    begin
+      Ini.ReadSection(Secs[I], Keys);
+      for K := 0 to Keys.Count - 1 do AKeys.Add(Secs[I] + '|' + Keys[K]);
+    end;
+  finally
+    Ini.Free;
+    Keys.Free;
+    Secs.Free;
+  end;
+end;
+
+procedure TTestSettingsStore.ReadAndSave(const AFile: string);
+var
+  S: TAppSettings;
+begin
+  S := TAppSettings.CreateFor(AFile);
+  try
+    S.Load;
+    if not S.SaveValues then Fail('The save failed: ' + S.SaveError);
+  finally
+    S.Free;
+  end;
+end;
+
+{ Every setting is given another value: a start and a save must leave that
+  value in the file and change no other setting. A setting that is written
+  but not read, or read from another one's key, fails here. First a value
+  that each one takes is looked for, with all of them changed at once; then
+  each is tried on its own. }
+procedure TTestSettingsStore.EverySettingIsWrittenAndReadBack;
+const
+  TRY_VALUES: array[0..42] of string = ('1', '0', '2', '3', '5', '-1', '-3', '6', '4', '60', '90', '110', '100', '120', '144',
+    '150', '200', '220', '250', '300', '350', '400', '500', '600', '700', '900', '1000', '1250', '1500', '2000', '2500', '3000',
+    '4000', '9000', '44100', '88200', '96000', '176400', '192000', '1.2.3.4', 'nl', '[%first_albumartist% '#$E2#$80#$A2' ]%album%', '%title%[ '#$E2#$80#$A2' %first_artist%]');
+  { the file's own marks, and a value that every start sets }
+  NOT_A_SETTING = '|Main|SettingsOfBuild|End|Complete|Main|ModificationVersion|Audio|HeadroomMerged|UI|DarkMode|';
+var
+  Keys, Bad: TStringList;
+  Found: array of string;
+  F, G: string;
+  I, V, J: Integer;
+  Base, Seen: TMemIniFile;
+
+  function ValueOf(AIni: TMemIniFile; AIndex: Integer): string;
+  var
+    P: Integer;
+  begin
+    P := Pos('|', Keys[AIndex]);
+    Result := AIni.ReadString(Copy(Keys[AIndex], 1, P - 1), Copy(Keys[AIndex], P + 1, MaxInt), '');
+  end;
+
+  { a file with the default values, and AValue for the keys AFrom .. ATo that
+    are looked for (all) or for AFrom (one) }
+  procedure MakeFile(AFrom: Integer; const AValue: string; AAll: Boolean);
+  var
+    K, P: Integer;
+    Ini: TMemIniFile;
+    W: string;
+  begin
+    Ini := TMemIniFile.Create(G);
+    try
+      Ini.Clear;
+      for K := 0 to Keys.Count - 1 do
+      begin
+        W := ValueOf(Base, K);
+        if (K = AFrom) or (AAll and (Found[K] = '')) then W := AValue;
+        P := Pos('|', Keys[K]);
+        Ini.WriteString(Copy(Keys[K], 1, P - 1), Copy(Keys[K], P + 1, MaxInt), W);
+      end;
+      Ini.UpdateFile;
+    finally
+      Ini.Free;
+    end;
+  end;
+
+begin
+  F := FDir + 'Default.ini';
+  G := FDir + 'Settings.ini';
+  Keys := TStringList.Create;
+  Bad := TStringList.Create;
+  Base := nil;
+  try
+    MakeDefaultFile(F, Keys);
+    for I := Keys.Count - 1 downto 0 do
+      if Pos('|' + Keys[I] + '|', NOT_A_SETTING) > 0 then Keys.Delete(I);
+    { (they are in the file made here, or a start would take it for an old one) }
+    Base := TMemIniFile.Create(F);
+    AssertTrue('All settings are there: ' + IntToStr(Keys.Count), Keys.Count > 120);
+    Keys.Add('Main|ModificationVersion');
+    Keys.Add('Audio|HeadroomMerged');
+    Found := nil;
+    SetLength(Found, Keys.Count);
+    Found[Keys.Count - 1] := '-';
+    Found[Keys.Count - 2] := '-';
+    for V := 0 to High(TRY_VALUES) do
+    begin
+      MakeFile(-1, TRY_VALUES[V], True);
+      ReadAndSave(G);
+      Seen := TMemIniFile.Create(G);
+      try
+        for I := 0 to Keys.Count - 1 do
+          if (Found[I] = '') and (ValueOf(Seen, I) = TRY_VALUES[V]) and (ValueOf(Base, I) <> TRY_VALUES[V]) then
+            Found[I] := TRY_VALUES[V];
+      finally
+        Seen.Free;
+      end;
+    end;
+    for I := 0 to Keys.Count - 3 do
+    begin
+      if Found[I] = '' then
+      begin
+        Bad.Add(Keys[I] + ' (' + ValueOf(Base, I) + ') takes no other value');
+        Continue;
+      end;
+      { (0 for one side of a window's size means "no size" for both) }
+      if (Found[I] = '0') and (ValueOf(Base, I) = '500') then Found[I] := '600';
+      MakeFile(I, Found[I], False);
+      ReadAndSave(G);
+      Seen := TMemIniFile.Create(G);
+      try
+        for J := 0 to Keys.Count - 1 do
+          if (J <> I) and (ValueOf(Seen, J) <> ValueOf(Base, J)) then
+            Bad.Add(Keys[I] + '=' + Found[I] + ' changes ' + Keys[J] + ' to ' + ValueOf(Seen, J))
+          else if (J = I) and (ValueOf(Seen, J) <> Found[I]) then
+            Bad.Add(Keys[I] + '=' + Found[I] + ' comes back as ' + ValueOf(Seen, J));
+      finally
+        Seen.Free;
+      end;
+    end;
+    AssertEquals('Settings that do not come back', '', Bad.Text);
+  finally
+    Base.Free;
+    Bad.Free;
+    Keys.Free;
+  end;
+end;
+
+{ Every setting holds something no program wrote: the start must not fail,
+  and a number far outside must not come through }
+procedure TTestSettingsStore.NoDamagedValueStopsTheStartOrStays;
+const
+  JUNK: array[0..6] of string = ('', 'abc', '-2147483648', '2147483647', '99999999999999999999', '-1234567', '1,5');
+  { texts: a device, a folder, a node of the library, a playlist, a code or
+    key; nothing is known of them that could be checked here }
+  TEXTS = '|Window|LibrarySelection|Window|LibraryExpanded|Window|PlaylistSelection|UI|ActivePlaylist|UI|LastAddDir|' +
+    'Audio|OutputDeviceID|Audio|AsioDriverID|Advanced|LastFmAPIKey|Remote|Code|';
+var
+  Keys, Bad: TStringList;
+  F, G, Now_, Build: string;
+  I, V, P: Integer;
+  Ini: TMemIniFile;
+begin
+  F := FDir + 'Default.ini';
+  G := FDir + 'Settings.ini';
+  Keys := TStringList.Create;
+  Bad := TStringList.Create;
+  try
+    MakeDefaultFile(F, Keys);
+    Ini := TMemIniFile.Create(F);
+    try
+      Build := Ini.ReadString('Main', 'SettingsOfBuild', '');
+    finally
+      Ini.Free;
+    end;
+    for V := 0 to High(JUNK) do
+    begin
+      Ini := TMemIniFile.Create(G);
+      try
+        for I := 0 to Keys.Count - 1 do
+        begin
+          P := Pos('|', Keys[I]);
+          if (Copy(Keys[I], 1, P - 1) <> 'End') and (Copy(Keys[I], 1, P - 1) <> 'Main') then Ini.WriteString(Copy(Keys[I], 1, P - 1), Copy(Keys[I], P + 1, MaxInt), JUNK[V]);
+        end;
+        { (the file's own numbers have a test of their own: with a higher build
+          number the values are a later version's, and kept) }
+        Ini.WriteString('Main', 'SettingsOfBuild', Build);
+        Ini.WriteInteger('Main', 'ModificationVersion', 1 + V mod 2);
+        Ini.WriteString('End', 'Complete', '1');
+        Ini.UpdateFile;
+      finally
+        Ini.Free;
+      end;
+      ReadAndSave(G);
+      Ini := TMemIniFile.Create(G);
+      try
+        for I := 0 to Keys.Count - 1 do
+        begin
+          if (V < 1) or (Pos('Main|', Keys[I]) = 1) or (Pos('|' + Keys[I] + '|', TEXTS) > 0) then Continue;
+          P := Pos('|', Keys[I]);
+          Now_ := Ini.ReadString(Copy(Keys[I], 1, P - 1), Copy(Keys[I], P + 1, MaxInt), '');
+          if Now_ = JUNK[V] then Bad.Add(Keys[I] + ' keeps ' + JUNK[V]);
+        end;
+      finally
+        Ini.Free;
+      end;
+    end;
+    AssertEquals('Damaged values', '', Bad.Text);
+  finally
+    Bad.Free;
+    Keys.Free;
+  end;
+end;
+
+{ The numbers the file has about itself: whatever they hold, the settings
+  beside them are read as they are }
+procedure TTestSettingsStore.DamagedFileNumbersChangeNoSetting;
+const
+  JUNK: array[0..5] of string = ('', 'abc', '-2147483648', '2147483647', '99999999999999999999', '0');
+  NAMES: array[0..1] of string = ('SettingsOfBuild', 'ModificationVersion');
+var
+  Keys: TStringList;
+  F: string;
+  I, V: Integer;
+  Ini: TMemIniFile;
+  S: TAppSettings;
+begin
+  F := FDir + 'Settings.ini';
+  Keys := TStringList.Create;
+  try
+    for I := 0 to High(NAMES) do
+      for V := 0 to High(JUNK) do
+      begin
+        MakeDefaultFile(F, Keys);
+        Ini := TMemIniFile.Create(F);
+        try
+          Ini.WriteString('Main', NAMES[I], JUNK[V]);
+          Ini.WriteInteger('Audio', 'MasterVolume', 730);
+          Ini.WriteInteger('UI', 'WindowLayout', 1);
+          Ini.UpdateFile;
+        finally
+          Ini.Free;
+        end;
+        ReadAndSave(F);
+        S := TAppSettings.CreateFor(F);
+        try
+          S.Load;
+          AssertEquals(NAMES[I] + '=' + JUNK[V] + ': the volume', 730, S.Data.Volume);
+          AssertEquals(NAMES[I] + '=' + JUNK[V] + ': the layout', 1, S.Data.WindowLayout);
+        finally
+          S.Free;
+        end;
+        AssertTrue(DeleteFile(F));
+        DeleteFile(F + '.bak');
+      end;
+  finally
+    Keys.Free;
+  end;
+end;
+
+{ The library's width is the one that was chosen: a program closed in a
+  narrow window has it again in a wide one }
+procedure TTestSettingsStore.TheLibraryWidthDoesNotDependOnTheWindow;
+var
+  S: TAppSettings;
+  F: string;
+begin
+  F := FDir + 'Settings.ini';
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    S.Data.WinState := wsNormal;
+    S.Data.WinLeft := 40;
+    S.Data.WinTop := 40;
+    S.Data.WinWidth := 700;
+    S.Data.WinHeight := 500;
+    S.Data.LeftPanelWidth := 480;
+    AssertTrue(S.SaveValues);
+  finally
+    S.Free;
+  end;
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertEquals('The width chosen', 480, S.Data.LeftPanelWidth);
+  finally
+    S.Free;
+  end;
+end;
+
+{ Names and paths with the characters an ini file has a meaning for }
+procedure TTestSettingsStore.TextsComeBackAsTheyWere;
+const
+  TEXTS: array[0..9] of string = ('"Quoted"', '''single''', 'a=b;c', '[Section]', ';comment', '#hash', 'Bj'#$C3#$B6'rk '#$D0#$96,
+    'E:\Music\', '%25|x||y', '"half');
+var
+  S: TAppSettings;
+  F: string;
+  I: Integer;
+  Bad: TStringList;
+
+  procedure Same(const AWhat, AWant, AGot: string);
+  begin
+    if AWant <> AGot then Bad.Add(AWhat + ' <' + AWant + '> comes back as <' + AGot + '>');
+  end;
+
+begin
+  F := FDir + 'Settings.ini';
+  Bad := TStringList.Create;
+  try
+    for I := 0 to High(TEXTS) do
+    begin
+      S := TAppSettings.CreateFor(F);
+      try
+        S.Load;
+        S.Data.ActivePlayList := TEXTS[I];
+        S.Data.LastAddDir := TEXTS[I];
+        S.Data.LibrarySelection := TEXTS[I];
+        S.Data.LibraryExpanded := TEXTS[I];
+        S.Data.PlaylistSelection := TEXTS[I];
+        S.Data.WasapiDeviceID := TEXTS[I];
+        S.Data.AsioDriverID := TEXTS[I];
+        AssertTrue(S.SaveValues);
+      finally
+        S.Free;
+      end;
+      S := TAppSettings.CreateFor(F);
+      try
+        S.Load;
+        Same('playlist', TEXTS[I], S.Data.ActivePlayList);
+        Same('folder', TEXTS[I], S.Data.LastAddDir);
+        Same('selection', TEXTS[I], S.Data.LibrarySelection);
+        Same('opened', TEXTS[I], S.Data.LibraryExpanded);
+        Same('playlist selection', TEXTS[I], S.Data.PlaylistSelection);
+        Same('WASAPI', TEXTS[I], S.Data.WasapiDeviceID);
+        Same('ASIO', TEXTS[I], S.Data.AsioDriverID);
+      finally
+        S.Free;
+      end;
+    end;
+    AssertEquals('Texts', '', Bad.Text);
+  finally
+    Bad.Free;
+  end;
+end;
+
 procedure TTestSettingsStore.TheAccentAndItsHueAreStoredAndChecked;
 var
   S: TAppSettings;
@@ -1290,6 +1723,193 @@ begin
   end;
 end;
 
+{ the switch De-emphasis shows the setting and OK keeps what it shows }
+procedure TTestPrefsOpen.TheDeemphasisSwitchIsShownAndStored;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  V: Boolean;
+  A, B: TManagerConfig;
+begin
+  A := Default(TManagerConfig);
+  B := A;
+  B.Deemphasis := True;
+  AssertTrue('A change starts the playing track again', PlaybackRestartNeeded(A, B));
+  for V in [False, True] do
+  begin
+    AppSettings.Data.Audio.Deemphasis := V;
+    Folders := TStringList.Create;
+    F := CreatePrefsForm(nil, Folders, 1);
+    try
+      AppSettings.Data.Audio.Deemphasis := not V;
+      PrefsStoreValues(F);
+      AssertEquals('OK writes what the switch shows', V, AppSettings.Data.Audio.Deemphasis);
+    finally
+      F.Free;
+      Folders.Free;
+    end;
+  end;
+end;
+
+{ Preferences writes every setting from its controls: opened and closed with
+  OK, it must leave each of them as it was, whichever of its values it has
+  (a control that cannot show a value would put another one in its place).
+  Also a device that is not there now. The theme, its colours and the font
+  are left out: the dialog shows those at work, not the stored ones. }
+procedure TTestPrefsOpen.OkKeepsEverySettingThatWasNotTouched;
+var
+  Dir: string;
+
+  function Written(const D: TAppSettingsData; const AName: string): string;
+  var
+    S: TAppSettings;
+    L: TStringList;
+  begin
+    S := TAppSettings.CreateFor(Dir + AName);
+    L := TStringList.Create;
+    try
+      S.Load;
+      S.Data := D;
+      AssertTrue(S.SaveValues);
+      L.LoadFromFile(Dir + AName);
+      Result := L.Text;
+    finally
+      L.Free;
+      S.Free;
+    end;
+  end;
+
+  function Differences(const A, B: string): string;
+  var
+    LA, LB: TStringList;
+    I: Integer;
+  begin
+    Result := '';
+    LA := TStringList.Create;
+    LB := TStringList.Create;
+    try
+      LA.Text := A;
+      LB.Text := B;
+      if LA.Count <> LB.Count then Exit('other lines');
+      for I := 0 to LA.Count - 1 do
+        if LA[I] <> LB[I] then Result := Result + LA[I] + ' -> ' + LB[I] + '; ';
+    finally
+      LB.Free;
+      LA.Free;
+    end;
+  end;
+
+  function Opt(const AOpts: array of TFormatDef; ARound: Integer): Integer;
+  begin
+    Result := StrToIntDef(AOpts[ARound mod Length(AOpts)].DataStr, 0);
+  end;
+
+const
+  ROUNDS = 24;
+var
+  R: Integer;
+  D: TAppSettingsData;
+  Before, After, Bad, Diff: string;
+  Folders: TStringList;
+  F: TAuForm;
+begin
+  Dir := CreateTestDir;
+  Folders := TStringList.Create;
+  Bad := '';
+  try
+    for R := 0 to ROUNDS - 1 do
+    begin
+      D := FKept;
+      D.ThemeMode := Ord(ThemeMode);
+      D.DarkMode := ThemeIsDark;
+      D.Accent := AccentIndex;
+      D.AccentHue := AccentHue;
+      D.ColourProfile := ColourProfile;
+      D.UIFont := UIFontKind;
+      D.WatchFolders := Odd(R);
+      D.AutoRescanLibrary := Odd(R div 2);
+      D.ReadCueFiles := Odd(R);
+      D.CueCodePage := Opt(CUE_CODE_PAGE_OPTIONS, R);
+      D.DoubleClickAction := Opt(DBLCLICK_OPTIONS, R);
+      D.AccordionEnabled := Odd(R div 2);
+      D.CursorFollowsPlayback := Odd(R);
+      D.StickyHeaders := Odd(R div 2);
+      D.CompactRows := Odd(R);
+      D.WindowLayout := R mod 3;
+      D.FloatingCards := Odd(R div 2);
+      D.LibraryRail := Odd(R);
+      D.OutputApi := R mod 2;
+      D.WasapiDeviceID := '{a device that is not there}';
+      D.AsioDriverID := '{a driver that is not there}';
+      D.Audio.UseDoP := Odd(R);
+      D.Audio.DsdLowPassFilter := Odd(R div 2);
+      D.Audio.DsdToPcmGain := Opt(DSD_GAIN_OPTIONS, R);
+      D.Audio.PCMBufferMs := Opt(BUFFER_SIZE_OPTIONS, R);
+      D.Audio.StartSilenceMs := Opt(START_SILENCE_OPTIONS, R);
+      D.Audio.Deemphasis := Odd(R);
+      D.Audio.DSDBufferMs := Opt(BUFFER_SIZE_OPTIONS, R + 1);
+      D.Audio.ResamplePCM := Odd(R div 2);
+      D.Audio.TargetSampleRate44 := Opt(TARGET_RATE_44_OPTIONS, R);
+      D.Audio.TargetSampleRate48 := Opt(TARGET_RATE_48_OPTIONS, R);
+      D.Audio.BypassThreshold := Opt(BYPASS_THRESH_OPTIONS, R);
+      D.Audio.DisableResampleForDSD := Odd(R);
+      D.Audio.ResampleQuality := Opt(RESAMPLE_QUAL_OPTIONS, R);
+      D.Audio.UpsamplePhase := Opt(PHASE_OPTIONS, R);
+      D.Audio.DownsamplePhase := Opt(PHASE_OPTIONS, R + 1);
+      D.Audio.ResampleBandWidthIndex := R mod Length(BANDWIDTH_OPTIONS);
+      D.Audio.ResampleAntiAliasIndex := R mod Length(ANTI_ALIAS_OPTIONS);
+      D.Audio.VolumeLocked := Odd(R);
+      D.Audio.ReplayGainMode := Opt(REPLAYGAIN_OPTIONS, R);
+      D.Audio.AutoHeadroom := R mod 4 = 0;
+      D.Audio.PreampDB := 0;
+      if not D.Audio.AutoHeadroom then D.Audio.PreampDB := Opt(PREAMP_DB_OPTIONS, R);
+      D.Audio.EnableSoftClipping := Odd(R div 2);
+      D.UIFontSize := 90 + 10 * (R mod 4);
+      D.LibraryFontSize := FONT_MAIN_MINSIZE + R mod (FONT_MAIN_MAXSIZE - FONT_MAIN_MINSIZE + 1);
+      D.PlaylistFontSize := FONT_MAIN_MAXSIZE - R mod (FONT_MAIN_MAXSIZE - FONT_MAIN_MINSIZE + 1);
+      D.LibraryTileSize := R mod 4;
+      D.DefaultGroupingMode := Opt(GROUPING_MODE_OPTIONS, R);
+      D.DefaultHeaderFormat := FMT_QUICK_HEADER[R mod 4];
+      D.DefaultTrackFormat := FMT_QUICK_TRACK[R mod 4];
+      D.ShowLibArtist := Odd(R);
+      D.ShowLibComposer := Odd(R div 2);
+      D.ShowLibAlbum := Odd(R);
+      D.ShowLibGenre := Odd(R div 2);
+      D.ShowPeakmeter := R mod 3 > 0;
+      D.MeterSpectrum := R mod 3 = 2;
+      D.WaveformSeekBar := Odd(R);
+      D.Audio.OptimizeAffinity := Odd(R);
+      D.Audio.EnableMMCSS := Odd(R div 2);
+      D.Audio.UseHighResTimer := Odd(R);
+      D.Audio.KeepDrivesAwake := Odd(R div 2);
+      D.Animations := Odd(R);
+      D.GpuPaint := Odd(R div 2);
+      D.RGScanThreads := Opt(RG_THREADS_OPTIONS, R);
+      D.BackupData := Odd(R);
+      D.CheckUpdatesAtStart := Odd(R div 2);
+      D.LastFmApiKey := '0123456789abcdef0123456789abcdef';
+      D.ArtistInfoLanguage := ARTIST_LANG_OPTIONS[R mod Length(ARTIST_LANG_OPTIONS)].DataStr;
+      D.RemoteEnabled := Odd(R);
+      D.RemotePort := 8080 + R;
+      Before := Written(D, 'Before.ini');
+      AppSettings.Data := D;
+      F := CreatePrefsForm(nil, Folders, R mod 11);
+      try
+        PrefsStoreValues(F);
+      finally
+        F.Free;
+      end;
+      After := Written(AppSettings.Data, 'After.ini');
+      Diff := Differences(Before, After);
+      if Diff <> '' then Bad := Bad + IntToStr(R) + ': ' + Diff + sLineBreak;
+    end;
+    AssertEquals('OK without a change', '', Bad);
+  finally
+    Folders.Free;
+    RemoveTestTree(Dir);
+  end;
+end;
+
 procedure TTestPrefsFolders.WhichFoldersAListTakesOut;
 
   function Gone(const AStored, AEdited: array of string): string;
@@ -1440,14 +2060,14 @@ begin
     AssertFalse('Blue: no row of the custom colour', PrefsHueRowShown(F, TopWithout));
     PrefsPickAccent(F, ACCENT_WINDOWS);
     AssertFalse('The accent of Windows: none either', PrefsHueRowShown(F, Top));
-    AssertEquals('The rows under it stay', TopWithout, Top);
+    AssertEquals('The tab stays as high', TopWithout, Top);
     PrefsPickAccent(F, ACCENT_CUSTOM);
     AssertTrue('Custom: the row is there', PrefsHueRowShown(F, TopWith));
-    AssertTrue('The rows under it make room', TopWith > TopWithout);
+    AssertTrue('The tab makes room', TopWith > TopWithout);
     AssertEquals('The custom accent is in use', ACCENT_CUSTOM, AccentIndex);
     PrefsPickAccent(F, 4);
     AssertFalse('Rose: gone again', PrefsHueRowShown(F, Top));
-    AssertEquals('The rows under it are back in their place', TopWithout, Top);
+    AssertEquals('The tab is as high as before', TopWithout, Top);
     PrefsPickAccent(F, ACCENT_CUSTOM);
     PrefsPickAccent(F, ACCENT_CUSTOM);
     AssertTrue(PrefsHueRowShown(F, Top));
@@ -1463,7 +2083,7 @@ begin
   F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
   try
     AssertTrue('Opened with Custom', PrefsHueRowShown(F, Top));
-    AssertEquals('In the same place', TopWith, Top);
+    AssertEquals('As high as then', TopWith, Top);
   finally
     F.Free;
     Folders.Free;
@@ -1514,6 +2134,125 @@ begin
   end;
 end;
 
+{ opening Preferences changes nothing; a colour profile is shown when it is
+  picked and stored with OK }
+procedure TTestPrefsTabs.AColourProfileIsPreviewedAndStored;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  Kept: Integer;
+  Slate: Int64;
+begin
+  Kept := ColourProfile;
+  ColourProfile := 0;
+  SetTheme(tmDark, 3);
+  Slate := clCanvas;
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    AssertEquals('The accent is as it was', 3, AccentIndex);
+    PrefsPickProfile(F, 2);
+    AssertEquals('In use at once', 2, ColourProfile);
+    AssertTrue('And seen', Int64(clCanvas) <> Slate);
+    AssertEquals('The accent stays', 3, AccentIndex);
+    PrefsStoreValues(F);
+    AssertEquals('Stored with OK', 2, AppSettings.Data.ColourProfile);
+  finally
+    F.Free;
+    Folders.Free;
+    ColourProfile := Kept;
+    AppSettings.Data.ColourProfile := Kept;
+    SetTheme(tmDark, 0);
+  end;
+end;
+
+{ a font is shown when it is picked and stored with OK }
+procedure TTestPrefsTabs.AFontIsPreviewedAndStored;
+var
+  Folders: TStringList;
+  F: TAuForm;
+begin
+  SetUIFont(UIFONT_STANDARD);
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    AssertEquals('"Standard (Segoe UI)","Technical (Bahnschrift)","Soft (Calibri)","Book (titles in Sitka)"', PrefsFontNames(F));
+    PrefsPickFont(F, UIFONT_SOFT);
+    AssertEquals('In use at once', UIFONT_SOFT, UIFontKind);
+    PrefsStoreValues(F);
+    AssertEquals('Stored with OK', UIFONT_SOFT, AppSettings.Data.UIFont);
+  finally
+    F.Free;
+    Folders.Free;
+    SetUIFont(UIFONT_STANDARD);
+    AppSettings.Data.UIFont := UIFONT_STANDARD;
+  end;
+end;
+
+{ settings that came from a PC with the font: Standard is shown, the choice
+  stays unless another one is made }
+procedure TTestPrefsTabs.AFontThatIsMissingIsNotOfferedAndNotForgotten;
+var
+  Folders: TStringList;
+  F: TAuForm;
+begin
+  GfxTestMissingFont := 'Bahnschrift';
+  SetUIFont(UIFONT_TECHNICAL);
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    AssertEquals('"Standard (Segoe UI)","Soft (Calibri)","Book (titles in Sitka)"', PrefsFontNames(F));
+    PrefsStoreValues(F);
+    AssertEquals('Not touched: kept', UIFONT_TECHNICAL, AppSettings.Data.UIFont);
+    PrefsPickFont(F, UIFONT_BOOK);
+    PrefsStoreValues(F);
+    AssertEquals('Another one', UIFONT_BOOK, AppSettings.Data.UIFont);
+  finally
+    F.Free;
+    Folders.Free;
+    GfxTestMissingFont := '';
+    SetUIFont(UIFONT_STANDARD);
+    AppSettings.Data.UIFont := UIFONT_STANDARD;
+  end;
+end;
+
+{ filling the boxes in is no choice: every theme, accent and profile in use is
+  still in use, and what OK would store }
+procedure TTestPrefsTabs.OpeningPreferencesKeepsTheColours;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  M: TAuThemeMode;
+  Kept: Integer;
+begin
+  Kept := ColourProfile;
+  Folders := TStringList.Create;
+  try
+    for M := Low(TAuThemeMode) to High(TAuThemeMode) do
+    begin
+      ColourProfile := 4;
+      SetTheme(M, 3);
+      F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+      try
+        AssertEquals('The theme', Ord(M), Ord(ThemeMode));
+        AssertEquals('The accent', 3, AccentIndex);
+        AssertEquals('The colour profile', 4, ColourProfile);
+        PrefsStoreValues(F);
+        AssertEquals('OK stores the theme', Ord(M), AppSettings.Data.ThemeMode);
+        AssertEquals('OK stores the accent', 3, AppSettings.Data.Accent);
+        AssertEquals('OK stores the profile', 4, AppSettings.Data.ColourProfile);
+      finally
+        F.Free;
+      end;
+    end;
+  finally
+    Folders.Free;
+    ColourProfile := Kept;
+    AppSettings.Data.ColourProfile := Kept;
+    SetTheme(tmDark, 0);
+  end;
+end;
+
 procedure TTestPrefsTabs.TheCustomColourIsStoredWithOk;
 var
   Folders: TStringList;
@@ -1543,7 +2282,7 @@ begin
 end;
 
 const
-  FIRST_TABS = TAB_FOLDERS + ',' + TAB_APPEARANCE + ',' + TAB_RESAMPLER + ',' + TAB_SYSTEM;
+  FIRST_TABS = TAB_FOLDERS + ',' + TAB_LAYOUT + ',' + TAB_RESAMPLER + ',' + TAB_SYSTEM;
 
 procedure TTestPrefsTabs.APageShowsTheRowsOfOneTab;
 var
@@ -1554,17 +2293,17 @@ begin
   F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
   try
     AssertEquals('every page shows its first tab', FIRST_TABS, PrefsShownTabs(F));
-    PrefsShowTab(F, TAB_PANETEXT);
+    PrefsShowTab(F, TAB_SIZES);
     AssertEquals('the tab clicked takes the place of the one shown, on its page alone',
-      TAB_FOLDERS + ',' + TAB_PANETEXT + ',' + TAB_RESAMPLER + ',' + TAB_SYSTEM,
+      TAB_FOLDERS + ',' + TAB_SIZES + ',' + TAB_RESAMPLER + ',' + TAB_SYSTEM,
       PrefsShownTabs(F));
     PrefsShowTab(F, TAB_CUE);
     PrefsShowTab(F, TAB_THREAD);
     AssertEquals('each page has its own',
-      TAB_CUE + ',' + TAB_PANETEXT + ',' + TAB_RESAMPLER + ',' + TAB_THREAD,
+      TAB_CUE + ',' + TAB_SIZES + ',' + TAB_RESAMPLER + ',' + TAB_THREAD,
       PrefsShownTabs(F));
     PrefsShowTab(F, TAB_FOLDERS);
-    PrefsShowTab(F, TAB_APPEARANCE);
+    PrefsShowTab(F, TAB_LAYOUT);
     PrefsShowTab(F, TAB_SYSTEM);
     AssertEquals('and back', FIRST_TABS, PrefsShownTabs(F));
   finally
@@ -1667,11 +2406,11 @@ var
   F: TAuForm;
 begin
   Folders := TStringList.Create;
-  AppSettings.Data.PrefsTabs := TAB_CUE + ',' + TAB_PANETEXT + ',' + TAB_FILTER + ',' + TAB_SYSTEM;
+  AppSettings.Data.PrefsTabs := TAB_CUE + ',' + TAB_SIZES + ',' + TAB_FILTER + ',' + TAB_SYSTEM;
   F := TAuForm(nil);
   try
     F := PrefsFormAsOpened(nil, Folders, 0);
-    AssertEquals(TAB_CUE + ',' + TAB_PANETEXT + ',' + TAB_FILTER + ',' + TAB_SYSTEM, PrefsShownTabs(F));
+    AssertEquals(TAB_CUE + ',' + TAB_SIZES + ',' + TAB_FILTER + ',' + TAB_SYSTEM, PrefsShownTabs(F));
   finally
     F.Free;
     Folders.Free;
@@ -1684,11 +2423,11 @@ var
   F: TAuForm;
 begin
   Folders := TStringList.Create;
-  AppSettings.Data.PrefsTabs := TAB_PANETEXT;
+  AppSettings.Data.PrefsTabs := TAB_SIZES;
   F := CreatePrefsForm(nil, Folders, PREFS_RESAMPLER, TAB_FILTER);
   try
     AssertEquals('the tab asked for, and nothing of what was shown last',
-      TAB_FOLDERS + ',' + TAB_APPEARANCE + ',' + TAB_FILTER + ',' + TAB_SYSTEM,
+      TAB_FOLDERS + ',' + TAB_LAYOUT + ',' + TAB_FILTER + ',' + TAB_SYSTEM,
       PrefsShownTabs(F));
   finally
     F.Free;

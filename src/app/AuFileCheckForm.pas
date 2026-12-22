@@ -530,6 +530,7 @@ procedure TFileCheckForm.ShowResults;
 var
   I, W, H: Integer;
   WA: TRect;
+  AreaScale: Single;
 begin
   UseDpiOf(Self);
   SetLength(FShown, Length(FFound));
@@ -544,7 +545,7 @@ begin
   H := S(RES_H) + TitleBar.Height;
   if HandleAllocated then
   begin
-    WA := Screen.MonitorFromWindow(Handle).WorkareaRect;
+    WA := WorkAreaOf(Screen.MonitorFromWindow(Handle));
     W := Math.Min(W, WA.Right - WA.Left - S(40));
     H := Math.Min(H, WA.Bottom - WA.Top - S(40));
     SetBounds(Left + (Width - W) div 2, Top + (Height - H) div 2, W, H);
@@ -552,7 +553,10 @@ begin
     if Left < WA.Left then Left := WA.Left;
   end
   else
-    SetBounds(Left, Top, W, H);
+  begin
+    OpeningWorkArea(WA.Right, WA.Bottom, AreaScale);
+    SetBounds(Left, Top, Math.Min(W, WA.Right - S(40)), Math.Min(H, WA.Bottom - S(40)));
+  end;
   ShowPage(True);
   FList.FitColumns;
   ListSel(nil);
@@ -739,6 +743,7 @@ begin
   for I := 0 to High(SORT_NAMES) do
   begin
     It := Sub.Add(SORT_NAMES[I], @SortItemClick, icNone, '', I);
+    It.Radio := True;
     It.Checked := I = FSortCol;
   end;
   FRowMenu.Popup(ScreenPt.X, ScreenPt.Y);

@@ -91,7 +91,11 @@ type
     function InMenuButton(X: Integer): Boolean;
     procedure SetRowCount(V: Integer);
     procedure ScrollChanged(Sender: TObject);
+    function CaptionH: Integer;      // the headings (0: none)
     function HeaderH: Integer;
+    { a list that is a panel of its own (crCard) has round corners in the
+      floating look; its scroll bars then stay off them }
+    function RoundPanel: Boolean;
     function VisibleRows: Integer;
     function RowAt(Y: Integer): Integer;
     function ColWidthPx(C: Integer; FlexW: Integer): Integer;
@@ -286,9 +290,22 @@ begin
   Changed;
 end;
 
-function TAuListView.HeaderH: Integer;
+function TAuListView.RoundPanel: Boolean;
+begin
+  Result := CardsOn and (BackRole = crCard);
+end;
+
+function TAuListView.CaptionH: Integer;
 begin
   if FShowHeader then Result := S(34) else Result := 0;
+end;
+
+{ where the rows begin: under the headings, or a little below the round
+  corners of a list without headings }
+function TAuListView.HeaderH: Integer;
+begin
+  Result := CaptionH;
+  if (Result = 0) and RoundPanel then Result := S(CARD_INSET);
 end;
 
 function TAuListView.MenuGutter: Integer;
@@ -421,7 +438,7 @@ end;
 procedure TAuListView.UpdateScrollBars;
 var
   NeedH, NeedV, NeedV0: Boolean;
-  SB, AreaH: Integer;
+  SB, AreaH, E: Integer;
   R: TRect;
 begin
   SB := S(12);
@@ -432,9 +449,10 @@ begin
   if NeedV and not NeedV0 then NeedH := TotalWidth > ClientWidth - SB;
   if FVScroll.Visible <> NeedV then FVScroll.Visible := NeedV;
   if FHScroll.Visible <> NeedH then FHScroll.Visible := NeedH;
-  R := Bounds(Math.Max(0, ClientWidth - SB), HeaderH, SB, Math.Max(0, AreaH - IfThen(NeedH, SB, 0)));
+  if RoundPanel then E := S(CARD_INSET) else E := 0;
+  R := Bounds(Math.Max(0, ClientWidth - SB), HeaderH, SB - E, Math.Max(0, AreaH - IfThen(NeedH, SB, E)));
   if not EqualRect(FVScroll.BoundsRect, R) then FVScroll.BoundsRect := R;
-  R := Bounds(0, Math.Max(0, ClientHeight - SB), Math.Max(0, ClientWidth - IfThen(NeedV, SB, 0)), SB);
+  R := Bounds(E, Math.Max(0, ClientHeight - SB), Math.Max(0, ClientWidth - E - IfThen(NeedV, SB, E)), SB - E);
   if not EqualRect(FHScroll.BoundsRect, R) then FHScroll.BoundsRect := R;
   FVScroll.SetParams(FRowCount, VisibleRows);
   FHScroll.SetParams(TotalWidth, ViewW);
@@ -692,7 +710,15 @@ begin
     FFitPending := False;
     FitColumns;
   end;
-  G.FillRect(0, 0, Width, Height, EffBack);
+  if RoundPanel then
+  begin
+    G.FillRect(0, 0, Width, Height, ParentBack);
+    G.FillRound(0, 0, Width, Height, S(CARD_RADIUS), EffBack);
+    { a white list on a white card needs its edge }
+    G.StrokeRound(0, 0, Width, Height, S(CARD_RADIUS), 1, clBorder);
+  end
+  else
+    G.FillRect(0, 0, Width, Height, EffBack);
   FW := FlexWidth;
   VW := ViewW;
   F := UIFont(13);
@@ -830,7 +856,7 @@ begin
   { the menu buttons }
   if (Button = mbLeft) and InMenuButton(X) then
   begin
-    if (Y < HeaderH) and (Y >= 0) then
+    if (Y < CaptionH) and (Y >= 0) then
     begin
       if Assigned(FOnHeaderContext) then FOnHeaderContext(Self, -1, ClientToScreen(Point(ViewW - S(38), HeaderH)));
       Exit;
@@ -851,12 +877,12 @@ begin
       Exit;
     end;
   end;
-  if (Y < HeaderH) and (Button = mbRight) then
+  if (Y < CaptionH) and (Button = mbRight) then
   begin
     if Assigned(FOnHeaderContext) then FOnHeaderContext(Self, ColAt(X, Edge), ClientToScreen(Point(X, Y)));
     Exit;
   end;
-  if (Y < HeaderH) and (Button = mbLeft) then
+  if (Y < CaptionH) and (Button = mbLeft) then
   begin
     C := ColAt(X, Edge);
     FResizeWide := False;
@@ -966,7 +992,7 @@ begin
     if Assigned(FOnColumnsChanged) then FOnColumnsChanged(Self);
     Exit;
   end;
-  if (Button = mbLeft) and (Y < HeaderH) and (Y >= 0) then
+  if (Button = mbLeft) and (Y < CaptionH) and (Y >= 0) then
   begin
     C := ColAt(X, Edge);
     if (C >= 0) and not Edge and Assigned(FOnHeaderClick) then FOnHeaderClick(Self, C);
@@ -993,7 +1019,7 @@ begin
   if FResizeCol < 0 then
   begin
     if not InMenuButton(X) then R := -1
-    else if (Y < HeaderH) and (Y >= 0) then R := -2
+    else if (Y < CaptionH) and (Y >= 0) then R := -2
     else R := RowAt(Y);
     if (R = -2) and not Assigned(FOnHeaderContext) then R := -1;
     if R <> FHoverMenu then
@@ -1029,7 +1055,7 @@ begin
     Invalidate;
     Exit;
   end;
-  if (Y < HeaderH) and (Y >= 0) then
+  if (Y < CaptionH) and (Y >= 0) then
   begin
     C := ColAt(X, Edge);
     if Edge then Cursor := crHSplit else Cursor := crDefault;

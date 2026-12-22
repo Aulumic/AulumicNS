@@ -59,6 +59,8 @@ type
     procedure DffTagsAreWritten;
     procedure DffTagIsReplacedNotAdded;
     procedure WorkIsWrittenInEveryFormat;
+    procedure ThePreEmphasisMarkIsWrittenInEveryFormat;
+    procedure AChangedMarkAsksForANewReplayGainScan;
     procedure ReplayGainTagsAreWritten;
     procedure TrackOnlyReplayGainRemovesTheAlbumValues;
     procedure DamagedTagIsRepairedWithACopy;
@@ -80,7 +82,7 @@ type
 implementation
 
 uses
-  Forms, AuAudioTypes, ALMetadata, AuLog, uLibraryTypes, uMetadataCustodian, uAppConsts, AudioTag, baseTag, tag_id3v2, file_dff, TestHelpers;
+  Forms, AuAudioTypes, ALMetadata, AuLog, uLibraryTypes, uMetadataCustodian, uAppConsts, AudioTag, baseTag, tag_id3v2, tag_vorbis, file_dff, TestHelpers;
 
 { ---- the audio bytes of the test files ---- }
 
@@ -716,6 +718,7 @@ begin
   Result.Composer := M.Composer;
   Result.Performer := M.Performer;
   Result.Work := M.Work;
+  Result.PreEmphasis := M.PreEmphasis;
   Result.Comment := M.Comment;
   Result.Track := M.TrackNumber;
   Result.Disc := M.DiscNumber;
@@ -1129,6 +1132,120 @@ begin
   end;
 end;
 
+{ the fields of the pre-emphasis mark in a file, in both spellings }
+function MarkFields(const APath: string): Integer;
+var
+  R: TTagReader;
+  I: Integer;
+  F: TFrameElement;
+  Desc, Val: string;
+begin
+  Result := 0;
+  R := GetFileTagsObject(APath);
+  try
+    for I := 0 to R.Tags.Count - 1 do
+    begin
+      F := R.Tags.Frames[I];
+      if F = nil then Continue;
+      if SameText(Trim(F.ID), 'PRE_EMPHASIS') or SameText(Trim(F.ID), 'PRE-EMPHASIS') then Inc(Result)
+      else if (F is TID3Frame) and SameText(F.ID, 'TXXX') and TID3Frame(F).SplitTextPair(Desc, Val) and
+              (SameText(Trim(Desc), 'PRE_EMPHASIS') or SameText(Trim(Desc), 'PRE-EMPHASIS')) then Inc(Result);
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
+{ the pre-emphasis mark in all four formats: set (one field), left alone by
+  another edit, and taken away - also in the other spelling another program
+  wrote }
+procedure TTestMetadataCustodian.ThePreEmphasisMarkIsWrittenInEveryFormat;
+var
+  Files: array[0..3] of string;
+  I: Integer;
+  P: string;
+  Orig, Cur, Got: TAudioTagValues;
+  R: TTagReader;
+begin
+  Files[0] := FDir + 'p.wav';
+  Files[1] := FDir + 'p.flac';
+  Files[2] := FDir + 'p.dsf';
+  Files[3] := FDir + 'p.dff';
+  WriteTestWav(Files[0]);
+  AddWavId3Tag(Files[0], ['TIT2', 'The Title']);
+  WritePatternFlac(Files[1], 4096);
+  WriteTestDsf(Files[2], 8192);
+  WriteTestDff(Files[3], 8192);
+  for I := 0 to High(Files) do
+  begin
+    P := Files[I];
+    Orig := TagsOf(P);
+    Cur := Orig;
+    Cur.Title := 'The Title';
+    WriteTags(P, Orig, Cur);
+    AssertFalse(P + ': not marked', TagsOf(P).PreEmphasis);
+    AssertEquals(P + ': no field', 0, MarkFields(P));
+
+    Orig := TagsOf(P);
+    Cur := Orig;
+    Cur.PreEmphasis := True;
+    WriteTags(P, Orig, Cur);
+    Got := TagsOf(P);
+    AssertTrue(P + ': marked', Got.PreEmphasis);
+    AssertEquals(P + ': one field', 1, MarkFields(P));
+    AssertEquals(P + ': the title stays', 'The Title', Got.Title);
+
+    Orig := Got;
+    Cur := Orig;
+    Cur.Title := 'Another Title';
+    WriteTags(P, Orig, Cur);
+    AssertTrue(P + ': still marked after another edit', TagsOf(P).PreEmphasis);
+    AssertEquals(P + ': still one field', 1, MarkFields(P));
+
+    Orig := TagsOf(P);
+    Cur := Orig;
+    Cur.PreEmphasis := False;
+    WriteTags(P, Orig, Cur);
+    Got := TagsOf(P);
+    AssertFalse(P + ': the mark taken away', Got.PreEmphasis);
+    AssertEquals(P + ': no field left', 0, MarkFields(P));
+    AssertEquals(P + ': the title is still there', 'Another Title', Got.Title);
+  end;
+
+  { a FLAC file marked by another program in the other spelling }
+  P := Files[1];
+  R := GetFileTagsObject(P);
+  try
+    R.Tags.SetFrameValue('PRE-EMPHASIS', 'yes', TVorbisFrame);
+    R.UpdateFile;
+  finally
+    R.Free;
+  end;
+  AssertTrue('Read in the other spelling', TagsOf(P).PreEmphasis);
+  Orig := TagsOf(P);
+  Cur := Orig;
+  Cur.PreEmphasis := False;
+  WriteTags(P, Orig, Cur);
+  AssertFalse('Taken away in that spelling too', TagsOf(P).PreEmphasis);
+  AssertEquals('No field of either spelling', 0, MarkFields(P));
+
+  { a name with spaces at its ends, read as a mark: taken away too }
+  R := GetFileTagsObject(P);
+  try
+    R.Tags.SetFrameValue(' PRE-EMPHASIS ', '1', TVorbisFrame);
+    R.UpdateFile;
+  finally
+    R.Free;
+  end;
+  AssertTrue('Read with spaces round its name', TagsOf(P).PreEmphasis);
+  Orig := TagsOf(P);
+  Cur := Orig;
+  Cur.PreEmphasis := False;
+  WriteTags(P, Orig, Cur);
+  AssertFalse('Taken away with them', TagsOf(P).PreEmphasis);
+  AssertEquals('No field left', 0, MarkFields(P));
+end;
+
 procedure TTestMetadataCustodian.WavChangedFieldsAreWritten;
 var
   P: string;
@@ -1286,6 +1403,57 @@ end;
 { The library record of a file is older than the file (another program wrote
   to it): after a save the record must not get the file's new date, or a
   refresh scan would never read what the other program changed }
+{ the mark changed in a save: the library no longer counts the file as
+  scanned for ReplayGain (its values were measured as it played before);
+  another field changed: the flag stays }
+procedure TTestMetadataCustodian.AChangedMarkAsksForANewReplayGainScan;
+var
+  P: string;
+  Tracks: TTrackInfoArray;
+  Folders, Links: TStringList;
+  Orig, Cur: TAudioTagValues;
+  T: TTrackInfo;
+begin
+  P := FDir + 'scanned.wav';
+  WriteTestWav(P);
+  AddWavId3Tag(P, ['TIT2', 'A Title']);
+  Tracks := nil;
+  SetLength(Tracks, 1);
+  Tracks[0] := Default(TTrackInfo);
+  Tracks[0].FilePath := P;
+  Tracks[0].Title := 'A Title';
+  Tracks[0].HasReplayGain := True;
+  Folders := TStringList.Create;
+  Links := TStringList.Create;
+  FLib := TLibraryManager.Create(FDir + 'library.adb');
+  try
+    AssertEquals(1, FLib.ReplaceContent(Tracks, Folders, Links));
+    Orig := TagsOf(P);
+    Cur := Orig;
+    Cur.Title := 'Another Title';
+    WriteTags(P, Orig, Cur);
+    AssertTrue(FLib.TryGetTrack(P, T));
+    AssertTrue('Another field: still scanned', T.HasReplayGain);
+    Orig := TagsOf(P);
+    Cur := Orig;
+    Cur.PreEmphasis := True;
+    WriteTags(P, Orig, Cur);
+    AssertTrue(FLib.TryGetTrack(P, T));
+    AssertFalse('Marked: to be scanned again', T.HasReplayGain);
+    FLib.SetReplayGainFlag(P, True, 0, 0);
+    Orig := TagsOf(P);
+    Cur := Orig;
+    Cur.PreEmphasis := False;
+    WriteTags(P, Orig, Cur);
+    AssertTrue(FLib.TryGetTrack(P, T));
+    AssertFalse('The mark taken away: again', T.HasReplayGain);
+  finally
+    FreeAndNil(FLib);
+    Links.Free;
+    Folders.Free;
+  end;
+end;
+
 procedure TTestMetadataCustodian.ARecordThatWasBehindTheFileIsReadAgainByTheNextScan;
 var
   PA, PB: string;

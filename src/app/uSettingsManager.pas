@@ -82,6 +82,7 @@ type
     WinDpi              : integer;   // the scaling the size was stored at (0: not known)
     WinState            : TWindowState;
     TopPanelHeight      : integer;
+    CoverColumnWidth    : integer;   // the banner as a column at the side
     LeftPanelWidth      : integer;
     LeftPanelWidthTiles : integer;   // the library pane's width with tiles (0: as with the tree)
     ToneWinLeft         : integer;
@@ -134,6 +135,9 @@ type
     WorkHeadings        : Boolean;   // the playlist: the tracks of a work under a heading of their own
     // Lower rows in the playlist and the library tree
     CompactRows         : Boolean;
+    WindowLayout        : integer;   // AuLayoutPicker.LAYOUT_*
+    FloatingCards       : Boolean;   // the panes of the main window as rounded cards
+    LibraryRail         : Boolean;   // the library as a rail of icons
     ShowPeakmeter       : boolean;   // a meter in the banner (and the full screen view)
     MeterSpectrum       : boolean;   // that meter is the spectrum, not the peak meter
     WaveformSeekBar     : boolean;   // the seek bar shows the track's loudness shape
@@ -158,7 +162,9 @@ type
     // --- APPEARANCE, OUTPUT & OTHER STATE ---
     ThemeMode           : integer;   // 0 dark, 1 light, 2 follow Windows (DarkMode follows it)
     Accent              : integer;   // 0 .. 5 the six accents, 6 the accent of Windows, 7 custom
+    ColourProfile       : integer;   // the tint of the backgrounds, AuTheme.ProfileNames
     AccentHue           : integer;   // the custom accent's hue, 0 .. 359; -1 = none picked yet
+    UIFont              : integer;   // the font of the interface, AuGfx.UIFONT_*
     UIFontSize          : integer;   // the whole UI text, percent (90 .. 130)
     Animations          : boolean;   // short fades and gliding movements (AuAnim)
     GpuPaint            : boolean;   // large controls drawn by the graphics card (AuControls.GpuPaintAllowed)
@@ -300,6 +306,7 @@ const
   KEY_WIN_DPI           = 'SizeDpi';
   KEY_WIN_STATE         = 'WindowState';
   KEY_PANEL_TOP         = 'TopPanelHeight';
+  KEY_COVER_COLUMN      = 'CoverColumnWidth';
   KEY_PANEL_LEFT        = 'LeftPanelWidth';
   KEY_PANEL_LEFT_TILES  = 'LeftPanelWidthTiles';
 
@@ -327,6 +334,9 @@ const
   KEY_STICKY_HEADERS    = 'StickyHeaders';
   KEY_WORK_HEADINGS     = 'WorkHeadings';
   KEY_COMPACT_ROWS      = 'CompactRows';
+  KEY_FLOATING_CARDS    = 'FloatingCards';
+  KEY_LIBRARY_RAIL      = 'LibraryRail';
+  KEY_WINDOW_LAYOUT     = 'WindowLayout';
 
   KEY_DEVICE_ID         = 'OutputDeviceID';
   KEY_DOP               = 'UseDoP';
@@ -356,6 +366,7 @@ const
   KEY_DSD_BUFFER_MS        = 'DSDBufferMs';
   KEY_DSD_GAIN             = 'DsdToPcmGain';
   KEY_DSD_LOWPASS          = 'DsdLowPassFilter';
+  KEY_DEEMPHASIS           = 'Deemphasis';
 
   KEY_USE_HIGHRES_TIMER    = 'UseHighResTimer';
   KEY_OPTIMIZE_AFFINITY    = 'OptimizeAffinity';
@@ -422,7 +433,13 @@ const
   KEY_THEME_MODE         = 'ThemeMode';
   KEY_ACCENT              = 'Accent';
   KEY_ACCENT_HUE          = 'AccentHue';
+  KEY_COLOUR_PROFILE      = 'ColourProfile';
   ACCENT_LAST             = 7;     // AuTheme.AccentKinds - 1
+  COLOUR_PROFILE_LAST     = 5;     // AuTheme.PROFILE_COUNT - 1
+  WINDOW_LAYOUT_LAST      = 2;     // AuLayoutPicker.LAYOUT_LAST
+  COVER_COLUMN_DEFAULTWIDTH = 340; // AuBanner.ColumnDefaultWidth
+  KEY_UI_FONT             = 'Font';
+  UI_FONT_LAST            = 3;     // AuGfx.UIFONT_COUNT - 1
   KEY_UI_FONT_SIZE        = 'UIFontSize';
   KEY_ANIMATIONS          = 'Animations';
   KEY_GPU_PAINT           = 'GpuPaint';
@@ -443,6 +460,8 @@ const
   KEY_PREFS_CARDS         = 'PrefsCards';
   KEY_LAST_ADD_DIR        = 'LastAddDir';
 
+  MAX_STORED_PIXELS       = 20000;    // no stored size of a window or pane is larger
+  MAX_STORED_PLACE        = 100000;   // no place of a window is further out
   VAL_DEF_WIN_STATE       = Ord(wsMaximized);
   VAL_DEF_GROUPING_MODE   = 0; // gmAlbum
   VAL_DEF_DBL_CLICK       = 0; // Play Immediately
@@ -462,8 +481,8 @@ begin
   BestCover := 0;
   for I := 0 to High(AAreas) do
   begin
-    IW := Int64(Min(ALeft + AWidth, AAreas[I].Right)) - Max(ALeft, AAreas[I].Left);
-    IH := Int64(Min(ATop + AHeight, AAreas[I].Bottom)) - Max(ATop, AAreas[I].Top);
+    IW := Min(Int64(ALeft) + AWidth, AAreas[I].Right) - Max(ALeft, AAreas[I].Left);
+    IH := Min(Int64(ATop) + AHeight, AAreas[I].Bottom) - Max(ATop, AAreas[I].Top);
     if (IW <= 0) or (IH <= 0) then Continue;
     Cover := IW * IH;
     if Cover > BestCover then
@@ -500,9 +519,9 @@ begin
   if AWidth > A.Right - A.Left then AWidth := A.Right - A.Left;
   if AHeight > A.Bottom - A.Top then AHeight := A.Bottom - A.Top;
   if ALeft < A.Left then ALeft := A.Left;
-  if ALeft + AWidth > A.Right then ALeft := A.Right - AWidth;
+  if Int64(ALeft) + AWidth > A.Right then ALeft := A.Right - AWidth;
   if ATop < A.Top then ATop := A.Top;
-  if ATop + AHeight > A.Bottom then ATop := A.Bottom - AHeight;
+  if Int64(ATop) + AHeight > A.Bottom then ATop := A.Bottom - AHeight;
 end;
 
 function MonitorWorkAreas: TWorkAreas;
@@ -511,7 +530,7 @@ var
 begin
   Result := nil;
   SetLength(Result, Screen.MonitorCount);
-  for I := 0 to Screen.MonitorCount - 1 do Result[I] := Screen.Monitors[I].WorkareaRect;
+  for I := 0 to Screen.MonitorCount - 1 do Result[I] := WorkAreaOf(Screen.Monitors[I]);
 end;
 
 function SettingsAdjust(aNum, aMin, aMax : integer) : integer;
@@ -950,15 +969,17 @@ begin
     the work area is physical: at 225 % a quarter of it would be 960 "logical"
     pixels (the library pane would take a narrow window's whole width) }
   WorkW := Round(Screen.WorkAreaWidth * 96 / SystemDpi);
-  Data.WinState := TWindowState(FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_STATE, VAL_DEF_WIN_STATE));
+  I := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_STATE, VAL_DEF_WIN_STATE);
+  if (I < Ord(Low(TWindowState))) or (I > Ord(High(TWindowState))) then I := VAL_DEF_WIN_STATE;
+  Data.WinState := TWindowState(I);
 
   Data.WinLeft  := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_LEFT, VAL_UNINITIALIZED_POS);
   Data.WinTop   := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_TOP,  VAL_UNINITIALIZED_POS);
 
   Data.WinWidth := SettingsAdjust(FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_WIDTH,
-                DEFAULT_FORM_WIDTH), MIN_FORM_WIDTH, 0);
+                DEFAULT_FORM_WIDTH), MIN_FORM_WIDTH, MAX_STORED_PIXELS);
   Data.WinHeight := SettingsAdjust(FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_HEIGHT,
-                DEFAULT_FORM_HEIGHT), MIN_FORM_HEIGHT, 0);
+                DEFAULT_FORM_HEIGHT), MIN_FORM_HEIGHT, MAX_STORED_PIXELS);
   Data.WinDpi := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_DPI, 0);
 
   if Data.WinState = wsMaximized then
@@ -967,14 +988,12 @@ begin
     LPanelW := DEFAULT_LPANEL_WIDTH;
 
   Data.TopPanelHeight := FIniFile.ReadInteger(SEC_WINDOW, KEY_PANEL_TOP,  UI_TOP_PANEL_DEFAULTHEIGHT);
+  Data.CoverColumnWidth := FIniFile.ReadInteger(SEC_WINDOW, KEY_COVER_COLUMN, COVER_COLUMN_DEFAULTWIDTH);
   Data.LeftPanelWidth := FIniFile.ReadInteger(SEC_WINDOW, KEY_PANEL_LEFT, LPanelW);
 
-  if Data.WinState = wsMaximized then
-    Data.LeftPanelWidth := SettingsAdjust(Data.LeftPanelWidth, MIN_LPANEL_WIDTH,
-                        WorkW - MIN_RPANEL_WIDTH)
-  else
-    Data.LeftPanelWidth := SettingsAdjust(Data.LeftPanelWidth, MIN_LPANEL_WIDTH,
-                      Data.WinWidth - MIN_RPANEL_WIDTH);
+  { the width that was chosen, whatever the window's size is now: the main
+    window shows as much of it as there is room for }
+  Data.LeftPanelWidth := SettingsAdjust(Data.LeftPanelWidth, MIN_LPANEL_WIDTH, MAX_LPANEL_WIDTH);
 
   Data.ToneWinLeft       := FIniFile.ReadInteger(SEC_WINDOW, KEY_TONE_WIN_LEFT, VAL_UNINITIALIZED_POS);
   Data.ToneWinTop        := FIniFile.ReadInteger(SEC_WINDOW, KEY_TONE_WIN_TOP,  VAL_UNINITIALIZED_POS);
@@ -1011,7 +1030,7 @@ begin
 
   if Data.ModificationVersion < 2 then
   begin
-    if Data.Volume <= 100 then
+    if (Data.Volume > 0) and (Data.Volume <= 100) then
       Data.Volume := Data.Volume * 10;
 
     Data.ModificationVersion := 2;
@@ -1048,6 +1067,7 @@ begin
 
   Data.Audio.PCMBufferMs            := FIniFile.ReadInteger(SEC_AUDIO, KEY_BUFFER_MS, VAL_DEF_PCMBUFFER);
   Data.Audio.StartSilenceMs         := FIniFile.ReadInteger(SEC_AUDIO, KEY_START_SILENCE_MS, 0);
+  Data.Audio.Deemphasis             := FIniFile.ReadBool(SEC_AUDIO, KEY_DEEMPHASIS, True);
   Data.Audio.DisableResampleForDSD  := FIniFile.ReadBool(SEC_AUDIO, KEY_DSD_DISABLE_RESAMPLE, True);
   Data.Audio.DSDBufferMs            := FIniFile.ReadInteger(SEC_AUDIO, KEY_DSD_BUFFER_MS, VAL_DEF_DSDBUFFER);
   Data.Audio.DsdToPcmGain           := FIniFile.ReadInteger(SEC_AUDIO, KEY_DSD_GAIN, VAL_DEF_DSDGAIN);
@@ -1101,6 +1121,9 @@ begin
   Data.StickyHeaders := FIniFile.ReadBool(SEC_UI, KEY_STICKY_HEADERS, True);
   Data.WorkHeadings  := FIniFile.ReadBool(SEC_UI, KEY_WORK_HEADINGS, True);
   Data.CompactRows   := FIniFile.ReadBool(SEC_UI, KEY_COMPACT_ROWS, False);
+  Data.WindowLayout := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_WINDOW_LAYOUT, 0), 0, WINDOW_LAYOUT_LAST);
+  Data.FloatingCards := FIniFile.ReadBool(SEC_UI, KEY_FLOATING_CARDS, True);
+  Data.LibraryRail := FIniFile.ReadBool(SEC_UI, KEY_LIBRARY_RAIL, False);
 
   Data.ShowPeakMeter := FIniFile.ReadBool(SEC_UI, KEY_SHOWPEAKMETER, True);
   Data.MeterSpectrum := FIniFile.ReadBool(SEC_UI, KEY_METERSPECTRUM, False);
@@ -1137,6 +1160,8 @@ begin
   Data.DarkMode     := Data.ThemeMode <> 1;
   Data.Accent       := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_ACCENT, 0), 0, ACCENT_LAST);
   Data.AccentHue    := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_ACCENT_HUE, -1), -1, 359);
+  Data.ColourProfile := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_COLOUR_PROFILE, 0), 0, COLOUR_PROFILE_LAST);
+  Data.UIFont := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_UI_FONT, 0), 0, UI_FONT_LAST);
   Data.UIFontSize   := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_UI_FONT_SIZE, 100), 80, 130);
   Data.Animations   := FIniFile.ReadBool(SEC_UI, KEY_ANIMATIONS, True);
   Data.GpuPaint     := FIniFile.ReadBool(SEC_UI, KEY_GPU_PAINT, True);
@@ -1226,8 +1251,19 @@ procedure TAppSettings.SanitizeValues;
 
 const
   MIN_TOOL_SIZE = 200;          // a tool window is never remembered smaller ...
-  MAX_STORED_PIXELS = 20000;    // ... and no stored size is larger than this
-  PREFS_PAGE_LAST = 11;         // the last page of Preferences (the dialog checks the number again)
+  MAX_STORED_SCROLL = 100000000; // no stored scroll position is further down (it is scaled later: no overflow)
+  PREFS_PAGE_LAST = 10;         // the last page of Preferences (the dialog checks the number again)
+
+  { a place no desktop reaches is no place }
+  procedure SanePlace(var L, T: Integer);
+  begin
+    if (L = VAL_UNINITIALIZED_POS) or (T = VAL_UNINITIALIZED_POS) or
+       (L < -MAX_STORED_PLACE) or (L > MAX_STORED_PLACE) or (T < -MAX_STORED_PLACE) or (T > MAX_STORED_PLACE) then
+    begin
+      L := VAL_UNINITIALIZED_POS;
+      T := VAL_UNINITIALIZED_POS;
+    end;
+  end;
 
   { a preset's frequencies are choices of their bands, and the low mid stays
     above the bass - as the tone control's own }
@@ -1268,8 +1304,11 @@ begin
   // The main window: wholly on a monitor that is there now, above the
   // taskbar. (The rectangle around all monitors would not do: with monitors
   // of different sizes it has corners that no monitor shows.)
-  if Data.WinWidth < MIN_FORM_WIDTH then Data.WinWidth := MIN_FORM_WIDTH;
-  if Data.WinHeight < MIN_FORM_HEIGHT then Data.WinHeight := MIN_FORM_HEIGHT;
+  Data.WinWidth := SettingsAdjust(Data.WinWidth, MIN_FORM_WIDTH, MAX_STORED_PIXELS);
+  Data.WinHeight := SettingsAdjust(Data.WinHeight, MIN_FORM_HEIGHT, MAX_STORED_PIXELS);
+  SanePlace(Data.WinLeft, Data.WinTop);
+  SanePlace(Data.ToneWinLeft, Data.ToneWinTop);
+  SanePlace(Data.MiniLeft, Data.MiniTop);
   if (Data.WinDpi < 48) or (Data.WinDpi > 960) then Data.WinDpi := 0;
   if (Data.WinLeft <> VAL_UNINITIALIZED_POS) and (Data.WinTop <> VAL_UNINITIALIZED_POS) then
     FitWindowToWorkAreas(MonitorWorkAreas, Data.WinLeft, Data.WinTop, Data.WinWidth, Data.WinHeight)
@@ -1293,13 +1332,9 @@ begin
     FitWindowToWorkAreas(MonitorWorkAreas, Data.ToneWinLeft, Data.ToneWinTop, ToneW, ToneH);
   end;
 
-  // The mini player: both or none; the main window fits it onto a monitor
-  // with its real size when it is shown
-  if (Data.MiniLeft = VAL_UNINITIALIZED_POS) or (Data.MiniTop = VAL_UNINITIALIZED_POS) then
-  begin
-    Data.MiniLeft := VAL_UNINITIALIZED_POS;
-    Data.MiniTop := VAL_UNINITIALIZED_POS;
-  end;
+  // (The mini player is fitted onto a monitor by the main window, with its
+  // real size, when it is shown.)
+
 
   // The remembered sizes of the tool windows (96-DPI units; 0 = none): a
   // size that cannot be right is forgotten, the window opens at its default
@@ -1309,15 +1344,19 @@ begin
 
   // The panes (unscaled; the main window fits them to its own size)
   Data.TopPanelHeight := SettingsAdjust(Data.TopPanelHeight, 0, MAX_STORED_PIXELS);
+  Data.CoverColumnWidth := SettingsAdjust(Data.CoverColumnWidth, 0, MAX_STORED_PIXELS);
+  Data.WindowLayout := SettingsAdjust(Data.WindowLayout, 0, WINDOW_LAYOUT_LAST);
   Data.LeftPanelWidth := SettingsAdjust(Data.LeftPanelWidth, 0, MAX_STORED_PIXELS);
   Data.LeftPanelWidthTiles := SettingsAdjust(Data.LeftPanelWidthTiles, 0, MAX_STORED_PIXELS);
-  if Data.LibraryTopRow < 0 then Data.LibraryTopRow := 0;
-  if Data.LibraryTilesScroll < 0 then Data.LibraryTilesScroll := 0;
+  Data.LibraryTopRow := SettingsAdjust(Data.LibraryTopRow, 0, MAX_STORED_SCROLL);
+  Data.LibraryTilesScroll := SettingsAdjust(Data.LibraryTilesScroll, 0, MAX_STORED_SCROLL);
   Data.LibraryFontSize  := SettingsAdjust(Data.LibraryFontSize,  FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   Data.PlayListFontSize := SettingsAdjust(Data.PlayListFontSize, FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   Data.ThemeMode  := SettingsAdjust(Data.ThemeMode, 0, 2);
   Data.Accent     := SettingsAdjust(Data.Accent, 0, ACCENT_LAST);
   Data.AccentHue  := SettingsAdjust(Data.AccentHue, -1, 359);
+  Data.ColourProfile := SettingsAdjust(Data.ColourProfile, 0, COLOUR_PROFILE_LAST);
+  Data.UIFont := SettingsAdjust(Data.UIFont, 0, UI_FONT_LAST);
   Data.UIFontSize := SettingsAdjust(Data.UIFontSize, 80, 130);
   Data.PrefsPage := SettingsAdjust(Data.PrefsPage, 0, PREFS_PAGE_LAST);
 
@@ -1478,6 +1517,7 @@ begin
   AIni.WriteInteger(SEC_WINDOW, KEY_WIN_DPI,    Data.WinDpi);
 
   AIni.WriteInteger(SEC_WINDOW, KEY_PANEL_TOP,  Data.TopPanelHeight);
+  AIni.WriteInteger(SEC_WINDOW, KEY_COVER_COLUMN, Data.CoverColumnWidth);
   AIni.WriteInteger(SEC_WINDOW, KEY_PANEL_LEFT, Data.LeftPanelWidth);
   AIni.WriteInteger(SEC_WINDOW, KEY_PANEL_LEFT_TILES, Data.LeftPanelWidthTiles);
 
@@ -1530,6 +1570,7 @@ begin
   AIni.WriteInteger(SEC_AUDIO, KEY_TARGET_48, Data.Audio.TargetSampleRate48);
   AIni.WriteInteger(SEC_AUDIO, KEY_BUFFER_MS, Data.Audio.PCMBufferMs);
   AIni.WriteInteger(SEC_AUDIO, KEY_START_SILENCE_MS, Data.Audio.StartSilenceMs);
+  AIni.WriteBool(SEC_AUDIO, KEY_DEEMPHASIS, Data.Audio.Deemphasis);
 
   AIni.WriteBool(SEC_AUDIO, KEY_DSD_DISABLE_RESAMPLE, Data.Audio.DisableResampleForDSD);
   AIni.WriteInteger(SEC_AUDIO, KEY_DSD_BUFFER_MS,     Data.Audio.DSDBufferMs);
@@ -1580,6 +1621,9 @@ begin
   AIni.WriteBool(SEC_UI, KEY_STICKY_HEADERS,       Data.StickyHeaders);
   AIni.WriteBool(SEC_UI, KEY_WORK_HEADINGS,        Data.WorkHeadings);
   AIni.WriteBool(SEC_UI, KEY_COMPACT_ROWS,         Data.CompactRows);
+  AIni.WriteInteger(SEC_UI, KEY_WINDOW_LAYOUT,     Data.WindowLayout);
+  AIni.WriteBool(SEC_UI, KEY_FLOATING_CARDS,       Data.FloatingCards);
+  AIni.WriteBool(SEC_UI, KEY_LIBRARY_RAIL,         Data.LibraryRail);
 
   AIni.WriteBool(SEC_UI, KEY_SHOWPEAKMETER,        Data.ShowPeakMeter);
   AIni.WriteBool(SEC_UI, KEY_METERSPECTRUM,        Data.MeterSpectrum);
@@ -1615,6 +1659,8 @@ begin
   AIni.WriteInteger(SEC_UI, KEY_THEME_MODE,    Data.ThemeMode);
   AIni.WriteInteger(SEC_UI, KEY_ACCENT,         Data.Accent);
   AIni.WriteInteger(SEC_UI, KEY_ACCENT_HUE,     Data.AccentHue);
+  AIni.WriteInteger(SEC_UI, KEY_COLOUR_PROFILE, Data.ColourProfile);
+  AIni.WriteInteger(SEC_UI, KEY_UI_FONT,        Data.UIFont);
   AIni.WriteInteger(SEC_UI, KEY_UI_FONT_SIZE,   Data.UIFontSize);
   AIni.WriteBool(SEC_UI, KEY_ANIMATIONS,        Data.Animations);
   AIni.WriteBool(SEC_UI, KEY_GPU_PAINT,         Data.GpuPaint);

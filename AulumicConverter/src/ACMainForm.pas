@@ -111,6 +111,8 @@ type
     procedure TakeCommandLine;
     procedure RestorePlace;
     procedure SavePlace;
+    procedure StorePlace(AIni: TCustomIniFile);
+    procedure SessionEnds(Sender: TObject);
     function IniFileName: string;
   protected
     procedure CreateWnd; override;
@@ -183,17 +185,21 @@ end;
 procedure ApplyStartTheme;
 var
   Ini: TIniFile;
-  Mode, Accent, Hue: Integer;
+  Mode, Accent, Hue, Profile, Font: Integer;
 begin
   Mode := Ord(tmDark);
   Accent := 0;
   Hue := -1;
+  Profile := 0;
+  Font := UIFONT_STANDARD;
   try
     Ini := TIniFile.Create(IniPath);
     try
       Mode := Ini.ReadInteger(SEC_UI, 'ThemeMode', Ord(tmDark));
       Accent := Ini.ReadInteger(SEC_UI, 'Accent', 0);
       Hue := Ini.ReadInteger(SEC_UI, 'AccentHue', -1);
+      Profile := Ini.ReadInteger(SEC_UI, 'ColourProfile', 0);
+      Font := Ini.ReadInteger(SEC_UI, 'Font', UIFONT_STANDARD);
     finally
       Ini.Free;
     end;
@@ -202,6 +208,14 @@ begin
   end;
   ChooseStartTheme(Application.GetOptionValue('theme'), Application.GetOptionValue('accent'),
     Mode, Accent, Mode, Accent);
+  { --theme comes from Aulumic: a profile or font it does not name is its first }
+  if Application.HasOption('theme') then
+  begin
+    Profile := 0;
+    Font := UIFONT_STANDARD;
+  end;
+  ColourProfile := ChooseStartKind(Application.GetOptionValue('profile'), Profile, PROFILE_COUNT);
+  UIFontKind := ChooseStartKind(Application.GetOptionValue('ui-font'), Font, UIFONT_COUNT);
   AccentHue := ChooseStartHue(Application.GetOptionValue('accent-hue'), Hue);
   SetTheme(TAuThemeMode(Mode), Accent);
 end;
@@ -257,6 +271,7 @@ begin
   RestorePlace;
 
   OnClose := @FormClose;
+  Application.AddOnEndSessionHandler(@SessionEnds);
   OnCloseQuery := @FormCloseQuery;
   AllowDropFiles := True;
   OnDropFiles := @FormDropFiles;
@@ -270,6 +285,7 @@ end;
 
 destructor TConverterForm.Destroy;
 begin
+  Application.RemoveOnEndSessionHandler(@SessionEnds);
   RemoveThemeListener(@ThemeLooksChanged);
   if FIconBig <> 0 then DestroyIcon(FIconBig);
   if FIconSmall <> 0 then DestroyIcon(FIconSmall);
@@ -1358,7 +1374,8 @@ var
   Ini: TIniFile;
   L, T, W, H, D, I: Integer;
   Max_, Found: Boolean;
-  R, A, X: TRect;
+  R, A: TRect;
+  Areas: array of TRect;
 begin
   L := 0; T := 0; W := 0; H := 0; D := 0; Max_ := False;
   try
@@ -1387,18 +1404,11 @@ begin
   begin
     W := MulDiv(W, PixelsPerInch, D);
     H := MulDiv(H, PixelsPerInch, D);
+    Areas := nil;
+    SetLength(Areas, Screen.MonitorCount);
+    for I := 0 to Screen.MonitorCount - 1 do Areas[I] := WorkAreaOf(Screen.Monitors[I]);
+    Found := PlaceOnScreen(Areas, S(120), S(60), L, T, W, H);
     R := Bounds(L, T, W, H);
-    { enough of it on one of the screens to take hold of }
-    for I := 0 to Screen.MonitorCount - 1 do
-    begin
-      A := Screen.Monitors[I].WorkareaRect;
-      X := Default(TRect);
-      if IntersectRect(X, A, R) and (X.Right - X.Left >= S(120)) and (X.Bottom - X.Top >= S(60)) then
-      begin
-        Found := True;
-        Break;
-      end;
-    end;
   end;
   if not Found then
   begin
@@ -1411,45 +1421,56 @@ begin
   if Max_ then WindowState := wsMaximized;
 end;
 
-procedure TConverterForm.SavePlace;
-var
-  Ini: TIniFile;
+{ Windows ends (a shutdown, a sign-out): the window is not closed then }
+procedure TConverterForm.SessionEnds(Sender: TObject);
 begin
-  if (not HandleAllocated) or IsIconic(Handle) then Exit;
+  SavePlace;
+end;
+
+{ (a folder that cannot be written: the window opens in the middle next time,
+  with the usual settings) }
+procedure TConverterForm.SavePlace;
+begin
+  if not HandleAllocated then Exit;
   try
-    Ini := TIniFile.Create(IniFileName);
-    try
-      if WindowState = wsMaximized then
-      begin
-        Ini.WriteInteger(SEC_WINDOW, 'Left', RestoredLeft);
-        Ini.WriteInteger(SEC_WINDOW, 'Top', RestoredTop);
-        Ini.WriteInteger(SEC_WINDOW, 'Width', RestoredWidth);
-        Ini.WriteInteger(SEC_WINDOW, 'Height', RestoredHeight);
-      end
-      else
-      begin
-        Ini.WriteInteger(SEC_WINDOW, 'Left', Left);
-        Ini.WriteInteger(SEC_WINDOW, 'Top', Top);
-        Ini.WriteInteger(SEC_WINDOW, 'Width', Width);
-        Ini.WriteInteger(SEC_WINDOW, 'Height', Height);
-      end;
-      Ini.WriteInteger(SEC_WINDOW, 'SizeDpi', PixelsPerInch);
-      Ini.WriteBool(SEC_WINDOW, 'Maximized', WindowState = wsMaximized);
-      Ini.WriteString(SEC_UI, 'LastFolder', FLastFolder);
-      FPane.SaveTo(Ini);
-      Ini.WriteBool(SEC_UI, 'PaneLeft', FPaneLeft);
-      { the theme as it is now: Aulumic's when it started this window, else
-        what the sun / moon button chose }
-      Ini.WriteInteger(SEC_UI, 'ThemeMode', Ord(ThemeMode));
-      Ini.WriteInteger(SEC_UI, 'Accent', AccentIndex);
-      Ini.WriteInteger(SEC_UI, 'AccentHue', AccentHue);
-      Ini.UpdateFile;
-    finally
-      Ini.Free;
-    end;
+    ChangeIniFile(IniFileName, @StorePlace);
   except
-    // a folder that cannot be written: the window opens in the middle next time
+    // nothing that could stop the program from closing
   end;
+end;
+
+procedure TConverterForm.StorePlace(AIni: TCustomIniFile);
+begin
+  { a window closed while it is minimized comes back where it was before }
+  if not IsIconic(Handle) then
+  begin
+    if WindowState = wsMaximized then
+    begin
+      AIni.WriteInteger(SEC_WINDOW, 'Left', RestoredLeft);
+      AIni.WriteInteger(SEC_WINDOW, 'Top', RestoredTop);
+      AIni.WriteInteger(SEC_WINDOW, 'Width', RestoredWidth);
+      AIni.WriteInteger(SEC_WINDOW, 'Height', RestoredHeight);
+    end
+    else
+    begin
+      AIni.WriteInteger(SEC_WINDOW, 'Left', Left);
+      AIni.WriteInteger(SEC_WINDOW, 'Top', Top);
+      AIni.WriteInteger(SEC_WINDOW, 'Width', Width);
+      AIni.WriteInteger(SEC_WINDOW, 'Height', Height);
+    end;
+    AIni.WriteInteger(SEC_WINDOW, 'SizeDpi', PixelsPerInch);
+    AIni.WriteBool(SEC_WINDOW, 'Maximized', WindowState = wsMaximized);
+  end;
+  AIni.WriteString(SEC_UI, 'LastFolder', FLastFolder);
+  FPane.SaveTo(AIni);
+  AIni.WriteBool(SEC_UI, 'PaneLeft', FPaneLeft);
+  { the theme as it is now: Aulumic's when it started this window, else
+    what the sun / moon button chose }
+  AIni.WriteInteger(SEC_UI, 'ThemeMode', Ord(ThemeMode));
+  AIni.WriteInteger(SEC_UI, 'Accent', AccentIndex);
+  AIni.WriteInteger(SEC_UI, 'AccentHue', AccentHue);
+  AIni.WriteInteger(SEC_UI, 'ColourProfile', ColourProfile);
+  AIni.WriteInteger(SEC_UI, 'Font', UIFontKind);
 end;
 
 end.

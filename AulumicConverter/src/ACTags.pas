@@ -56,6 +56,9 @@ type
     TrackNumber, DiscNumber, Year: Integer;
     CheckCover: Boolean;
     Cover: TBytes;
+    { the new file is marked as recorded with pre-emphasis: the source was
+      and its sound did not go through the de-emphasis filter }
+    Marked: Boolean;
   end;
 
 const
@@ -63,10 +66,17 @@ const
   FLAC_BLOCK_MAX = (1 shl 24) - 1;
 
 { The tags of ASource (a music file or a track of a cue sheet) for a new file.
-  ALevelKept: the sound keeps its level. AVendor: the vendor text of a comment
-  block. False (ATags.Present too) when the source has nothing to carry over. }
-function BuildTags(const ASource: string; ATarget: TTagTarget; ALevelKept: Boolean; const AVendor: string;
-  out ATags: TNewTags): Boolean;
+  ALevelKept: the sound keeps its level. A source marked as recorded with
+  pre-emphasis gives a marked file (a cue track: PRE_EMPHASIS=1 for the FLAGS
+  line of its sheet) unless ANoMark (a DSD file that becomes PCM). AVendor: the
+  vendor text of a comment block. False (ATags.Present too) when the source has
+  nothing to carry over. }
+function BuildTags(const ASource: string; ATarget: TTagTarget; ALevelKept, ANoMark: Boolean;
+  const AVendor: string; out ATags: TNewTags): Boolean;
+
+{ A tag that holds the mark of a recording made with pre-emphasis alone (for a
+  conversion that copies no tags) }
+procedure BuildMarkTag(ATarget: TTagTarget; const AVendor: string; out ATags: TNewTags);
 
 { True when ANewFile reads as ATags says. AWhat: the first field that does not. }
 function TagsAsExpected(const ANewFile: string; const ATags: TNewTags; out AWhat: string): Boolean;
@@ -122,6 +132,8 @@ const
   CUE_DROP_NAMES: array[0..4] of string = ('CUESHEET', 'ISRC', 'LYRICS', 'UNSYNCEDLYRICS', 'TRACKTOTAL');
   DROP_FRAMES: array[0..9] of string = ('TLEN', 'TENC', 'TSSE', 'TFLT', 'TLE', 'TEN', 'TSS', 'TFT', 'TSIZ', 'TSI');
   LEVEL_FRAMES: array[0..3] of string = ('RVA2', 'RVAD', 'RVA', 'RGAD');
+  { the mark of a recording made with pre-emphasis, in both spellings }
+  MARK_NAMES: array[0..1] of string = ('PRE_EMPHASIS', 'PRE-EMPHASIS');
 
   { text frames of an ID3 tag and the names of their fields in a Vorbis comment }
   PAIR_COUNT = 18;
@@ -862,7 +874,7 @@ end;
 
 { The ID3 tag of a file as it is, without the frames that describe the old
   file. False when nothing is left. }
-function CopyId3(ATags: TID3Tags; ALevelKept: Boolean; var ANew: TNewTags): Boolean;
+function CopyId3(ATags: TID3Tags; ALevelKept, ADropMark: Boolean; var ANew: TNewTags): Boolean;
 var
   I: Integer;
   F: TFrameElement;
@@ -880,7 +892,8 @@ begin
        TID3Frame(F).SplitTextPair(Desc, Value) then
     begin
       Desc := UpperCase(Trim(Desc));
-      Drop := InList(Desc, DROP_NAMES) or ((not ALevelKept) and IsLevelName(Desc));
+      Drop := InList(Desc, DROP_NAMES) or ((not ALevelKept) and IsLevelName(Desc)) or
+        (ADropMark and InList(Desc, MARK_NAMES));
     end;
     { the notes a program left about how it encoded the file }
     if (not Drop) and (F is TID3FrameComment) and (Pos('ITUN', UpperCase(TID3FrameComment(F).Description)) = 1) then
@@ -904,8 +917,8 @@ begin
   end;
 end;
 
-function BuildTags(const ASource: string; ATarget: TTagTarget; ALevelKept: Boolean; const AVendor: string;
-  out ATags: TNewTags): Boolean;
+function BuildTags(const ASource: string; ATarget: TTagTarget; ALevelKept, ANoMark: Boolean;
+  const AVendor: string; out ATags: TNewTags): Boolean;
 var
   Reader: TTagReader;
   Src: TTags;
@@ -946,9 +959,10 @@ begin
     ATags.Year := Meta.Year;
     ATags.CheckCover := True;
     if Meta.HasCover then ATags.Cover := Meta.CoverData;
+    ATags.Marked := Meta.PreEmphasis and not ANoMark;
 
     if (ATarget = ttId3) and (Src is TID3Tags) and not IsCue then
-      Result := CopyId3(TID3Tags(Src), ALevelKept, ATags)
+      Result := CopyId3(TID3Tags(Src), ALevelKept, not ATags.Marked, ATags)
     else
     begin
       Fields.Add('TITLE', Meta.Title);
@@ -978,6 +992,10 @@ begin
           Fields.Take(CUE_DROP_NAMES[I]);
         if ALevelKept then AddLevelLines(Meta.AllTags, Fields);
       end;
+      { the mark: one field, or none when the filter has undone it }
+      for I := 0 to High(MARK_NAMES) do
+        Fields.Take(MARK_NAMES[I]);
+      if ATags.Marked then Fields.Add(MARK_NAMES[0], '1');
 
       case ATarget of
         ttVorbis: MakeVorbis(Fields, AVendor, ATags);
@@ -997,6 +1015,27 @@ begin
   finally
     Fields.Free;
     Reader.Free;
+  end;
+end;
+
+procedure BuildMarkTag(ATarget: TTagTarget; const AVendor: string; out ATags: TNewTags);
+var
+  Fields: TFieldSet;
+begin
+  ATags := Default(TNewTags);
+  Fields := TFieldSet.Create;
+  try
+    Fields.Add(MARK_NAMES[0], '1');
+    case ATarget of
+      ttVorbis: MakeVorbis(Fields, AVendor, ATags);
+      ttApe: MakeApe(Fields, ATags);
+    else
+      MakeId3(Fields, ATags);
+    end;
+    ATags.Marked := True;
+    ATags.Present := True;
+  finally
+    Fields.Free;
   end;
 end;
 
@@ -1038,6 +1077,11 @@ begin
     Same('performer', ATags.Performer, Meta.Performer) and Same('work', ATags.Work, Meta.Work) and
     SameNumber('track number', ATags.TrackNumber, Meta.TrackNumber) and
     SameNumber('disc number', ATags.DiscNumber, Meta.DiscNumber) and SameNumber('year', ATags.Year, Meta.Year);
+  if Result and (Meta.PreEmphasis <> ATags.Marked) then
+  begin
+    Result := False;
+    AWhat := 'the pre-emphasis mark';
+  end;
   if Result and ATags.CheckCover and (Length(ATags.Cover) > 0) then
   begin
     Result := Meta.HasCover and (Length(Meta.CoverData) = Length(ATags.Cover)) and

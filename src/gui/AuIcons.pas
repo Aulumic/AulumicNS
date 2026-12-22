@@ -34,7 +34,7 @@ type
     { the program's own }
     icLocate, icEye, icLink, icGlobe, icTriRight, icTriDown, icBook, icEqualizer,
     icExport, icImport, icHelp, icPower, icBug, icLog, icStopSolid, icComposer,
-    icPerformer, icGenre, icFunnel, icScan, icCopy, icPaste, icKey, icCpu, icMiniPlayer, icFitIn);
+    icPerformer, icGenre, icFunnel, icScan, icCopy, icPaste, icKey, icCpu, icMiniPlayer, icFitIn, icFont);
 
 procedure DrawIcon(G: TGfx; Icon: TAuIcon; CX, CY, Sz: Single; C: TARGB);
 
@@ -469,6 +469,12 @@ begin
         Poly([P(10, 2.5), P(10, 6), P(13.5, 6)], False);
         Poly([P(13.5, 10), P(10, 10), P(10, 13.5)], False);
         Poly([P(6, 13.5), P(6, 10), P(2.5, 10)], False);
+      end;
+    { a capital A }
+    icFont:
+      begin
+        Poly([P(3, 13), P(8, 3), P(13, 13)], False);
+        Poly([P(4.8, 9.5), P(11.2, 9.5)], False);
       end;
   end;
 end;

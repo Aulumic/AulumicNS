@@ -25,7 +25,7 @@ program AulumicConverterTests;
 
 uses
   ACNoData, Interfaces, Classes, SysUtils, consoletestrunner, uOSUtils,
-  TestFileList, TestConvert, TestFlacWriter, TestApeWriter, TestDsd, TestTags, TestAlbum, TestJobs, TestHandOver, TestSourceInfo, TestRefused, TestSettingsPane, TestAlbumRows;
+  TestFileList, TestConvert, TestFlacWriter, TestApeWriter, TestDsd, TestTags, TestAlbum, TestJobs, TestHandOver, TestSourceInfo, TestRefused, TestSettingsPane, TestAlbumRows, TestDeemph;
 
 var
   Runner: TTestRunner;

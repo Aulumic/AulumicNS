@@ -61,6 +61,9 @@ program AudioSim;
                              loudness shape in cols=400 columns from every sample,
                              from a slice=0.1 of every column behind a seek, and for
                              DSD from counted bits; times and differences
+    deemph <rate>            de-emphasis at that rate (DeemphMeasure.inc): tones raised
+                             by the pre-emphasis curve must come out level; level and
+                             phase per tone, and the speed
     specbench <rate>         what a spectrum display costs (SpecMeasure.inc): the play
                              thread's tap of the samples, and the analysis of one
                              picture (FFT of n=2048 and twice that, 31 bands)
@@ -119,7 +122,7 @@ uses
   ALAudioTypes, ALSourceFactory, ALReaders, ALAudioThread, ALAudioEngine, ALOutputRing, ALOutputAsio, ALOutputWasapi,
   AuDemoLibrary, AuLog, SimOutputs, AuResample, uAppConsts, AuLoudness, ALReaderFLAC, ALReaderWAV,
   uAudioUtils, ALMetadata, uMetaUtils, RegExpr, uToneControl, uReplayGainScan, uReplayGainThread,
-  AuDsdModulator, AuParamEq, ALReaderDSF, AuWaveform, AuFileCheck;
+  AuDsdModulator, AuParamEq, AuDeemphasis, ALReaderDSF, AuWaveform, AuFileCheck, AuSpectrum;
 
 function Opt(const AName, ADefault: string): string;
 var
@@ -213,6 +216,8 @@ begin
   C.PreampDB := OptFloat('preamp', 0);
   { automatic headroom (rt prints GAIN headroom= clipped= headroom_db=) }
   C.AutoHeadroom := OptInt('headroom', 0) = 1;
+  { a file marked as recorded with pre-emphasis through the de-emphasis filter }
+  C.Deemphasis := OptInt('deemph', 0) = 1;
   C.RGTrackTags := RG_TAGS_TRACK_GAIN;
   C.RGAlbumTags := RG_TAGS_ALBUM_GAIN;
   C.RGTrackPeakTags := RG_TAGS_TRACK_PEAK;
@@ -2559,7 +2564,9 @@ end;
 {$I ResMeasure.inc}
 {$I WaveMeasure.inc}
 {$I SpecMeasure.inc}
+{$I SpecFold.inc}
 {$I FileCheckMeasure.inc}
+{$I DeemphMeasure.inc}
 
 var
   Mode, F: string;
@@ -2607,6 +2614,9 @@ begin
       else if Mode = 'resmeasure' then ResMeasure(F)
       else if Mode = 'wave' then WaveMeasure(F)
       else if Mode = 'specbench' then SpecBench(StrToIntDef(F, 44100))
+      else if Mode = 'specfold' then SpecFold(F)
+      else if Mode = 'spectapcost' then SpecTapCost
+      else if Mode = 'deemph' then DeemphCheck(StrToIntDef(F, 44100))
       else if Mode = 'filecheck' then FileCheckMeasure(F)
       else WriteLn('unknown mode ', Mode);
     except

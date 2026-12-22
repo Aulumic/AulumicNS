@@ -52,6 +52,8 @@ type
     DateStr     : string;
     Comment     : string;
     CustomTags  : string;
+    // marked as recorded with pre-emphasis (the tag PRE_EMPHASIS=1)
+    PreEmphasis : Boolean;
   end;
 
   TTagEditorPayload = record

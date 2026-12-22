@@ -34,7 +34,7 @@ uses
 
 type
   TMatrixFile = (mfWav1644, mfWav2448, mfWav2496, mfFlac1644, mfFlac2444, mfFlac51, mfDsf64, mfDff64, mfWavRg,
-    mfWavRgHeld, mfWavRgPart, mfWavMono, mfAiff, mfAlac, mfMp3, mfAac, mfCue);
+    mfWavRgHeld, mfWavRgPart, mfWavMono, mfAiff, mfAlac, mfMp3, mfAac, mfCue, mfWavPre);
 
   TMatrixRow = record
     Name: string;
@@ -50,6 +50,7 @@ type
     Tone: Boolean;            // the 5-band EQ on, its bass raised
     Headroom: Boolean;        // automatic headroom
     DevBits: Integer;         // the device's bit depth (0: 32)
+    Deemph: Boolean;          // de-emphasis of marked files switched on
   end;
 
   TTestSignalMatrix = class(TPlaybackTestBase)
@@ -68,6 +69,7 @@ type
   published
     procedure EveryCombinationShowsWhatItDoes;
     procedure TheTextsOfNativeDsd;
+    procedure TheDeemphasisStageSaysWhyTheFilterIsNotAtWork;
     procedure TheRateLineSaysNothingWithoutAStream;
   end;
 
@@ -81,7 +83,8 @@ const
   FILE_NAMES: array[TMatrixFile] of string = ('wav 16/44.1', 'wav 24/48', 'wav 24/96', 'flac 16/44.1',
     'flac 24/44.1', 'flac 5.1 16/44.1', 'dsf DSD64', 'dff DSD64', 'wav 16/44.1 tagged -6.02 dB',
     'wav 16/44.1 tagged +1.85 dB with its peak at full scale', 'wav 16/44.1 tagged +3.00 dB with its peak at 0.8',
-    'wav 16/44.1 mono', 'aiff 16/44.1', 'apple lossless 16/44.1', 'mp3', 'aac in m4a', 'track 2 of a cue sheet (wav 16/44.1)');
+    'wav 16/44.1 mono', 'aiff 16/44.1', 'apple lossless 16/44.1', 'mp3', 'aac in m4a', 'track 2 of a cue sheet (wav 16/44.1)',
+    'wav 16/44.1 marked as recorded with pre-emphasis');
   STATE_NAMES: array[TAuStageState] of string = ('-', 'unchanged', 'CHANGED');
 
 {$I AlacFixtures.inc}
@@ -209,6 +212,9 @@ begin
     '  TRACK 01 AUDIO'#13#10'    TITLE "Morning"'#13#10'    INDEX 01 00:00:00'#13#10 +
     '  TRACK 02 AUDIO'#13#10'    TITLE "Noon"'#13#10'    INDEX 01 00:01:00'#13#10));
   FFiles[mfCue] := CueTrackPath(FDir + 'cue' + PathDelim + 'album.wav', 2);
+  FFiles[mfWavPre] := FDir + 'pre1644.wav';
+  WritePatternWav(FFiles[mfWavPre], 30000, 44100, 0, 16);
+  AddWavId3Tag(FFiles[mfWavPre], ['TXXX', 'PRE_EMPHASIS'#0'1']);
 end;
 
 procedure TTestSignalMatrix.AddRow(const AName: string; AKind: TMatrixFile; AUseDoP, AResample: Boolean;
@@ -356,6 +362,19 @@ begin
   AddMore(FILE_NAMES[mfWav2448] + ', 24 bit device, volume 100 %, resampling off', mfWav2448, False, False, False, 24);
   AddMore(FILE_NAMES[mfWav2448] + ', 24 bit device, volume 50 %, resampling off', mfWav2448, False, False, False, 24, 500);
   AddMore(FILE_NAMES[mfWav1644] + ', 24 bit device, volume 100 %, resampled to 176.4 / 192 kHz', mfWav1644, True, False, False, 24);
+  { de-emphasis: a marked file through the filter, or named as switched off;
+    a file without the mark is not touched }
+  AddMore(FILE_NAMES[mfWavPre] + ', de-emphasis on, volume 100 %, resampling off', mfWavPre, False, False, False, 0);
+  FRows[High(FRows)].Deemph := True;
+  AddMore(FILE_NAMES[mfWavPre] + ', de-emphasis off, volume 100 %, resampling off', mfWavPre, False, False, False, 0);
+  AddMore(FILE_NAMES[mfWavPre] + ', de-emphasis on, volume 50 %, resampling off', mfWavPre, False, False, False, 0, 500);
+  FRows[High(FRows)].Deemph := True;
+  AddMore(FILE_NAMES[mfWavPre] + ', de-emphasis on, volume 100 %, resampled to 176.4 / 192 kHz', mfWavPre, True, False, False, 0);
+  FRows[High(FRows)].Deemph := True;
+  AddMore(FILE_NAMES[mfWavPre] + ', de-emphasis on, 16 bit device, volume 100 %, resampling off', mfWavPre, False, False, False, 16);
+  FRows[High(FRows)].Deemph := True;
+  AddMore(FILE_NAMES[mfWav1644] + ', de-emphasis on, volume 100 %, resampling off', mfWav1644, False, False, False, 0);
+  FRows[High(FRows)].Deemph := True;
 end;
 
 { plays the row until two buffers are out and writes down what the program
@@ -373,6 +392,7 @@ var
   St: TAuStage;
   O: TRecordedOpen;
   OldRg: Integer;
+  OldDeemph: Boolean;
 begin
   C := Default(TPlayThreadConfig);
   C.FileName := FFiles[ARow.Kind];
@@ -383,6 +403,7 @@ begin
   C.ToneDirect := not ARow.Tone;
   if ARow.Tone then C.ToneBassDB := 3;
   C.AutoHeadroom := ARow.Headroom;
+  C.Deemphasis := ARow.Deemph;
   C.ToneBassHz := 100;
   C.ToneMidHz := 1000;
   C.ToneTrebleHz := 10000;
@@ -430,6 +451,8 @@ begin
   if not FRecorder.WaitUntilHeld(8000) then
     Exit('NOT PLAYED: ' + FThread.ErrorMessage);
   Si := FThread.GetSignalInfo;
+  { what the playback manager adds: the mark of the track }
+  Si.PreEmphasisMarked := Si.Deemphasis or ReadTrackMetadata(FFiles[ARow.Kind], False).PreEmphasis;
   { what the playback manager adds: the equalizer as it was asked for }
   Si.EqWanted := C.EqOn;
   if C.EqOn then
@@ -448,7 +471,10 @@ begin
   P := TAuSignalPath.Create(nil);
   { the Signal Path reads the ReplayGain setting from the settings }
   OldRg := AppSettings.Data.Audio.ReplayGainMode;
+  OldDeemph := AppSettings.Data.Audio.Deemphasis;
   if ARow.ReplayGain then AppSettings.Data.Audio.ReplayGainMode := 1 else AppSettings.Data.Audio.ReplayGainMode := 0;
+  { and why a marked track is not filtered }
+  AppSettings.Data.Audio.Deemphasis := ARow.Deemph;
   try
     BuildSignalPath(P, Si, Meta, FFiles[ARow.Kind], 'Test DAC', False);
     Result := Result + Format('path "%s" [%s]:', [P.Summary, STATE_NAMES[P.SummaryState]]);
@@ -459,6 +485,7 @@ begin
     end;
   finally
     AppSettings.Data.Audio.ReplayGainMode := OldRg;
+    AppSettings.Data.Audio.Deemphasis := OldDeemph;
     P.Free;
   end;
   FRecorder.GoOn;
@@ -513,6 +540,54 @@ begin
 end;
 
 { DSD64 as native DSD over ASIO, a snapshot as the play thread gives it }
+{ a marked track without the filter: switched off, or marked after it
+  started (the play thread keeps the chain it opened); DSD gets no stage }
+procedure TTestSignalMatrix.TheDeemphasisStageSaysWhyTheFilterIsNotAtWork;
+var
+  Si: TSignalInfo;
+  P: TAuSignalPath;
+  Kept: Boolean;
+
+  function StageText: string;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    P.ClearStages;
+    BuildSignalPath(P, Si, Default(TAudioMetadata), FDir + 'x.wav', 'Test DAC', False);
+    for I := 0 to P.StageCount - 1 do
+      if P.Stage(I).Title = 'De-emphasis' then Result := P.Stage(I).Detail;
+  end;
+
+begin
+  Si := Default(TSignalInfo);
+  Si.Valid := True;
+  Si.InRate := 44100;
+  Si.OutRate := 44100;
+  Si.OutBits := 32;
+  Si.OutValidBits := 32;
+  Si.SourceBits := 16;
+  Si.Channels := 2;
+  Si.Volume := 1000;
+  Si.PreEmphasisMarked := True;
+  Kept := AppSettings.Data.Audio.Deemphasis;
+  P := TAuSignalPath.Create(nil);
+  try
+    AppSettings.Data.Audio.Deemphasis := True;
+    AssertTrue('switched on: from the next play', Pos('next play', StageText) > 0);
+    AppSettings.Data.Audio.Deemphasis := False;
+    AssertTrue('switched off: says so', Pos('switched off', StageText) > 0);
+    Si.Deemphasis := True;
+    AssertTrue('at work', Pos('undone', StageText) > 0);
+    Si.Deemphasis := False;
+    Si.IsDsd := True;
+    AssertEquals('a DSD file has no such stage', '', StageText);
+  finally
+    AppSettings.Data.Audio.Deemphasis := Kept;
+    P.Free;
+  end;
+end;
+
 procedure TTestSignalMatrix.TheTextsOfNativeDsd;
 var
   Si: TSignalInfo;

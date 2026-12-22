@@ -19,7 +19,7 @@ unit TestAudioRules;
                        unsupported and missing files); the tests
                        run in UTF-8 like the program, tags and PrepareNextSource
                        of a file with a non-ASCII name (TestHelpers.NonAsciiName)
-    TTestDsdToPcm    : the DSD-to-PCM rate rules of ALReaders: the
+    TTestDsdConverter    : the DSD-to-PCM rate rules of ALReaders: the
                        DC blocker's -3 dB point is DSD_DC_BLOCK_HZ and 20 Hz
                        passes within 0.1 dB at every DSD rate (DsdDcBlockPole),
                        the fade-in lasts DSD_FADE_IN_MS at every rate
@@ -76,7 +76,7 @@ type
     procedure AnUntaggedDsdFileKeepsTheDsdGain;
   end;
 
-  TTestDsdToPcm = class(TTestCase)
+  TTestDsdConverter = class(TTestCase)
   published
     procedure DcBlockerCornerIsTheSameAtEveryRate;
     procedure DcBlockerKeepsTheAudioBand;
@@ -469,7 +469,7 @@ begin
   end;
 end;
 
-{ TTestDsdToPcm }
+{ TTestDsdConverter }
 
 const
   // PCM output rates of DSD64 / 128 / 256 / 512 (44.1 kHz family) and DSD64 /
@@ -489,7 +489,7 @@ begin
   Result := 10 * Log10((Sqr(NumRe) + Sqr(NumIm)) / (Sqr(DenRe) + Sqr(DenIm)));
 end;
 
-procedure TTestDsdToPcm.DcBlockerCornerIsTheSameAtEveryRate;
+procedure TTestDsdConverter.DcBlockerCornerIsTheSameAtEveryRate;
 var
   I: Integer;
   Rate: Cardinal;
@@ -510,7 +510,7 @@ begin
   AssertEquals('No rate', DsdDcBlockPole(88200), DsdDcBlockPole(0), 1e-15);
 end;
 
-procedure TTestDsdToPcm.DcBlockerKeepsTheAudioBand;
+procedure TTestDsdConverter.DcBlockerKeepsTheAudioBand;
 var
   I: Integer;
 begin
@@ -522,7 +522,7 @@ begin
   end;
 end;
 
-procedure TTestDsdToPcm.FadeInLastsTheSameTimeAtEveryRate;
+procedure TTestDsdConverter.FadeInLastsTheSameTimeAtEveryRate;
 var
   I: Integer;
 begin
@@ -537,6 +537,6 @@ end;
 initialization
   RegisterTest(TTestAudioRules);
   RegisterTest(TTestTrackSource);
-  RegisterTest(TTestDsdToPcm);
+  RegisterTest(TTestDsdConverter);
 
 end.

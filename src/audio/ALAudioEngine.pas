@@ -40,6 +40,7 @@ type
     // LeadSilenceMs): the setting, what the device played last, on which
     // device that was and which device the stream of now plays on
     FLeadSilenceMs      : Integer;
+    FDeemphasis         : Boolean;
     FLastOutKey         : Int64;
     FLastOutDevice      : string;
     FPlayDevice         : string;
@@ -209,6 +210,9 @@ type
     // > 0: so much silence before the music whenever the device is opened at
     // another rate or mode than it played last (see TPlayThreadConfig)
     property LeadSilenceMs: Integer read FLeadSilenceMs write FLeadSilenceMs;
+    // A file marked as recorded with pre-emphasis plays through the
+    // de-emphasis filter (see TPlayThreadConfig); on unless switched off
+    property Deemphasis: Boolean read FDeemphasis write FDeemphasis;
     property UseHighResTimer: boolean read FUseHighResTimer write FUseHighResTimer;
     property OptimizeAffinity: boolean read FOptimizeAffinity write FOptimizeAffinity;
     property EnableMMCSS: boolean read FEnableMMCSS write FEnableMMCSS;
@@ -312,6 +316,7 @@ begin
   CheckLibraries;
   FVolume           := VAL_DEF_VOLUME;
   FUseDoP           := True;
+  FDeemphasis       := True;
   FResamplePCM      := False;
   FDsdGain          := VAL_DEF_DSDGAIN;
   FDsdLowPassFilter := True;
@@ -590,6 +595,8 @@ begin
   // (another device has played nothing yet)
   FPlayDevice               := IntToStr(Ord(FOutputApi)) + '|' + DeviceId;
   Config.LeadSilenceMs      := FLeadSilenceMs;
+  Config.SeekFadeIn         := True;
+  Config.Deemphasis         := FDeemphasis;
   if FLastOutDevice = FPlayDevice then
     Config.LastOutKey       := FLastOutKey;
   Config.RateMaps           := FRateMaps;

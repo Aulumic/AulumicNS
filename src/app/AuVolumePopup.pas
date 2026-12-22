@@ -40,7 +40,8 @@ type
   public
     constructor CreateVolume(AOwner: TComponent);
     procedure Setup(AVolume: Double; AMuted, ALocked: Boolean; const ALockText: string);
-    procedure ShowNear(C: TControl);
+    { above the control, or below it (a control at the top of the window) }
+    procedure ShowNear(C: TControl; ABelow: Boolean = False);
     property OnVolume: TVolumeEvent read FOnVolume write FOnVolume;
     property OnMute: TNotifyEvent read FOnMute write FOnMute;
   end;
@@ -155,14 +156,15 @@ begin
   end;
 end;
 
-procedure TVolumePopup.ShowNear(C: TControl);
+procedure TVolumePopup.ShowNear(C: TControl; ABelow: Boolean);
 var
   P: TPoint;
   W, H: Integer;
 begin
   W := S(306);
   H := S(78);
-  P := C.ClientToScreen(Point(C.Width - W, -H - S(6)));
+  if ABelow then P := C.ClientToScreen(Point(C.Width - W, C.Height + S(6)))
+  else P := C.ClientToScreen(Point(C.Width - W, -H - S(6)));
   ShowAt(P.X, P.Y, W, H, -1);
   if FSlider.CanFocus then FSlider.SetFocus;
 end;
