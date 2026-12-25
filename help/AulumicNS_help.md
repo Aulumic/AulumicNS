@@ -62,8 +62,8 @@ Both skip the Windows mixer, so neither changes the audio.
 - **Volume:** Leave the volume to the DAC for bit-perfect playback, or use the built-in volume control.
 - **Library:** Browse by folder, artist, album, genre or composer, in a tree or as album tiles. Search, edit tags and covers, and combine folders with Virtual Folders. New and changed files show up by themselves.
 - **Classical music:** The movements of a work are grouped under the name of the work, and the library can be browsed by composer.
-- **Tools:** A ReplayGain scanner (EBU R128), a check of the tags for things that don't agree, a check of the files for damage, a booklet viewer, a cover viewer, artist biographies and pictures, and an EQ: a 5-band EQ and a parametric EQ that reads headphone and room correction profiles, with crossfeed for headphones.
-- **Converter:** Aulumic Converter, a separate program that comes with Aulumic, converts music files into FLAC, WAV, AIFF, DSF or APE.
+- **Tools:** A ReplayGain scanner (EBU R128), a check of the tags for things that don't agree, a check of the files for damage, a spectrogram of a track, a booklet viewer, a cover viewer, artist biographies and pictures, and an EQ: a 5-band EQ and a parametric EQ that reads headphone and room correction profiles, with crossfeed for headphones.
+- **Converter:** Aulumic Converter, a separate program that comes with Aulumic, converts music files into FLAC, APE, ALAC, WAV, AIFF or DSF.
 - **Resampling:** Optional, with linear, intermediate or minimum phase filters. With Headroom set to Automatic, an album whose peaks wouldn't fit after resampling is lowered just far enough.
 - **PCM to DSD:** Optional. PCM files, and DSD files converted to PCM, can go to the DAC as DSD64 to DSD512.
 - **Playback priority:** Windows is asked to give the audio priority, so dropouts are less likely when the PC is busy.
@@ -389,6 +389,8 @@ All shortcuts are also listed in Preferences > Shortcuts.
 - **Paste artist picture:** `Ctrl + V`
 - **Copy artist picture:** `Ctrl + Shift + C`
 - **Remove artist picture:** `Del` (asks first; not while editing)
+- **Larger / smaller text:** `Ctrl + Plus` / `Ctrl + Minus`, or `Ctrl + Mouse Wheel`
+- **Standard text size:** `Ctrl + 0`
 - **Close:** `Esc` (changes are saved automatically)
 
 ### Booklet Viewer
@@ -773,11 +775,29 @@ To check an album, a folder or some tracks, right-click them in the library, the
 - **Copy list:** Copies each finding with its file as a line of text.
 - **A damaged file:** Make it again from its source, such as the CD or the download; Aulumic does not repair files.
 
+# Spectrogram
+
+A spectrogram shows a whole track in one picture: the frequencies in it at every moment, and how loud they are.
+
+![The spectrogram of a track](67-spectrogram)
+
+Right-click one track in the library or the playlist and choose Tools > Spectrogram. The file itself is never changed.
+
+- **The picture:** Time runs from left to right, frequency from bottom to top, up to half the sample rate. The lighter the colour, the louder the sound. All channels are in one picture.
+- **The scale:** The bar at the right shows which colour stands for which level, in dB.
+- **Reading a point:** Point at the picture. The line below it shows the time, the frequency and the level.
+- **More detail:** Make the window larger.
+- **DSD files:** The picture goes up to 44.1 kHz, or 48 kHz for a DSD file based on 48 kHz. Every DSD file has noise above the music. It's the band that gets lighter towards the top.
+- **Copying and saving:** Right-click the picture and choose Copy picture or Save picture, or press Ctrl+C or Ctrl+S. The picture is as large as in the window and is saved as a PNG file.
+- **The CD line:** The dashed line is at 22.05 kHz, the highest frequency a CD can hold. It's shown for files with a higher sample rate and for DSD files.
+- **Where the sound ends:** A sharp edge with nothing above it is where the sound of the file ends. A hi-res file that ends at 22 or 24 kHz holds no higher frequencies than one at 44.1 or 48 kHz. A FLAC file that ends between 16 and 20 kHz may have been an MP3.
+- **A hint, not proof:** The picture shows where the sound ends, not why. The studio may have worked at 44.1 kHz, and a good MP3 may show hardly any edge.
+
 # Aulumic Converter
 
 ![Aulumic Converter with an album in its list](61-converter)
 
-Aulumic Converter, a separate program that comes with Aulumic, converts music files into FLAC, WAV, AIFF, DSF or APE without changing the originals.
+Aulumic Converter, a separate program that comes with Aulumic, converts music files into FLAC, APE, ALAC, WAV, AIFF or DSF without changing the originals.
 
 - **Where it must be:** AulumicConverter.exe has to be in the same folder as AulumicNS.exe, as it is in the download. Without it, the converter's entries don't appear in Aulumic's menus.
 - **Convert an album, some tracks or a folder:** Right-click them in the library, the tiles or the playlist and choose Tools > Convert to another format. The converter opens with them in its list.
@@ -800,12 +820,15 @@ Artist Info shows a biography and a picture of an artist. To open it, click an a
 
 ![Artist Info](41-artist-info)
 
-- **Sources:** MusicBrainz and Wikidata find the artist, the text comes from Wikipedia (or Last.fm), the picture from Wikimedia Commons. The artist's name is sent to these services, and for an artist who shares a name, a few of their album titles. What comes back is kept in the Data folder, so it's there at once next time.
+- **Sources:** The MusicBrainz ID in the file's tags, Wikidata and MusicBrainz find the artist, the text comes from Wikipedia (or Last.fm), the picture from Wikimedia Commons. The artist's name or ID is sent to these services, and for an artist who shares a name, a few of their album titles. What comes back is kept in the Data folder, so it's there at once next time.
 - **Biography:** The introduction of the artist's English Wikipedia article; without one, the article in the second language set in Preferences > Network; without either, a one-line description from Wikidata. With the API key of a Last.fm Pro account the text is Last.fm's. The line under the text names the source; a click on it opens that page.
 - **Picture:** The line under a downloaded picture names who made it and its licence; a click on it opens the picture's page. A picture of one's own has no such line.
+- **Size of the picture:** Drag the space between the picture and the text. In a narrow window the picture is above the text.
+- **Size of the text:** `Ctrl + Plus` and `Ctrl + Minus`, `Ctrl` with the mouse wheel, or the Text size line in the right-click menu of the text.
+- **No biography found:** Click one of the links to search for the artist on that site, in the browser.
 
 - **Edit (F2):** Edit the biography; it is saved automatically.
-- **Picture (Ctrl+O):** Choose a picture, drop an image file on the window, or paste one with Ctrl+V. Remove (Del) deletes it. Right-click the picture for these and for Copy picture (Ctrl+Shift+C), which puts it on the clipboard for other programs.
+- **Picture (Ctrl+O):** Choose a picture, drop an image file on the window, or paste one with Ctrl+V. While editing without a picture, there is an empty place to click, drop on or paste into. Remove (Del) deletes it. Right-click the picture for these and for Copy picture (Ctrl+Shift+C), which puts it on the clipboard for other programs.
 - **Search the web:** Opens a web search for the artist (and starts editing, so text can be pasted).
 - **Refresh (F5):** Reloads the information from the online sources. A chosen picture and an edited biography are kept; to get the online version back, remove the picture or empty the biography, then press F5.
 
@@ -879,7 +902,7 @@ Three tabs: Layout, Colours and Fonts and sizes.
 ### Layout tab
 
 - **Main window:** Where the parts of the window are: Classic, Cover column or Top bar (see Layouts in The main interface). OK or Apply puts it to work.
-- **Floating cards:** The panes of a window are shown as rounded cards with space between them.
+- **Rounded panes:** The panes of a window have rounded corners, with some space between them.
 - **Library as a rail:** The library as a narrow strip of icons that opens over the playlist (see Library as a rail in The main interface).
 - **Meter:** Off, the peak meter or the spectrum, in the banner and in full screen. The peak meter's top block turns red for a moment when a sample was clipped. In the banner, the spectrum gets lower with the banner and isn't shown when there's no room for it.
 - **Waveform in the seek bar:** Shows the waveform of the playing track in the seek bar. When it's off, the seek bar is a plain line.
@@ -898,7 +921,7 @@ Three tabs: Layout, Colours and Fonts and sizes.
 ![The Fonts and sizes tab](24-prefs-1-sizes)
 
 - **Font:** The font of all windows: Standard (Segoe UI, the font of Windows), Technical (Bahnschrift, narrow and even), Soft (Calibri, rounder) or Book, which shows the titles of tracks and albums in Sitka, a font with serifs. Main menu > View > Font has the same choice. A font that isn't installed in Windows isn't listed.
-- **Text size:** The size of the text in all windows.
+- **Text size:** The size of the text in all windows. The text of Artist Info and of the help can also be made larger or smaller in the window itself.
 - **Compact rows:** Lower rows in the playlist and the library tree, so more of them fit on the screen.
 - **Library / playlist text size:** The text size of the two panes. The Text size line in the right-click menus of both panes and in the playlist's View menu changes it too, as do `Ctrl + Plus` and `Ctrl + Minus` for the pane that has the focus.
 - **Album tile size:** The size of the album tiles in the library pane: List, Small, Medium or Large. List shows a small cover with the text beside it. Tile size in the right-click menu of a tile changes it too.

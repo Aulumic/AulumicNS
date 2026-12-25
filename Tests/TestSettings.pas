@@ -83,6 +83,13 @@ type
     procedure DamagedFileNumbersChangeNoSetting;
     procedure TheLibraryWidthDoesNotDependOnTheWindow;
     procedure TextsComeBackAsTheyWere;
+    procedure TheWindowsComeBackFromTheFile;
+    procedure ADamagedWindowInTheFileIsForgottenAlone;
+    procedure TheMainWindowWithoutItsScreenOpensAsAtAFirstStart;
+    procedure AFileOfTheVersionBeforeKeepsItsWindowSizes;
+    procedure ACutOffFileGivesTheWindowsOfItsBackup;
+    procedure AMovedWindowIsSavedByItself;
+    procedure TheTextSizesAreCheckedAndStored;
   end;
 
   { Scan now in Preferences > Library applies the folder list at once: a
@@ -152,6 +159,8 @@ type
     procedure AWindowLargerThanTheScreenIsMadeToFit;
     procedure AMonitorLeftOfThePrimaryHasNegativePositions;
     procedure WithoutMonitorsNothingChanges;
+    procedure APlaceIsUsedOnlyOnAScreenThatShowsIt;
+    procedure AnEQWindowOrMiniPlayerWithoutItsScreenHasNoPlace;
   end;
 
   TTestSettingsDefaults = class(TTestCase)
@@ -857,6 +866,7 @@ var
   Ini: TMemIniFile;
   Secs, Keys: TStringList;
   I, K: Integer;
+  TW: TToolWindow;
 begin
   S := TAppSettings.CreateFor(AFile);
   try
@@ -868,12 +878,13 @@ begin
     S.Data.ToneWinTop := 60;
     S.Data.MiniLeft := 80;
     S.Data.MiniTop := 80;
-    S.Data.CoverWinW := 500;
-    S.Data.CoverWinH := 500;
-    S.Data.ArtistWinW := 500;
-    S.Data.ArtistWinH := 500;
-    S.Data.PropsWinW := 500;
-    S.Data.PropsWinH := 500;
+    for TW := Low(TToolWindow) to High(TToolWindow) do
+    begin
+      S.Data.ToolWindows[TW].W := 500;
+      S.Data.ToolWindows[TW].H := 500;
+      S.Data.ToolWindows[TW].Left := 80;
+      S.Data.ToolWindows[TW].Top := 80;
+    end;
     S.Data.WinState := wsNormal;
     S.Data.LeftPanelWidth := 300;
     S.Data.WinWidth := 1000;
@@ -919,9 +930,9 @@ end;
   each is tried on its own. }
 procedure TTestSettingsStore.EverySettingIsWrittenAndReadBack;
 const
-  TRY_VALUES: array[0..42] of string = ('1', '0', '2', '3', '5', '-1', '-3', '6', '4', '60', '90', '110', '100', '120', '144',
+  TRY_VALUES: array[0..43] of string = ('1', '0', '2', '3', '5', '-1', '-3', '6', '4', '60', '90', '110', '100', '120', '144',
     '150', '200', '220', '250', '300', '350', '400', '500', '600', '700', '900', '1000', '1250', '1500', '2000', '2500', '3000',
-    '4000', '9000', '44100', '88200', '96000', '176400', '192000', '1.2.3.4', 'nl', '[%first_albumartist% '#$E2#$80#$A2' ]%album%', '%title%[ '#$E2#$80#$A2' %first_artist%]');
+    '18', '4000', '9000', '44100', '88200', '96000', '176400', '192000', '1.2.3.4', 'nl', '[%first_albumartist% '#$E2#$80#$A2' ]%album%', '%title%[ '#$E2#$80#$A2' %first_artist%]');
   { the file's own marks, and a value that every start sets }
   NOT_A_SETTING = '|Main|SettingsOfBuild|End|Complete|Main|ModificationVersion|Audio|HeadroomMerged|UI|DarkMode|';
 var
@@ -1004,6 +1015,8 @@ begin
       end;
       { (0 for one side of a window's size means "no size" for both) }
       if (Found[I] = '0') and (ValueOf(Base, I) = '500') then Found[I] := '600';
+      { (-1 for one side of the main window's place means "no place" for both) }
+      if (Found[I] = '-1') and ((Keys[I] = 'Window|Left') or (Keys[I] = 'Window|Top')) then Found[I] := '60';
       MakeFile(I, Found[I], False);
       ReadAndSave(G);
       Seen := TMemIniFile.Create(G);
@@ -1022,6 +1035,332 @@ begin
     Base.Free;
     Bad.Free;
     Keys.Free;
+  end;
+end;
+
+{ a size and a place of its own for every window, some of them on screens left
+  of and above the first one, and the one value that would mean "none" }
+function WindowNo(AWindow: TToolWindow): TAuWindowMemory;
+var
+  N: Integer;
+begin
+  N := Ord(AWindow);
+  Result.W := 610 + N * 31;
+  Result.H := 420 + N * 17;
+  if Odd(N) then Result.Left := -1900 + N * 13 else Result.Left := 2100 + N * 7;
+  if N mod 3 = 0 then Result.Top := -700 - N else Result.Top := N * 5;
+  if N = 4 then
+  begin
+    Result.Left := PlaceToStore(WINDOW_NO_PLACE);
+    Result.Top := PlaceToStore(WINDOW_NO_PLACE);
+  end;
+  if not TOOL_WINDOWS[AWindow].Size then
+  begin
+    Result.W := 0;
+    Result.H := 0;
+  end;
+  if not TOOL_WINDOWS[AWindow].Place then
+  begin
+    Result.Left := WINDOW_NO_PLACE;
+    Result.Top := WINDOW_NO_PLACE;
+  end;
+end;
+
+function WindowText(const M: TAuWindowMemory): string;
+begin
+  Result := Format('%d x %d at %d, %d', [M.W, M.H, M.Left, M.Top]);
+end;
+
+procedure TTestSettingsStore.TheWindowsComeBackFromTheFile;
+var
+  S: TAppSettings;
+  T: TToolWindow;
+  F: string;
+  Round_: Integer;
+begin
+  F := FDir + 'Windows.ini';
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    for T := Low(TToolWindow) to High(TToolWindow) do
+    begin
+      AssertEquals(TOOL_WINDOWS[T].Key + ' without a file', '0 x 0 at -1, -1', WindowText(S.Data.ToolWindows[T]));
+      S.Data.ToolWindows[T] := WindowNo(T);
+    end;
+    AssertTrue(S.SaveValues);
+  finally
+    S.Free;
+  end;
+  for Round_ := 1 to 3 do
+  begin
+    S := TAppSettings.CreateFor(F);
+    try
+      S.Load;
+      for T := Low(TToolWindow) to High(TToolWindow) do
+        AssertEquals(Format('%s, start %d', [TOOL_WINDOWS[T].Key, Round_]), WindowText(WindowNo(T)), WindowText(S.Data.ToolWindows[T]));
+      AssertTrue(S.SaveValues);
+    finally
+      S.Free;
+    end;
+  end;
+end;
+
+{ one window at a time holds something that cannot be right: it has no size or
+  no place then, its other half and every other window keep theirs }
+{ the main window's place and size as the file has them, read with one screen of
+  1920 x 1040 }
+procedure TTestSettingsStore.TheMainWindowWithoutItsScreenOpensAsAtAFirstStart;
+var
+  Dpi: Integer;
+
+  function Read(const ALeft, ATop, AWidth, AHeight: string; ADpi: Integer): string;
+  var
+    S: TAppSettings;
+    Ini: TMemIniFile;
+    F: string;
+  begin
+    F := FDir + 'Main.ini';
+    SysUtils.DeleteFile(F);
+    Ini := TMemIniFile.Create(F);
+    try
+      Ini.WriteString('Window', 'Left', ALeft);
+      Ini.WriteString('Window', 'Top', ATop);
+      Ini.WriteString('Window', 'Width', AWidth);
+      Ini.WriteString('Window', 'Height', AHeight);
+      Ini.WriteInteger('Window', 'SizeDpi', ADpi);
+      Ini.UpdateFile;
+    finally
+      Ini.Free;
+    end;
+    S := TAppSettings.CreateFor(F);
+    try
+      S.Load;
+      if S.Data.WinLeft = VAL_UNINITIALIZED_POS then
+      begin
+        AssertEquals('No half a place', VAL_UNINITIALIZED_POS, S.Data.WinTop);
+        Result := 'standard';
+      end
+      else Result := Format('%d,%d %dx%d', [S.Data.WinLeft, S.Data.WinTop, S.Data.WinWidth, S.Data.WinHeight]);
+    finally
+      S.Free;
+    end;
+  end;
+
+begin
+  AssertEquals('One screen is needed at 0, 0', 0, Screen.PrimaryMonitor.WorkareaRect.Left);
+  if Screen.MonitorCount > 1 then Exit;
+  Dpi := MonitorDpiAt(900, 500);
+  ForcedWorkW := 1920;
+  ForcedWorkH := 1040;
+  try
+    AssertEquals('It is used as it is', '100,80 1200x800', Read('100', '80', '1200', '800', Dpi));
+    AssertEquals('A file that does not say its scaling', '100,80 1200x800', Read('100', '80', '1200', '800', 0));
+    AssertEquals('Partly off the screen', '720,80 1200x800', Read('1300', '80', '1200', '800', Dpi));
+    AssertEquals('Its screen is gone', 'standard', Read('2600', '80', '1200', '800', Dpi));
+    AssertEquals('Its screen above is gone', 'standard', Read('100', '-900', '1200', '800', Dpi));
+    AssertEquals('Too large for this screen', 'standard', Read('10', '10', '3000', '1800', Dpi));
+    AssertEquals('The same size at half the scaling fits: taken as it is, scaled by the window', '10,10 3000x1800',
+      Read('10', '10', '3000', '1800', Dpi * 2));
+    AssertEquals('No number', 'standard', Read('abc', '80', '1200', '800', Dpi));
+    AssertEquals('No number', 'standard', Read('100', '', '1200', '800', Dpi));
+    AssertEquals('A place no desktop reaches', 'standard', Read('100', '100001', '1200', '800', Dpi));
+    AssertEquals('A damaged width', 'standard', Read('100', '80', 'abc', '800', Dpi));
+    AssertEquals('A damaged height', 'standard', Read('100', '80', '1200', '-800', Dpi));
+    AssertEquals('A size beyond all screens', 'standard', Read('100', '80', '99999999', '800', Dpi));
+  finally
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
+end;
+
+procedure TTestSettingsStore.ADamagedWindowInTheFileIsForgottenAlone;
+const
+  { what is done to which key ('#': the key is taken out), and what the key
+    belongs to: S the size, P the place }
+  DAMAGE: array[0..18, 0..2] of string = (
+    ('Width', 'abc', 'S'), ('Width', '', 'S'), ('Width', '#', 'S'), ('Width', '-500', 'S'), ('Width', '199', 'S'),
+    ('Width', '20001', 'S'), ('Width', '99999999999999', 'S'), ('Height', '0', 'S'), ('Height', '12,5', 'S'),
+    ('Height', '2147483647', 'S'), ('Height', '-2147483648', 'S'),
+    ('Left', 'abc', 'P'), ('Left', '', 'P'), ('Left', '#', 'P'), ('Left', '-1', 'P'), ('Top', '100001', 'P'),
+    ('Top', '-100001', 'P'), ('Top', '-2147483648', 'P'), ('Top', '99999999999999', 'P'));
+var
+  S: TAppSettings;
+  T, O: TToolWindow;
+  Good, F, Nm: string;
+  I, Round_: Integer;
+  Ini: TMemIniFile;
+  Want: TAuWindowMemory;
+begin
+  Good := FDir + 'Good.ini';
+  F := FDir + 'Damaged.ini';
+  S := TAppSettings.CreateFor(Good);
+  try
+    S.Load;
+    for T := Low(TToolWindow) to High(TToolWindow) do S.Data.ToolWindows[T] := WindowNo(T);
+    AssertTrue(S.SaveValues);
+  finally
+    S.Free;
+  end;
+  for T := Low(TToolWindow) to High(TToolWindow) do
+    for I := 0 to High(DAMAGE) do
+    begin
+      if (DAMAGE[I, 2] = 'S') and not TOOL_WINDOWS[T].Size then Continue;
+      if (DAMAGE[I, 2] = 'P') and not TOOL_WINDOWS[T].Place then Continue;
+      Nm := Format('%s%s=%s', [TOOL_WINDOWS[T].Key, DAMAGE[I, 0], DAMAGE[I, 1]]);
+      Ini := TMemIniFile.Create(Good);
+      try
+        AssertTrue(Nm + ': the key is there', Ini.ValueExists('Window', TOOL_WINDOWS[T].Key + DAMAGE[I, 0]));
+        if DAMAGE[I, 1] = '#' then Ini.DeleteKey('Window', TOOL_WINDOWS[T].Key + DAMAGE[I, 0])
+        else Ini.WriteString('Window', TOOL_WINDOWS[T].Key + DAMAGE[I, 0], DAMAGE[I, 1]);
+        Ini.Rename(F, False);
+        Ini.UpdateFile;
+      finally
+        Ini.Free;
+      end;
+      { nothing of a damaged window is believed }
+      Want.W := 0;
+      Want.H := 0;
+      Want.Left := WINDOW_NO_PLACE;
+      Want.Top := WINDOW_NO_PLACE;
+      { read, written and read again }
+      for Round_ := 1 to 2 do
+      begin
+        S := TAppSettings.CreateFor(F);
+        try
+          S.Load;
+          AssertEquals(Nm, WindowText(Want), WindowText(S.Data.ToolWindows[T]));
+          for O := Low(TToolWindow) to High(TToolWindow) do
+            if O <> T then
+              AssertEquals(Nm + ' leaves ' + TOOL_WINDOWS[O].Key, WindowText(WindowNo(O)), WindowText(S.Data.ToolWindows[O]));
+          if Round_ = 1 then AssertTrue(S.SaveValues);
+        finally
+          S.Free;
+        end;
+      end;
+    end;
+end;
+
+{ the keys earlier versions wrote: four sizes, no places }
+procedure TTestSettingsStore.AFileOfTheVersionBeforeKeepsItsWindowSizes;
+var
+  S: TAppSettings;
+  F: string;
+begin
+  F := FDir + 'Before.ini';
+  WriteLines(F, ['[Main]', 'SettingsOfBuild=36', 'ModificationVersion=2', '[Window]', 'CoverWinWidth=801', 'CoverWinHeight=702',
+    'SpectrogramWinWidth=1003', 'SpectrogramWinHeight=604', 'ArtistWinWidth=905', 'ArtistWinHeight=706',
+    'PropertiesWinWidth=807', 'PropertiesWinHeight=608', '[End]', 'Complete=1']);
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertEquals('801 x 702 at -1, -1', WindowText(S.Data.ToolWindows[twCoverViewer]));
+    AssertEquals('1003 x 604 at -1, -1', WindowText(S.Data.ToolWindows[twSpectrogram]));
+    AssertEquals('905 x 706 at -1, -1', WindowText(S.Data.ToolWindows[twArtistInfo]));
+    AssertEquals('807 x 608 at -1, -1', WindowText(S.Data.ToolWindows[twProperties]));
+    AssertEquals('New: none', '0 x 0 at -1, -1', WindowText(S.Data.ToolWindows[twLog]));
+    AssertEquals(READ_TEXT_SIZE, S.Data.ArtistTextSize);
+    AssertEquals(READ_TEXT_SIZE, S.Data.HelpTextSize);
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TTestSettingsStore.ACutOffFileGivesTheWindowsOfItsBackup;
+var
+  S: TAppSettings;
+  T: TToolWindow;
+  F: string;
+  L: TStringList;
+  I: Integer;
+begin
+  F := FDir + 'AulumicNS.ini';
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    for T := Low(TToolWindow) to High(TToolWindow) do S.Data.ToolWindows[T] := WindowNo(T);
+    AssertTrue(S.SaveValues);
+    AssertTrue('Twice: the backup is the complete file too', S.SaveValues);
+  finally
+    S.Free;
+  end;
+  { cut in the middle of the places }
+  L := TStringList.Create;
+  try
+    L.LoadFromFile(F);
+    I := L.IndexOf('LogWinHeight=' + IntToStr(WindowNo(twLog).H));
+    AssertTrue('The line is there', I > 0);
+    while L.Count > I + 1 do L.Delete(L.Count - 1);
+    L[I] := 'LogWinHei';
+    L.SaveToFile(F);
+  finally
+    L.Free;
+  end;
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    for T := Low(TToolWindow) to High(TToolWindow) do
+      AssertEquals(TOOL_WINDOWS[T].Key, WindowText(WindowNo(T)), WindowText(S.Data.ToolWindows[T]));
+  finally
+    S.Free;
+  end;
+end;
+
+{ no window asks for a save: what differs from the file is written once it was
+  the same at two looks }
+procedure TTestSettingsStore.AMovedWindowIsSavedByItself;
+var
+  S, S2: TAppSettings;
+  F: string;
+begin
+  F := FDir + 'Settled.ini';
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    AssertTrue(S.SaveValues);
+    AssertFalse('Nothing changed', S.SaveWhenSettled);
+    S.Data.ToolWindows[twSpectrogram].Left := 345;
+    S.Data.ToolWindows[twSpectrogram].Top := 67;
+    S.SaveWhenSettled;
+    S.Data.ToolWindows[twSpectrogram].Left := 350;
+    S.SaveWhenSettled;
+    S.SaveWhenSettled;
+    S2 := TAppSettings.CreateFor(F);
+    try
+      S2.Load;
+      AssertEquals('0 x 0 at 350, 67', WindowText(S2.Data.ToolWindows[twSpectrogram]));
+    finally
+      S2.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+procedure TTestSettingsStore.TheTextSizesAreCheckedAndStored;
+const
+  READ_AS: array[0..8, 0..1] of string = (('10', '10'), ('26', '26'), ('9', '10'), ('27', '26'), ('-14', '10'), ('2147483647', '26'),
+    ('abc', '14'), ('', '14'), ('14.5', '14'));
+var
+  S: TAppSettings;
+  F: string;
+  I, Round_: Integer;
+begin
+  F := FDir + 'Text.ini';
+  for I := 0 to High(READ_AS) do
+  begin
+    WriteLines(F, ['[Main]', 'ModificationVersion=2', '[UI]', 'ArtistTextSize=' + READ_AS[I, 0], 'HelpTextSize=' + READ_AS[I, 0]]);
+    for Round_ := 1 to 2 do
+    begin
+      S := TAppSettings.CreateFor(F);
+      try
+        S.Load;
+        AssertEquals('Artist Info, ' + READ_AS[I, 0], READ_AS[I, 1], IntToStr(S.Data.ArtistTextSize));
+        AssertEquals('The help, ' + READ_AS[I, 0], READ_AS[I, 1], IntToStr(S.Data.HelpTextSize));
+        if Round_ = 1 then AssertTrue(S.SaveValues);
+      finally
+        S.Free;
+      end;
+    end;
   end;
 end;
 
@@ -2027,6 +2366,51 @@ end;
 procedure TTestWindowFit.WithoutMonitorsNothingChanges;
 begin
   AssertEquals('5000,5000 1200x800', Fit([], 5000, 5000, 1200, 800));
+end;
+
+procedure TTestWindowFit.APlaceIsUsedOnlyOnAScreenThatShowsIt;
+
+  function There(const AAreas: array of TRect; L, T, W, H: Integer): Boolean;
+  begin
+    Result := PlaceStillThere(AAreas, Bounds(L, T, W, H));
+  end;
+
+begin
+  AssertTrue('Inside', There([FULL_HD], 100, 80, 1200, 800));
+  AssertTrue('Half over the edge', There([FULL_HD], 1320, 80, 1200, 800));
+  AssertTrue('A quarter of it is seen', There([FULL_HD], 1620, 80, 1200, 800));
+  AssertFalse('Less than a quarter', There([FULL_HD], 1625, 80, 1200, 800));
+  AssertFalse('Only a corner', There([FULL_HD], 1500, 700, 1200, 800));
+  AssertFalse('On a screen at the right that is gone', There([FULL_HD], 2400, 80, 1200, 800));
+  AssertTrue('... that is there', There([FULL_HD, TALL_RIGHT], 2400, 80, 1200, 800));
+  AssertFalse('On a screen above that is gone, a strip of it here', There([FULL_HD], 100, -700, 1200, 800));
+  AssertFalse('Between the screens', There([FULL_HD, TALL_RIGHT], 100, -340, 1200, 300));
+  AssertTrue('As large as the screen, with its frame', There([FULL_HD], -7, 0, 1934, 1047));
+  AssertTrue('Up to a tenth larger', There([FULL_HD], 0, 0, 2112, 1144));
+  AssertFalse('Wider than that', There([FULL_HD], 0, 0, 2113, 1000));
+  AssertFalse('Higher than that', There([FULL_HD], 0, 0, 1000, 1145));
+  AssertTrue('Across two screens and seen whole', There([FULL_HD, LEFT_OF], -1500, 0, 3300, 1000));
+  AssertFalse('Across the same place with one screen gone', There([FULL_HD], -1500, 0, 3300, 1000));
+  AssertFalse('No size', There([FULL_HD], 0, 0, 0, 0));
+  AssertFalse('A size below zero', There([FULL_HD], 500, 500, -300, -300));
+  AssertTrue('Nothing known of the screens', There([], 5000, 5000, 1200, 800));
+end;
+
+procedure TTestWindowFit.AnEQWindowOrMiniPlayerWithoutItsScreenHasNoPlace;
+
+  function Use(const AAreas: array of TRect; L, T: Integer): string;
+  begin
+    if UsePlace(AAreas, 632, 500, L, T) then Result := Format('%d,%d', [L, T]) else Result := 'standard';
+  end;
+
+begin
+  AssertEquals('300,200', Use([FULL_HD], 300, 200));
+  AssertEquals('Partly under the taskbar', '300,540', Use([FULL_HD], 300, 700));
+  AssertEquals('Never placed', 'standard', Use([FULL_HD], VAL_UNINITIALIZED_POS, VAL_UNINITIALIZED_POS));
+  AssertEquals('Half a place', 'standard', Use([FULL_HD], 300, VAL_UNINITIALIZED_POS));
+  AssertEquals('Its screen is gone', 'standard', Use([FULL_HD], 2500, 200));
+  AssertEquals('Its screen is there', '2500,200', Use([FULL_HD, TALL_RIGHT], 2500, 200));
+  AssertEquals('Its screen at the left is gone', 'standard', Use([FULL_HD], -1500, 200));
 end;
 
 { TTestPrefsTabs }

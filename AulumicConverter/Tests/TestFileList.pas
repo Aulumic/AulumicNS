@@ -17,7 +17,7 @@ unit TestFileList;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, ACFileList;
+  Classes, SysUtils, fpcunit, testregistry, ACFileList, ACJobs;
 
 type
 
@@ -37,6 +37,9 @@ type
     procedure AMusicFileIsTakenOnce;
     procedure WhatIsNotThereOrNoMusicIsCounted;
     procedure AFolderGivesItsFilesThenItsSubFolders;
+    procedure FilesAddedTogetherShareTheirRoot;
+    procedure TheTracksOfAnAlbumAreInTheOrderOfTheirNumbers;
+    procedure TheFilesOfAFolderStandTogether;
     procedure AFileBeingWrittenIsLeftOut;
     procedure ATextFileListsFilesAndFolders;
     procedure ATextFileThatIsNotThereIsReported;
@@ -168,6 +171,107 @@ begin
   AssertEquals(FDir + 'Album\CD2', FList[3].Folder);
   AssertEquals('the other files of a folder are not counted', 0, FList.Skipped);
   AssertEquals('the folder again adds nothing', 0, FList.AddPath(FDir + 'Album\'));
+end;
+
+{ In a folder, and when they are dropped in the order Windows hands them over;
+  the order of a text file is kept }
+procedure TTestFileList.TheTracksOfAnAlbumAreInTheOrderOfTheirNumbers;
+const
+  NAMES: array[0..5] of string = ('01 a.wav', '2 b.wav', '10 c.wav', '11 d.wav', '99 e.wav', '100 f.wav');
+
+  function P(I: Integer): string;
+  begin
+    Result := FDir + 'Long\' + NAMES[I];
+  end;
+
+var
+  I: Integer;
+begin
+  for I := 0 to 5 do MakeWav('Long\' + NAMES[I]);
+  MakeWav('Other\5.wav');
+  AssertEquals(6, FList.AddPath(FDir + 'Long'));
+  for I := 0 to 5 do AssertEquals('of the folder', NAMES[I], FList[I].Name);
+  FList.Clear;
+  { the one under the mouse first, then the others }
+  AssertEquals(7, FList.AddPaths([P(3), P(5), P(0), P(2), P(4), P(1), FDir + 'Other\5.wav']));
+  for I := 0 to 5 do AssertEquals('of what was dropped', NAMES[I], FList[I].Name);
+  AssertEquals('the other folder behind it', '5.wav', FList[6].Name);
+  FList.Clear;
+  MakeText('list.txt', P(3) + #13#10 + P(0) + #13#10 + P(5));
+  AssertEquals(3, FList.AddListFile(FDir + 'list.txt'));
+  AssertEquals(NAMES[3], FList[0].Name);
+  AssertEquals(NAMES[0], FList[1].Name);
+  AssertEquals(NAMES[5], FList[2].Name);
+end;
+
+{ whenever they are added }
+procedure TTestFileList.TheFilesOfAFolderStandTogether;
+
+  function Order: string;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 0 to FList.Count - 1 do
+      Result := Result + ExtractFileName(FList[I].Folder) + ':' + ChangeFileExt(FList[I].Name, '') + ' ';
+  end;
+
+begin
+  MakeWav('Art\A\1.wav');
+  MakeWav('Art\A\2.wav');
+  MakeWav('Art\A\3.wav');
+  MakeWav('Art\A\10.wav');
+  MakeWav('Art\B\1.wav');
+  MakeWav('C\1.wav');
+  FList.AddPaths([FDir + 'Art\A\1.wav', FDir + 'Art\A\10.wav', FDir + 'Art\B\1.wav']);
+  AssertEquals('A:1 A:10 B:1 ', Order);
+  FList.Clear;
+  FList.AddPaths([FDir + 'Art\A\10.wav', FDir + 'Art\B\1.wav', FDir + 'Art\A\1.wav']);
+  AssertEquals('two folders mixed', 'A:1 A:10 B:1 ', Order);
+  AssertEquals(2, FList.AddPaths([FDir + 'C\1.wav', FDir + 'art\a\3.wav']));
+  AssertEquals('a file joins its folder', 'A:1 a:3 A:10 B:1 C:1 ', Order);
+  AssertEquals('the first of the new ones', 1, FList.FirstAdded);
+  AssertEquals('and goes where its album goes', FList[0].Root, FList[1].Root);
+  AssertEquals(1, FList.AddPath(FDir + 'Art\A'));
+  AssertEquals('the folder brings what was missing', 'A:1 A:2 a:3 A:10 B:1 C:1 ', Order);
+  FList.Clear;
+  { a list says the order of the tracks, but not that albums are mixed }
+  MakeText('list.txt', FDir + 'Art\A\10.wav' + #13#10 + FDir + 'Art\B\1.wav' + #13#10 + FDir + 'Art\A\2.wav');
+  AssertEquals(3, FList.AddListFile(FDir + 'list.txt'));
+  AssertEquals('A:10 A:2 B:1 ', Order);
+  FList.AddPath(FDir + 'Art\A\1.wav');
+  AssertEquals('behind an order of its own', 'A:10 A:2 A:1 B:1 ', Order);
+end;
+
+{ What is added together shares a root, and keeps it when other files join }
+procedure TTestFileList.FilesAddedTogetherShareTheirRoot;
+var
+  J: TJobFile;
+begin
+  MakeWav('Artist\One\01.wav');
+  MakeWav('Artist\Two\01.wav');
+  MakeWav('Artist\Two\02.wav');
+  FList.AddPath(FDir + 'Artist\One');
+  AssertEquals('an album alone', FDir + 'Artist\', FList[0].Root);
+  FList.AddPaths([FDir + 'Artist\Two\01.wav', FDir + 'Artist\Two\02.wav']);
+  AssertEquals(FDir + 'Artist\', FList[0].Root);
+  AssertEquals(FDir + 'Artist\', FList[1].Root);
+  AssertEquals(FDir + 'Artist\', FList[2].Root);
+  FList.Clear;
+  AssertEquals(3, FList.AddPath(FDir));
+  AssertEquals('a folder of an artist', FDir + 'Artist\', FList[2].Root);
+  { what a job made of a file goes with it when others leave }
+  J := Default(TJobFile);
+  J.State := jsDone;
+  J.Target := 'made of two';
+  J.Kept := True;
+  FList.SetLast(2, J, 'key');
+  FList.Remove([0]);
+  AssertEquals('02.wav', FList[1].Name);
+  AssertEquals('made of two', FList[1].Last.Target);
+  AssertEquals('key', FList[1].LastKey);
+  AssertFalse('kept is a word of a job', FList[1].Last.Kept);
+  AssertEquals('', FList[0].LastKey);
 end;
 
 procedure TTestFileList.AFileBeingWrittenIsLeftOut;

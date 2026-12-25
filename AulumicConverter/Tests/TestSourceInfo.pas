@@ -28,6 +28,7 @@ type
     procedure TearDown; override;
   published
     procedure TheTextsOfAFile;
+    procedure AnM4aFileIsAlacOrAac;
     procedure AFileIsReadAsItIs;
     procedure AFileThatIsNotThereSaysSo;
     procedure TheStoreReadsInTheBackground;
@@ -92,6 +93,23 @@ begin
     Sleep(10);
     Inc(Tries);
   end;
+end;
+
+procedure TTestSourceInfo.AnM4aFileIsAlacOrAac;
+var
+  I: TSourceInfo;
+begin
+  I := Default(TSourceInfo);
+  AssertEquals('not looked at yet', 'M4A', OriginalText('M4A', I));
+  I.Readable := True;
+  I.Bits := 16;
+  I.Rate := 44100;
+  AssertEquals('ALAC ' + PointNotation('16 / 44.1'), PointNotation(OriginalText('M4A', I)));
+  AssertTrue(DetailsText('M4A', I), Pos('ALAC, 16 bit', DetailsText('M4A', I)) = 1);
+  I.Bits := 0;
+  I.Kbps := 256;
+  AssertEquals('AAC 256 kbps', OriginalText('M4A', I));
+  AssertEquals('another kind keeps its name', 'MP3 256 kbps', OriginalText('MP3', I));
 end;
 
 procedure TTestSourceInfo.TheTextsOfAFile;

@@ -7,12 +7,7 @@ unit ACAlbumRows;
 
   The rows of the file list with its albums. Files that follow each other in
   one folder are an album: a row for the album in front of the rows of its
-  files. An album whose files the conversion makes one stream of says so. In
-  a folder where the conversion makes one or more streams, each stream is an
-  album and the files converted on their own are rows of their own; a folder
-  without a stream is one album. The streams are those of ACConvert.AlbumRunLength:
-  the same two questions decide (SameFolder, the text of StreamKeyOf), so the
-  list shows what the conversion does.
+  files; one file alone in its folder is a row of its own.
 
   Also what an album row says (its tracks, its state in a job, the line under
   the list), how a selection of an album row takes its tracks along, and the
@@ -31,8 +26,6 @@ type
   { What the rows are made from, for one file of the list }
   TRowFile = record
     Path: string;
-    Known: Boolean;      // the file was looked at: Key holds
-    Key: string;         // ACConvert.StreamKeyOf for the options in use
     Album: string;       // its album tag ('' when it has none or was not read)
   end;
   TRowFiles = array of TRowFile;
@@ -41,24 +34,20 @@ type
     IsAlbum: Boolean;
     First: Integer;      // the file of the list (an album: its first)
     Count: Integer;      // an album: its files; a file: 1
-    OneStream: Boolean;  // an album: the conversion makes one stream of its files
-    Settled: Boolean;    // an album: every file of its folder was looked at
     Title: string;       // an album: the album tag its files share, else the folder's name
     Parent: Integer;     // a file: the row of its album, -1 for a file on its own
   end;
   TAlbumRows = array of TAlbumRow;
 
-  { First .. First + Count - 1 of the list are converted as one stream }
-  TStreamRun = record
-    First, Count: Integer;
-  end;
-  TStreamRuns = array of TStreamRun;
-
 function BuildAlbumRows(const AFiles: array of TRowFile): TAlbumRows;
-{ the albums of the rows that are one stream, in the order of the list }
-function StreamRunsOf(const ARows: TAlbumRows): TStreamRuns;
 { the row of a file of the list, -1 when there is none }
 function RowOfFile(const ARows: TAlbumRows; AFile: Integer): Integer;
+{ Which row goes to the top of the list so that the files being converted stay
+  in view, -1: none. AFirst, ALast: the first and last file that run now,
+  AWasFirst, AWasLast: those of the last look (-1: there was none), ATop,
+  APage: the rows in view. When the files that ran at the last look are out of
+  view the person has scrolled: the list stays where it is. }
+function FollowRow(const ARows: TAlbumRows; AFirst, ALast, AWasFirst, AWasLast, ATop, APage: Integer): Integer;
 { the name of the folder a file lies in (a track of a cue sheet: its music file's) }
 function FolderNameOf(const APath: string): string;
 
@@ -68,20 +57,24 @@ type
   { what an album row shows in the State column while a job is there }
   TAlbumJobState = record
     Text: string;
+    Done: Boolean;       // every file of it is done, or was skipped beside one that is
+    Failed: Integer;     // how many of its files failed
+    Clipped: Boolean;    // it is done, and samples of it clipped
+    Damaged: Boolean;    // it is done, and the original of a file of it was not whole
     Bar: Boolean;        // a bar shows Fraction
     Fraction: Double;    // 0 .. 1: how much of the album is written
     AgainDB: Double;     // it is being made a second time, lowered by this (dB, below 0; 0: not)
   end;
 
-{ '16 tracks', '16 tracks, one stream' }
+{ '16 tracks' }
 function AlbumCountText(const ARow: TAlbumRow): string;
 { the album's files in AJob (nil: no job): Waiting, a percentage with a bar,
   then how it ended }
 function AlbumJobState(AJob: TConvertJob; const ARow: TAlbumRow): TAlbumJobState;
 { the same from the album's files as the job has them }
 function AlbumStateOf(const AFiles: array of TJobFile): TAlbumJobState;
-{ The line under the list for an album: its tracks, length, what they are,
-  and how they are converted. AFormats, AInfos, AKnown: one entry for each of
+{ The line under the list for an album: its tracks, length and what they
+  are; what they do not share is left out. AFormats, AInfos, AKnown: one entry for each of
   its files, in order (AKnown: the information was read). }
 function AlbumDetails(const ARow: TAlbumRow; const AFormats: array of string;
   const AInfos: array of TSourceInfo; const AKnown: array of Boolean): string;
@@ -114,6 +107,28 @@ implementation
 uses
   AuAudioTypes, ACConvert;
 
+function FollowRow(const ARows: TAlbumRows; AFirst, ALast, AWasFirst, AWasLast, ATop, APage: Integer): Integer;
+
+  function InView(AFile: Integer): Boolean;
+  var
+    R: Integer;
+  begin
+    R := RowOfFile(ARows, AFile);
+    Result := (R >= ATop) and (R < ATop + APage);
+  end;
+
+begin
+  Result := -1;
+  if InView(AFirst) then
+  begin
+    if InView(ALast) or (ALast = AWasLast) then Exit;
+  end
+  else if (AWasFirst >= 0) and not InView(AWasFirst) then Exit;
+  Result := RowOfFile(ARows, AFirst);
+  { with the row of its album }
+  if (Result > 0) and ARows[Result - 1].IsAlbum then Dec(Result);
+end;
+
 function FolderNameOf(const APath: string): string;
 var
   Dir: string;
@@ -127,7 +142,6 @@ end;
 function AlbumCountText(const ARow: TAlbumRow): string;
 begin
   Result := Format('%d tracks', [ARow.Count]);
-  if ARow.OneStream then Result := Result + ', one stream';
 end;
 
 function AlbumJobState(AJob: TConvertJob; const ARow: TAlbumRow): TAlbumJobState;
@@ -145,7 +159,7 @@ end;
 
 function AlbumStateOf(const AFiles: array of TJobFile): TAlbumJobState;
 var
-  I, Waiting, Running, Failed, Cancelled, Left, Lowered, Clipped: Integer;
+  I, Waiting, Running, Failed, Cancelled, Left, Same, Copied, Lowered, Clipped, Damaged: Integer;
   Sum: Double;
   F: TJobFile;
 begin
@@ -156,8 +170,11 @@ begin
   Failed := 0;
   Cancelled := 0;
   Left := 0;
+  Same := 0;
+  Copied := 0;
   Lowered := 0;
   Clipped := 0;
+  Damaged := 0;
   Sum := 0;
   for I := 0 to High(AFiles) do
   begin
@@ -179,6 +196,8 @@ begin
       jsDone:
         begin
           Sum := Sum + 1;
+          if F.Res.Unchanged then Inc(Copied);
+          if SourceNotWhole(F.Res) then Inc(Damaged);
           if F.Res.LoweredDB < 0 then Inc(Lowered)
           else if F.Res.ClippedSamples > 0 then Inc(Clipped);
         end;
@@ -186,6 +205,11 @@ begin
         begin
           Sum := Sum + 1;
           Inc(Left);
+        end;
+      jsSame:
+        begin
+          Sum := Sum + 1;
+          Inc(Same);
         end;
       jsFailed:
         begin
@@ -199,6 +223,10 @@ begin
         end;
     end;
   end;
+  Result.Failed := Failed;
+  Result.Done := (Waiting + Running + Failed + Cancelled = 0) and (Left + Same < Length(AFiles));
+  Result.Clipped := (Clipped > 0) and (Lowered = 0) and (Waiting + Running + Failed + Cancelled = 0);
+  Result.Damaged := (Damaged > 0) and (Waiting + Running + Failed + Cancelled = 0);
   Result.Fraction := Sum / Length(AFiles);
   if Result.Fraction > 1 then Result.Fraction := 1;
   if Waiting = Length(AFiles) then Result.Text := 'Waiting'
@@ -210,7 +238,10 @@ begin
   else if Failed = Length(AFiles) then Result.Text := 'Failed'
   else if Failed > 0 then Result.Text := Format('%d failed', [Failed])
   else if Cancelled > 0 then Result.Text := 'Cancelled'
-  else if Left = Length(AFiles) then Result.Text := 'Left (were there)'
+  else if Same = Length(AFiles) then Result.Text := 'Kept'
+  else if Left + Same = Length(AFiles) then Result.Text := 'Skipped'
+  else if Copied = Length(AFiles) then Result.Text := 'Copied'
+  else if Damaged > 0 then Result.Text := 'Done, damaged'
   else if Lowered > 0 then Result.Text := 'Done, lowered'
   else if Clipped > 0 then Result.Text := 'Done, clipped'
   else Result.Text := 'Done';
@@ -253,9 +284,12 @@ begin
     S := ACSourceInfo.RateText(AInfos[0]);
     if S <> '' then Result := Result + ', ' + S;
   end;
-  if not ARow.Settled then Result := Result + ' ...'
-  else if ARow.OneStream then Result := Result + '. Converted as one stream, on one core.'
-  else Result := Result + '. Each track is converted on its own.';
+  for I := 0 to High(AKnown) do
+    if not AKnown[I] then
+    begin
+      Result := Result + ' ...';
+      Break;
+    end;
 end;
 
 procedure SyncAlbumSelection(const ARows: TAlbumRows; var ASel, AWas: array of Boolean);
@@ -397,47 +431,9 @@ var
     Inc(N);
   end;
 
-  { the files AFirst .. AFirst + ACount - 1 go the same way }
-  procedure AddPart(AFirst, ACount: Integer; AOneStream, ASettled: Boolean);
-  var
-    Row: TAlbumRow;
-    I, Head: Integer;
-  begin
-    Head := -1;
-    if ACount > 1 then
-    begin
-      Row := Default(TAlbumRow);
-      Row.IsAlbum := True;
-      Row.First := AFirst;
-      Row.Count := ACount;
-      Row.OneStream := AOneStream;
-      Row.Settled := ASettled;
-      Row.Title := TitleOf(AFiles, AFirst, ACount);
-      Row.Parent := -1;
-      Head := N;
-      Add(Row);
-    end;
-    for I := AFirst to AFirst + ACount - 1 do
-    begin
-      Row := Default(TAlbumRow);
-      Row.First := I;
-      Row.Count := 1;
-      Row.Parent := Head;
-      Add(Row);
-    end;
-  end;
-
 var
-  I, FolderEnd, PartEnd, J: Integer;
-  AllKnown, Streams: Boolean;
-
-  { the end of the part of files with the key of AFrom }
-  function PartFrom(AFrom: Integer): Integer;
-  begin
-    Result := AFrom;
-    while (Result < FolderEnd) and (AFiles[Result + 1].Key = AFiles[AFrom].Key) do Inc(Result);
-  end;
-
+  Row: TAlbumRow;
+  I, K, FolderEnd, Head: Integer;
 begin
   Rows := nil;
   N := 0;
@@ -446,61 +442,31 @@ begin
   begin
     { the files of one folder that follow each other }
     FolderEnd := I;
-    AllKnown := AFiles[I].Known;
-    while (FolderEnd < High(AFiles)) and SameFolder(AFiles[I].Path, AFiles[FolderEnd + 1].Path) do
+    while (FolderEnd < High(AFiles)) and SameFolder(AFiles[I].Path, AFiles[FolderEnd + 1].Path) do Inc(FolderEnd);
+    Head := -1;
+    if FolderEnd > I then
     begin
-      Inc(FolderEnd);
-      AllKnown := AllKnown and AFiles[FolderEnd].Known;
+      Row := Default(TAlbumRow);
+      Row.IsAlbum := True;
+      Row.First := I;
+      Row.Count := FolderEnd - I + 1;
+      Row.Title := TitleOf(AFiles, I, Row.Count);
+      Row.Parent := -1;
+      Head := N;
+      Add(Row);
     end;
-    if not AllKnown then
-      { one album until every file was looked at: nothing is said of streams
-        before it is known }
-      AddPart(I, FolderEnd - I + 1, False, False)
-    else
+    for K := I to FolderEnd do
     begin
-      { a stream: two or more files with the same key that is not empty }
-      Streams := False;
-      J := I;
-      while J <= FolderEnd do
-      begin
-        PartEnd := PartFrom(J);
-        if (AFiles[J].Key <> '') and (PartEnd > J) then Streams := True;
-        J := PartEnd + 1;
-      end;
-      if not Streams then AddPart(I, FolderEnd - I + 1, False, True)
-      else
-      begin
-        J := I;
-        while J <= FolderEnd do
-        begin
-          PartEnd := PartFrom(J);
-          if AFiles[J].Key = '' then PartEnd := J;
-          AddPart(J, PartEnd - J + 1, AFiles[J].Key <> '', True);
-          J := PartEnd + 1;
-        end;
-      end;
+      Row := Default(TAlbumRow);
+      Row.First := K;
+      Row.Count := 1;
+      Row.Parent := Head;
+      Add(Row);
     end;
     I := FolderEnd + 1;
   end;
   SetLength(Rows, N);
   Result := Rows;
-end;
-
-function StreamRunsOf(const ARows: TAlbumRows): TStreamRuns;
-var
-  I, N: Integer;
-begin
-  Result := nil;
-  SetLength(Result, Length(ARows));
-  N := 0;
-  for I := 0 to High(ARows) do
-    if ARows[I].IsAlbum and ARows[I].OneStream then
-    begin
-      Result[N].First := ARows[I].First;
-      Result[N].Count := ARows[I].Count;
-      Inc(N);
-    end;
-  SetLength(Result, N);
 end;
 
 function RowOfFile(const ARows: TAlbumRows; AFile: Integer): Integer;

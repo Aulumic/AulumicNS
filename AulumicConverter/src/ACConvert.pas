@@ -46,6 +46,19 @@ unit ACConvert;
   late (ResamplerDelay); that much is left out at the start of the stream,
   so the music begins and ends in the new files where it did in the old.
 
+  What belongs together is decided by AlbumRunLength: one folder, one format, and no
+  two album names in the tags. Songs of different albums in a folder are files by
+  themselves.
+
+  An album over several threads (TAlbumRun): each track is converted by itself,
+  as the part of that stream it is. Its conversion begins RUN_IN_SECONDS in
+  front of it, in the tracks before it, so its filters have heard the same music
+  when it begins, and it hears the start of the next track behind it. It begins
+  at a frame both rates share, so its samples lie where they lie in the
+  stream. The new files are those of the one stream but for the last bit of a
+  sample here and there. An album that becomes DSD is always one stream: what
+  the converter does with a sample depends on all samples before it.
+
   Levels: where the sound is resampled or was DSD, the highest level is
   noted and the samples that do not fit are counted. When that is to be
   prevented, a stream that clipped is converted a second time, lowered by
@@ -71,7 +84,7 @@ uses
   Classes, SysUtils, ALAudioTypes;
 
 type
-  TConvertTarget = (ctWav, ctAiff, ctFlac, ctDsf, ctApe);
+  TConvertTarget = (ctWav, ctAiff, ctFlac, ctDsf, ctApe, ctAlac);
   { a target file that is there already }
   TIfExists = (ieLeave, ieReplace, ieNumber);
 
@@ -88,7 +101,9 @@ type
   TConvertOptions = record
     Target: TConvertTarget;
     SampleRate: Integer;     // PCM targets. 0: the source's (a DSD file: its rate / 32, at most 352.8 kHz)
-    Bits: Integer;           // PCM targets. 0: the source's (a DSD file: 24); else 16, 24 or 32 (FLAC, APE: 16 or 24)
+    RateAtMost: Boolean;     // SampleRate is a limit: a source that is not above it keeps its rate (RateUnderLimit)
+    Bits: Integer;           // PCM targets. 0: the source's (a DSD file: 24, a lossy file: 16); else 16, 24 or 32
+                             // (FLAC, APE, Apple Lossless: 16 or 24)
     FlacLevel: Integer;      // how much the FLAC writer tries: 0 .. 8
     ApeLevel: Integer;       // the level of a Monkey's Audio file: 1000 (Fast), 2000, 3000, 4000 (Extra High)
     DsdRate: Integer;        // DSF target, as a multiple of 44.1 kHz: 64, 128, 256, 512. 0: a DSD file's own, else 64
@@ -115,10 +130,16 @@ type
     Clipped: Boolean;        // a sample reached full scale on the way
     DsdCopied: Boolean;      // the bits of a DSD file, as they were
     Joined: Boolean;         // converted as one stream with the tracks beside it
+    Unchanged: Boolean;      // the new file is a copy of the source, byte for byte (CopyUnchanged)
     PeakKnown: Boolean;
     PeakDB: Double;          // the highest level, 0 = full scale: of the stream where the level is watched, else of the file
     ClippedSamples: Int64;   // samples of the stream that did not fit
     LoweredDB: Double;       // what the stream was lowered by to prevent clipping (0 or negative)
+    { a source that is not whole: how many parts of it could not be decoded and
+      are silence in the new file, and how many seconds it promises that are
+      not in it }
+    DamagedParts: Integer;
+    MissingSeconds: Double;
     TagsCopied: Boolean;     // the new file has the tags of the source
     TagNote: string;         // what of the tags did not get there ('': nothing)
   end;
@@ -136,9 +157,22 @@ type
     start. False stops the conversion. }
   TConvertProgress = function(AStage: TConvertStage; AFraction: Double): Boolean of object;
 
+{ True when the source was damaged or cut short }
+function SourceNotWhole(const ARes: TConvertResult): Boolean;
+
+const
+  { targets whose files get one or two channels: more are always mixed }
+  STEREO_TARGETS = [ctApe, ctAlac];
+
 function DefaultConvertOptions: TConvertOptions;
-{ '.wav', '.aiff', '.flac', '.dsf', '.ape' }
+{ The rate a source of ARate gets under a limit: its own when that is not above
+  ALimit; else its half, quarter ... that fits (192 kHz under 96: 96, 176.4: 88.2);
+  the limit itself where that would be below 44.1 kHz }
+function RateUnderLimit(ARate, ALimit: Integer): Integer;
+{ '.wav', '.aiff', '.flac', '.dsf', '.ape', '.m4a' }
 function TargetExtension(ATarget: TConvertTarget): string;
+{ What the program calls a file of this kind: 'FLAC' ... 'ALAC' }
+function TargetName(ATarget: TConvertTarget): string;
 { The channel mask a file with this many channels has when nothing says what
   they are (0 for a number without a usual layout, and for one or two) }
 function UsualChannelMask(AChannels: Integer): Cardinal;
@@ -150,7 +184,9 @@ function ConvertFile(const ASource, ATarget: string; const AOptions: TConvertOpt
 
 { The same for several files in the order of an album: ATargets[I] is the new
   file of ASources[I]. Tracks of one stream succeed or fail together; a track
-  whose target is there already is left out and the others are still made.
+  whose target is there already is left out and the others are still made. A
+  track whose target is '' is not written either: its sound only runs through
+  the stream, so the tracks beside it join it as they did when it was made.
   Returns the number of new files. }
 function ConvertAlbum(const ASources, ATargets: array of string; const AOptions: TConvertOptions;
   AProgress: TConvertProgress; out AResults: TConvertResults): Integer;
@@ -166,11 +202,49 @@ function AlbumRunLength(const ASources: array of string; AFirst: Integer; const 
   AStop: TStopTest = nil): Integer;
 
 type
+  { what comes when every track of a run was converted }
+  TRunStep = (
+    rsAgain,      // all of them once more, lowered to prevent clipping: LoweredTo
+    rsWhole,      // they do not fit each other track by track: ConvertWhole, by one thread
+    rsEnd);       // the new files have their names
+
+  { The tracks of an album (AlbumRunLength) converted by several threads: any
+    thread calls ConvertTrack, each track in one thread at a time. When all
+    tracks NeedsWork is True for were converted, Next gives the new files their
+    names or says how it goes on; no other call may run beside it. A track that
+    fails does not fail the others. Freeing it deletes what has no name yet. }
+  TAlbumRun = class
+  public
+    function Count: Integer; virtual; abstract;
+    { the track is to be converted now. One that is not written is only
+      listened to: its level counts for what the others are lowered by. }
+    function NeedsWork(AIndex: Integer): Boolean; virtual; abstract;
+    { writes the new file and reads it back. AProgress: cgConvert, then
+      cgCheck, 0 .. 1 of this track }
+    procedure ConvertTrack(AIndex: Integer; AProgress: TConvertProgress); virtual; abstract;
+    function Next: TRunStep; virtual; abstract;
+    { AProgress: as ConvertAlbum tells it }
+    procedure ConvertWhole(AProgress: TConvertProgress); virtual; abstract;
+    { what all tracks are lowered by (dB, 0: nothing) }
+    function LoweredTo: Double; virtual; abstract;
+    { how the track has ended; csCancelled while it has not }
+    function ResultOf(AIndex: Integer): TConvertResult; virtual; abstract;
+  end;
+
+{ A run of ConvertAlbum's arguments: ASources are one stream (AlbumRunLength of
+  them is their number). nil when it is to be converted by ConvertAlbum: an
+  album that becomes DSD, a single file, a source that does not open or does
+  not say how long it is. }
+function OpenAlbumRun(const ASources, ATargets: array of string; const AOptions: TConvertOptions;
+  AStop: TStopTest = nil): TAlbumRun;
+
+type
   { What a source is for the question whether it joins a stream. Read once,
     by opening the file as a conversion opens it; no option changes it. }
   TStreamFacts = record
     Opens: Boolean;          // a conversion can open it
     Dsd: Boolean;
+    Lossy: Boolean;          // MP3, AAC, Ogg Vorbis, Opus: a file without a bit depth
     DsdRate: Integer;        // a DSD file: its bits a second (0: not read)
     Rate: Integer;           // what its source hands out (a DSD file: the rate of its DSD stage as it is made)
     Channels: Integer;       // of the file
@@ -194,6 +268,33 @@ function StreamKey(const ASource: string; const AOptions: TConvertOptions): stri
 function OpenedStreamKey(const ASource: string; const AOptions: TConvertOptions): string;
 function SameFolder(const A, B: string): Boolean;
 
+type
+  { what the new file of a source will be }
+  TNewFormat = record
+    Possible: Boolean;       // False: the source cannot be converted
+    Dsd: Boolean;
+    Rate: Integer;           // DSD: its bits a second
+    Bits: Integer;           // 1: DSD
+  end;
+
+{ As the conversion decides it, from the facts of the source alone }
+function NewFormatOf(const AFacts: TStreamFacts; const AOptions: TConvertOptions): TNewFormat;
+
+{ True when the file has what a conversion with these options would give: the
+  format, its sample rate and bit depth (what fits no such number - the
+  compression of a FLAC file, tags - is not asked). A track of a cue sheet
+  never has: it is a part of a file. }
+function HasTheFormat(const ASource: string; const AFacts: TStreamFacts; const AOptions: TConvertOptions): Boolean;
+{ The kind of file alone, from the name: False means HasTheFormat is False too }
+function IsOfTargetKind(const ASource: string; ATarget: TConvertTarget): Boolean;
+
+{ Copies a file byte for byte - a music file that needs no conversion, a
+  cover, a booklet - as carefully as a conversion makes a new one: under a
+  temporary name, read back, then given its name, with the date of the
+  original. True when the copy is there (Status csDone). }
+function CopyUnchanged(const ASource, ATarget: string; AIfExists: TIfExists; AProgress: TConvertProgress;
+  out AResult: TConvertResult): Boolean;
+
 { Files that no conversion of this program replaces, whatever the options
   say: a new file that would take the name of one gets a number. A job names
   all its sources for as long as it lives; ConvertAlbum names its own. Every
@@ -209,7 +310,7 @@ implementation
 
 uses
   Windows, Math, LazUTF8, AuAudioTypes, uAudioUtils, ALReaders, ALSourceFactory, ALCueSheet, ALPcmToDsdSource,
-  ALDecApe, ALMetadata, ACWriters, ACFlacWriter, ACApeWriter, ACDsd, ACTags, ACStream;
+  ALDecApe, ALMetadata, ACWriters, ACFlacWriter, ACApeWriter, ACAlacWriter, ACDsd, ACTags, ACStream;
 
 const
   BUFFER_FRAMES = 32768;
@@ -218,9 +319,22 @@ const
   MAX_NUMBERED = 9999;
   DSD_BASE_RATE = 44100;
   DSD_PCM_BITS = 24;
+  { a lossy file as "the bits of the source": its decoder hands out 24, but
+    there is nothing in the last 8 that is worth twice the size }
+  LOSSY_PCM_BITS = 16;
+  LOWEST_USUAL_RATE = 44100;
   DSD_PCM_MAX_RATE = 352800;
   DSD_DEFAULT_MULTIPLE = 64;
   DSD_USUAL_GAIN_DB = 6;
+  { A track converted by itself begins this far in front of its first sample.
+    The filters of the resampler have heard enough after a part of it; the
+    longest memory is that of the 2 Hz high-pass behind the DSD filter, which is
+    then below the last bit of 32. }
+  RUN_IN_SECONDS = 2;
+  { and has at least this much behind its last sample }
+  LOOK_AHEAD_SECONDS = 4;
+  { less than this at the end of a file is no lost sound }
+  SHORT_TOLERANCE_S = 0.05;
   { a stream lowered to prevent clipping ends this far below full scale }
   LOWER_MARGIN = 0.999;
   FOLDER_TRIES = 5;
@@ -236,6 +350,15 @@ const
   MSG_APE_BITS = 'A Monkey''s Audio file is written with 16 or 24 bits.';
   MSG_APE_LEVEL = 'A Monkey''s Audio file is written at the level Fast, Normal, High or Extra High.';
   MSG_APE_FORMAT = 'This number of channels cannot be written as Monkey''s Audio.';
+  MSG_ALAC_BITS = 'An Apple Lossless file is written with 16 or 24 bits.';
+  MSG_ALAC_FORMAT = 'This number of channels cannot be written as Apple Lossless.';
+  MSG_SOURCE_GONE = 'The file isn''t there any more.';
+  MSG_SOURCE_IN_USE = 'Another program has this file open.';
+  MSG_NEIGHBOUR = 'The track next to it, "%s", can''t be read. %s';
+  MSG_SOURCE_DENIED = 'Windows gives no access to this file.';
+
+  MSG_DISK_FULL = 'The drive for the new file is full.';
+  MSG_COPY_CHECK = 'The copy does not hold what the original does.';
   MSG_NO_MUSIC = 'Not a music file this program can read.';
   MSG_BAD_FORMAT = 'The file has a format that cannot be converted.';
   MSG_CUE_GONE = 'The cue sheet of this track was not found.';
@@ -255,6 +378,11 @@ type
   EConvert = class(Exception)
     Status: TConvertStatus;
     constructor Make(AStatus: TConvertStatus; const AMsg: string);
+  end;
+
+  { a track of a run is not as long as it says, or cannot be read from a
+    place near its end: the tracks behind it would not begin where they should }
+  EUneven = class(EConvert)
   end;
 
 constructor EConvert.Make(AStatus: TConvertStatus; const AMsg: string);
@@ -277,6 +405,53 @@ begin
   Result.Resampler := DefaultResamplerConfig;
 end;
 
+function RateUnderLimit(ARate, ALimit: Integer): Integer;
+begin
+  Result := ARate;
+  if (ALimit <= 0) or (ARate <= ALimit) then Exit;
+  while (Result > ALimit) and not Odd(Result) do Result := Result div 2;
+  if (Result > ALimit) or (Result < LOWEST_USUAL_RATE) then Result := ALimit;
+end;
+
+{ The PCM rate a chain ends at, for a source that hands out ANative }
+function WantedRate(ANative: Integer; ADsd: Boolean; const AOpt: TConvertOptions): Integer;
+begin
+  if (AOpt.SampleRate > 0) and not AOpt.RateAtMost then Exit(AOpt.SampleRate);
+  Result := ANative;
+  if ADsd and (Result > DSD_PCM_MAX_RATE) then Result := DSD_PCM_MAX_RATE;
+  if AOpt.SampleRate > 0 then Result := RateUnderLimit(Result, AOpt.SampleRate);
+end;
+
+{ The bit depth of a new PCM file, for a source that hands out ANative }
+function WantedBits(ANative: Integer; ADsd, ALossy: Boolean; const AOpt: TConvertOptions): Integer;
+begin
+  Result := AOpt.Bits;
+  if Result = 0 then
+    if ADsd then Result := DSD_PCM_BITS
+    else if ALossy then Result := LOSSY_PCM_BITS
+    else Result := ANative;
+  { a FLAC, Monkey's Audio or Apple Lossless file of this program has 16 or 24 bits }
+  if (AOpt.Target in [ctFlac, ctApe, ctAlac]) and (Result = 32) then Result := 24;
+end;
+
+function IsLossySource(ASource: TAudioSource): Boolean;
+begin
+  Result := (ASource is TMp3Source) or (ASource is TAacSource) or (ASource is TVorbisSource) or
+    (ASource is TOpusSource);
+end;
+
+{ the same of a chain that begins with such a source }
+function IsLossyChain(ASource: TAudioSource): Boolean;
+begin
+  Result := (ASource.FindLayer(TMp3Source) <> nil) or (ASource.FindLayer(TAacSource) <> nil) or
+    (ASource.FindLayer(TVorbisSource) <> nil) or (ASource.FindLayer(TOpusSource) <> nil);
+end;
+
+function SourceNotWhole(const ARes: TConvertResult): Boolean;
+begin
+  Result := (ARes.DamagedParts > 0) or (ARes.MissingSeconds > 0);
+end;
+
 function TargetExtension(ATarget: TConvertTarget): string;
 begin
   case ATarget of
@@ -284,9 +459,16 @@ begin
     ctFlac: Result := '.flac';
     ctDsf: Result := '.dsf';
     ctApe: Result := '.ape';
+    ctAlac: Result := '.m4a';
   else
     Result := '.wav';
   end;
+end;
+
+function TargetName(ATarget: TConvertTarget): string;
+begin
+  if ATarget = ctAlac then Result := 'ALAC'
+  else Result := UpperCase(Copy(TargetExtension(ATarget), 2, 10));
 end;
 
 function UsualChannelMask(AChannels: Integer): Cardinal;
@@ -323,7 +505,7 @@ end;
 
 function SamePath(const A, B: string): Boolean;
 begin
-  Result := UTF8CompareText(ExpandFileName(A), ExpandFileName(B)) = 0;
+  Result := UTF8CompareText(FullPath(A), FullPath(B)) = 0;
 end;
 
 { True when nobody else has the file open and it can be written }
@@ -340,8 +522,8 @@ end;
 { ---- names in use, and sources that stay ---- }
 
 type
-  TKept = record
-    Key: string;              // the path, expanded, in small letters
+  { a protected source }
+  TKept = class
     Path: string;
     Count: Integer;
     Looked, There: Boolean;   // its identity was asked for / the file answered
@@ -351,11 +533,11 @@ type
 var
   NameLock: TRTLCriticalSection;
   NamesHeld: TStringList = nil;
-  Kept: array of TKept;
+  Kept: TStringList = nil;    // the protected sources by their path, expanded, in small letters
 
 function NameKey(const AName: string): string;
 begin
-  Result := UTF8LowerCase(ExpandFileName(CueRealFile(AName)));
+  Result := UTF8LowerCase(FullPath(CueRealFile(AName)));
 end;
 
 function HoldName(const AName: string): Boolean;
@@ -392,28 +574,21 @@ procedure ProtectSources(const APaths: array of string);
 var
   I, J: Integer;
   K: string;
-  Found: Boolean;
+  Item: TKept;
 begin
   EnterCriticalSection(NameLock);
   try
     for I := 0 to High(APaths) do
     begin
       K := NameKey(APaths[I]);
-      Found := False;
-      for J := 0 to High(Kept) do
-        if Kept[J].Key = K then
-        begin
-          Inc(Kept[J].Count);
-          Found := True;
-          Break;
-        end;
-      if not Found then
+      J := Kept.IndexOf(K);
+      if J >= 0 then Inc(TKept(Kept.Objects[J]).Count)
+      else
       begin
-        SetLength(Kept, Length(Kept) + 1);
-        Kept[High(Kept)] := Default(TKept);
-        Kept[High(Kept)].Key := K;
-        Kept[High(Kept)].Path := ExpandFileName(CueRealFile(APaths[I]));
-        Kept[High(Kept)].Count := 1;
+        Item := TKept.Create;
+        Item.Path := FullPath(CueRealFile(APaths[I]));
+        Item.Count := 1;
+        Kept.AddObject(K, Item);
       end;
     end;
   finally
@@ -424,24 +599,15 @@ end;
 procedure UnprotectSources(const APaths: array of string);
 var
   I, J: Integer;
-  K: string;
 begin
   EnterCriticalSection(NameLock);
   try
     for I := 0 to High(APaths) do
     begin
-      K := NameKey(APaths[I]);
-      for J := 0 to High(Kept) do
-        if Kept[J].Key = K then
-        begin
-          Dec(Kept[J].Count);
-          if Kept[J].Count <= 0 then
-          begin
-            Kept[J] := Kept[High(Kept)];
-            SetLength(Kept, Length(Kept) - 1);
-          end;
-          Break;
-        end;
+      J := Kept.IndexOf(NameKey(APaths[I]));
+      if J < 0 then Continue;
+      Dec(TKept(Kept.Objects[J]).Count);
+      if TKept(Kept.Objects[J]).Count <= 0 then Kept.Delete(J);     // the list frees it
     end;
   finally
     LeaveCriticalSection(NameLock);
@@ -485,13 +651,13 @@ var
   I: Integer;
   V, Hi, Lo, SV, SHi, SLo: DWORD;
   Mine, Looked, There: Boolean;
+  Item: TKept;
 begin
   Result := False;
   K := NameKey(AName);
   EnterCriticalSection(NameLock);
   try
-    for I := 0 to High(Kept) do
-      if Kept[I].Key = K then Exit(True);
+    if Kept.IndexOf(K) >= 0 then Exit(True);
   finally
     LeaveCriticalSection(NameLock);
   end;
@@ -501,13 +667,14 @@ begin
   repeat
     EnterCriticalSection(NameLock);
     try
-      if I > High(Kept) then Exit;
-      Path := Kept[I].Path;
-      Looked := Kept[I].Looked;
-      There := Kept[I].There;
-      SV := Kept[I].Volume;
-      SHi := Kept[I].IndexHigh;
-      SLo := Kept[I].IndexLow;
+      if I >= Kept.Count then Exit;
+      Item := TKept(Kept.Objects[I]);
+      Path := Item.Path;
+      Looked := Item.Looked;
+      There := Item.There;
+      SV := Item.Volume;
+      SHi := Item.IndexHigh;
+      SLo := Item.IndexLow;
     finally
       LeaveCriticalSection(NameLock);
     end;
@@ -516,13 +683,15 @@ begin
       There := FileIdentity(Path, SV, SHi, SLo);
       EnterCriticalSection(NameLock);
       try
-        if (I <= High(Kept)) and (Kept[I].Path = Path) then
+        { another job may have ended in the meantime }
+        if (I < Kept.Count) and (TKept(Kept.Objects[I]).Path = Path) then
         begin
-          Kept[I].Looked := True;
-          Kept[I].There := There;
-          Kept[I].Volume := SV;
-          Kept[I].IndexHigh := SHi;
-          Kept[I].IndexLow := SLo;
+          Item := TKept(Kept.Objects[I]);
+          Item.Looked := True;
+          Item.There := There;
+          Item.Volume := SV;
+          Item.IndexHigh := SHi;
+          Item.IndexLow := SLo;
         end;
       finally
         LeaveCriticalSection(NameLock);
@@ -531,6 +700,21 @@ begin
     if There and (SV = V) and (SHi = Hi) and (SLo = Lo) then Exit(True);
     Inc(I);
   until False;
+end;
+
+{ Why a file could not be written: a drive without room says so, whatever the
+  stream makes of it }
+function WriteProblem(const AFile, AMsg: string): string;
+const
+  NO_ROOM = 1024 * 1024;
+var
+  Free, Total: Int64;
+begin
+  Result := AMsg;
+  Free := 0;
+  Total := 0;
+  if GetDiskFreeSpaceExW(PWideChar(W(ExtractFilePath(AFile))), @Free, @Total, nil) and (Free < NO_ROOM) then
+    Result := MSG_DISK_FULL;
 end;
 
 { "Name.wav" -> "Name (2).wav", "Name (3).wav" ... : the first that no file
@@ -570,14 +754,15 @@ begin
 end;
 
 { The new file under its temporary name. The folder is made only now, when
-  the source is open. }
-function CreateTempFile(const ATemp: string): TFileStream;
+  the source is open. AMade: the file is there and is ours to delete. }
+function CreateTempFile(const ATemp: string; out AMade: Boolean): TFileStream;
 var
   Dir: string;
   Tries: Integer;
   H: THandle;
 begin
-  Dir := ExtractFilePath(ATemp);
+  AMade := False;
+  Dir := LongPath(ExtractFilePath(ATemp));
   { another thread may be making a folder of the same path at this moment:
     its folder then is there, and the next try goes on below it }
   Tries := 0;
@@ -593,6 +778,7 @@ begin
   if H = INVALID_HANDLE_VALUE then
     raise EConvert.Make(csWriteFailed, MSG_NO_TEMP + ' ' + SysErrorMessage(GetLastError));
   CloseHandle(H);
+  AMade := True;
   Result := TFileStream.Create(LongPath(ATemp), fmOpenReadWrite or fmShareDenyWrite);
 end;
 
@@ -633,6 +819,7 @@ type
   TTrackFormat = record
     Rate, Channels, Bits: Integer;
     FromDsd: Boolean;
+    Lossy: Boolean;          // a lossy source, where that decides the bit depth of the new file
     WantRate: Integer;       // the PCM rate the chain ends at
     Mask: Cardinal;          // the channel mask of the new file
     Level: Boolean;          // the chain has a place where the level is watched
@@ -641,7 +828,7 @@ type
 function SameFormat(const A, B: TTrackFormat): Boolean;
 begin
   Result := (A.Rate = B.Rate) and (A.Channels = B.Channels) and (A.Bits = B.Bits) and
-    (A.FromDsd = B.FromDsd) and (A.WantRate = B.WantRate) and (A.Mask = B.Mask) and (A.Level = B.Level);
+    (A.FromDsd = B.FromDsd) and (A.Lossy = B.Lossy) and (A.WantRate = B.WantRate) and (A.Mask = B.Mask) and (A.Level = B.Level);
 end;
 
 { The file or cue track is marked as recorded with pre-emphasis (its tag, or
@@ -657,6 +844,27 @@ begin
   end;
 end;
 
+{ Opened as the decoders do it: the usual reasons why a file cannot be are
+  said in plain words, any other is left to who reads it }
+procedure CheckOpens(const AFile: string);
+var
+  H: THandle;
+  Code: DWORD;
+begin
+  H := FileOpen(LongPath(AFile), fmOpenRead or fmShareDenyWrite);
+  Code := GetLastError;
+  if H <> THandle(-1) then
+  begin
+    FileClose(H);
+    Exit;
+  end;
+  case Code of
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND: raise EConvert.Make(csSourceFailed, MSG_SOURCE_GONE);
+    ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION: raise EConvert.Make(csSourceFailed, MSG_SOURCE_IN_USE);
+    ERROR_ACCESS_DENIED: raise EConvert.Make(csSourceFailed, MSG_SOURCE_DENIED);
+  end;
+end;
+
 { The stages of one track: the file, its part of a cue sheet, DSD made into
   PCM, the mix to stereo. Fills the fields of ARes that are about the source.
   AToDsd > 0: the chain will end in the PCM to DSD converter at that multiple
@@ -669,16 +877,19 @@ var
   CueFile, CueTrack: Integer;
   Roles: TChannelRoles;
   Usual: Cardinal;
+  PerSecond: Double;
 begin
   AFormat := Default(TTrackFormat);
   CueFile := -1;
   CueTrack := -1;
   Roles := nil;
   AFormat.FromDsd := IsDSDFile(ASource);
+  CheckOpens(CueRealFile(ASource));
   if IsCuePath(ASource) and not CueTrackOf(ASource, Sheet, CueFile, CueTrack) then
     raise EConvert.Make(csSourceFailed, MSG_CUE_GONE);
 
   Src := nil;
+  AuCutShortBytes := 0;
   try
     if AFormat.FromDsd then
     begin
@@ -702,7 +913,15 @@ begin
       ARes.InRate := Src.GetSampleRate;
       ARes.InChannels := Src.GetChannels;
       ARes.InBits := Src.GetBitsPerSample;
+      AFormat.Lossy := (AToDsd = 0) and (AOpt.Bits = 0) and IsLossySource(Src);
       Roles := Src.ChannelRoles;
+    end;
+    { a header that names more sound than the file holds; a track of a cue
+      sheet misses it only at the end of the file }
+    if (AuCutShortBytes > 0) and ((CueTrack < 0) or (Sheet.Files[CueFile].Tracks[CueTrack].EndFrames < 0)) then
+    begin
+      PerSecond := ARes.InRate / 8.0 * ARes.InBits * ARes.InChannels;
+      if PerSecond > 0 then ARes.MissingSeconds := AuCutShortBytes / PerSecond;
     end;
     if (Src.GetSampleRate = 0) or (Src.GetSampleRate > MAX_SOURCE_RATE) or
        (not (Src.GetBitsPerSample in [16, 24, 32])) or (Src.GetChannels < 1) then
@@ -714,9 +933,7 @@ begin
 
     { the rate the chain ends at }
     if AToDsd > 0 then AFormat.WantRate := PCM_TO_DSD_INPUT_RATE
-    else if AOpt.SampleRate > 0 then AFormat.WantRate := AOpt.SampleRate
-    else if AFormat.FromDsd and (Src.GetSampleRate > DSD_PCM_MAX_RATE) then AFormat.WantRate := DSD_PCM_MAX_RATE
-    else AFormat.WantRate := Src.GetSampleRate;
+    else AFormat.WantRate := WantedRate(Src.GetSampleRate, AFormat.FromDsd, AOpt);
     { a lower rate comes straight from the DSD filter where that alone keeps
       it free of aliasing }
     if AFormat.FromDsd and (AFormat.WantRate < Integer(Src.GetSampleRate)) then
@@ -727,8 +944,8 @@ begin
     begin
       Usual := UsualChannelMask(ARes.InChannels);
       { copied only when the new file can say what the channels are }
-      { (a Monkey's Audio file of this program has one or two channels) }
-      ARes.Mixed := (AToDsd > 0) or AOpt.Stereo or (AOpt.Target = ctApe) or ARes.Resampled or (Usual = 0) or
+      { (a Monkey's Audio or Apple Lossless file of this program has one or two channels) }
+      ARes.Mixed := (AToDsd > 0) or AOpt.Stereo or (AOpt.Target in STEREO_TARGETS) or ARes.Resampled or (Usual = 0) or
         ((Roles <> nil) and not SameRoles(Roles, RolesOfChannelMask(Usual, ARes.InChannels)));
       if ARes.Mixed then Src := TDownmixSource.Create(Src)
       else AFormat.Mask := Usual;
@@ -788,13 +1005,7 @@ begin
     else
     begin
       ARes.OutRate := AFormat.WantRate;
-      ARes.OutBits := AOpt.Bits;
-      if ARes.OutBits = 0 then
-      begin
-        if AFormat.FromDsd then ARes.OutBits := DSD_PCM_BITS else ARes.OutBits := ARes.InBits;
-      end;
-      { a FLAC or Monkey's Audio file of this program has 16 or 24 bits }
-      if (AOpt.Target in [ctFlac, ctApe]) and (ARes.OutBits = 32) then ARes.OutBits := 24;
+      ARes.OutBits := WantedBits(ARes.InBits, AFormat.FromDsd, AFormat.Lossy, AOpt);
 
       if ARes.Resampled then
       begin
@@ -806,7 +1017,11 @@ begin
       end
       else
       begin
-        if ALevel <> nil then Src := TLevelSource.Create(Src, ALevel);
+        if ALevel <> nil then
+        begin
+          ARes.Dithered := ARes.OutBits < 32;
+          Src := TLevelSource.Create(Src, ALevel, ARes.OutBits);
+        end;
         if Src.GetBitsPerSample <> ARes.OutBits then
         begin
           ARes.Dithered := ARes.OutBits < Src.GetBitsPerSample;
@@ -820,6 +1035,8 @@ begin
         raise EConvert.Make(csRefused, MSG_FLAC_FORMAT);
       if (AOpt.Target = ctApe) and (ARes.OutChannels > 2) then
         raise EConvert.Make(csRefused, MSG_APE_FORMAT);
+      if (AOpt.Target = ctAlac) and (ARes.OutChannels > 2) then
+        raise EConvert.Make(csRefused, MSG_ALAC_FORMAT);
     end;
   except
     Src.Free;
@@ -840,6 +1057,7 @@ begin
   case AOpt.Target of
     ctFlac: Kind := ttVorbis;
     ctApe: Kind := ttApe;
+    ctAlac: Kind := ttMp4;
   else
     Kind := ttId3;
   end;
@@ -971,6 +1189,7 @@ type
   TTrack = record
     Source, Target, Temp: string;
     Write: Boolean;          // a new file is made for it
+    TempMade: Boolean;       // its temporary file was
     Res: TConvertResult;
     Tags: TNewTags;
     Bytes: Int64;            // what its writer was given
@@ -979,6 +1198,22 @@ type
   end;
   PTrack = ^TTrack;
   TTracks = array of TTrack;
+
+type
+  { Which part of a stream ExecRun makes }
+  TPart = record
+    Own: Integer;            // the one track of the call that is written and measured; -1: all of them
+    From: Int64;             // the frame of the first track at which the stream begins
+    Before: Int64;           // what lies in front of that in the stream of the whole album, in frames of the new rate
+    Ends: array of Int64;    // the frame each track up to Own ends at, as the run was planned
+    Last: Boolean;           // no track follows Own: where it ends is no other's business
+  end;
+
+function AllOfIt: TPart;
+begin
+  Result := Default(TPart);
+  Result.Own := -1;
+end;
 
 function LevelDB(ALevel: Double): Double;
 begin
@@ -1055,9 +1290,12 @@ end;
   to be written into its temporary file. ALower: a gain on top of what the
   options ask for. APeak, AClipped, ALimit: the highest level of the stream
   (1 = full scale), the samples that did not fit, and the level from which
-  they do not. Raises EConvert; the caller removes the temporary files. }
+  they do not. APart: all tracks (AllOfIt), or one of them with the others only
+  heard; the level and the counts are then those of that track, and EUneven is
+  raised when a track is not as long as it was planned with. Raises EConvert;
+  the caller removes the temporary files. }
 procedure ExecRun(var T: TTracks; AFirst, ACount: Integer; const AOpt: TConvertOptions; ALower: Double;
-  const ATell: TTell; out APeak: Double; out AClipped: Int64; out ALimit: Double);
+  const APart: TPart; const ATell: TTell; out APeak: Double; out AClipped: Int64; out ALimit: Double);
 var
   Join, JoinRef: TJoinedSource;
   Chain, Taken: TAudioSource;
@@ -1069,17 +1307,75 @@ var
   Format, Other: TTrackFormat;
   Common: TConvertResult;
   Durations: array of Double;
+  Sources: array of TAudioSource;      // of each track; they belong to the stream
   ToDsd, K, I, Got, P, UnitBytes, PerFrame: Integer;
-  EndRate, UnitsOut, Room, Edge, Skip, TrackStart, TrackUnits: Int64;
-  Done, Known, Copied, IsDsf, Clip: Boolean;
+  EndRate, UnitsOut, Room, Edge, Skip, TrackStart, TrackUnits, UnitsRead, OwnFrom, OwnTo: Int64;
+  Done, Known, Copied, IsDsf, Clip, Taken_: Boolean;
   Gain, Fraction: Double;
   Status: TConvertStatus;
   Msg: string;
 
+  { the unit of the stream that belongs to a frame of the sources }
+  function UnitOf(AFrame: Int64): Int64;
+  begin
+    Result := ((AFrame * EndRate + Format.Rate - 1) div Format.Rate) * PerFrame;
+  end;
+
   { the unit of the stream at which track AIndex ends }
   function Bound(AIndex: Integer): Int64;
   begin
-    Result := ((JoinRef.EndOf(AIndex) * EndRate + Format.Rate - 1) div Format.Rate) * PerFrame;
+    Result := UnitOf(JoinRef.EndOf(AIndex));
+  end;
+
+  { A read of a part ends where its own track begins and where it ends, so the
+    level stage sees that track alone }
+  function ReadSize(AMost: Integer): Integer;
+  begin
+    Result := AMost;
+    if APart.Own < 0 then Exit;
+    if (UnitsRead < OwnFrom) and (OwnFrom - UnitsRead < Result) then Result := Integer(OwnFrom - UnitsRead);
+    if (UnitsRead >= OwnFrom) and (UnitsRead < OwnTo) and (OwnTo - UnitsRead < Result) then
+      Result := Integer(OwnTo - UnitsRead);
+  end;
+
+  { the tracks up to ATrack end where the run was planned with }
+  procedure CheckEnds(ATrack: Integer);
+  var
+    J: Integer;
+  begin
+    if APart.Own < 0 then Exit;
+    for J := 0 to ATrack do
+      if ((J < APart.Own) or not APart.Last) and (JoinRef.EndOf(J) <> APart.Ends[J]) then
+        raise EUneven.Make(csSourceFailed, MSG_BAD_FORMAT);
+  end;
+
+  procedure TakeLevel;
+  begin
+    Taken_ := True;
+    if Level = nil then Exit;
+    APeak := Level.Peak;
+    AClipped := Level.ClippedSamples;
+    ALimit := Level.Limit;
+  end;
+
+  { what was not whole in the source of a track that was read to its end. The
+    length of a lossy or DSD file is no promise to the sample. }
+  procedure NoteDamage(AIndex: Integer);
+  var
+    Tr: PTrack;
+    Frames, Before: Int64;
+    Missing: Double;
+  begin
+    if JoinRef = nil then Exit;
+    Tr := @T[AFirst + AIndex];
+    Tr^.Res.DamagedParts := DamagedFramesOf(Sources[AIndex]);
+    if Format.FromDsd or IsLossyChain(Sources[AIndex]) then Exit;
+    Before := 0;
+    if AIndex > 0 then Before := JoinRef.EndOf(AIndex - 1);
+    Frames := JoinRef.EndOf(AIndex);
+    if (Frames < 0) or (Before < 0) then Exit;
+    Missing := Durations[AIndex] - (Frames - Before) / Format.Rate;
+    if Missing > SHORT_TOLERANCE_S then Tr^.Res.MissingSeconds := Tr^.Res.MissingSeconds + Missing;
   end;
 
   procedure StartTrack(AIndex: Integer);
@@ -1100,7 +1396,7 @@ var
     LevelKept := Copied or ((not IsDsf) and (not Tr^.Res.Mixed) and (not Format.FromDsd) and (ALower = 1.0));
     ReadTags(Tr^.Source, AOpt, LevelKept, Tr^.Res, Tr^.Tags);
     try
-      Stream := CreateTempFile(Tr^.Temp);
+      Stream := CreateTempFile(Tr^.Temp, Tr^.TempMade);
       if IsDsf then
         Writer := TDsfWriter.Create(Stream, Steps.DsdRate, Steps.Channels, Steps.ChannelType)
       else
@@ -1115,13 +1411,20 @@ var
             AOpt.FlacLevel, ExpectedFrames, Tr^.Tags.Comment, Tr^.Tags.Pictures);
           ctApe: Writer := TApeWriter.Create(Stream, Common.OutRate, Common.OutChannels, Common.OutBits,
             AOpt.ApeLevel, ExpectedFrames);
+          ctAlac: Writer := TAlacWriter.Create(Stream, Common.OutRate, Common.OutChannels, Common.OutBits);
         else
           Writer := TWavWriter.Create(Stream, Common.OutRate, Common.OutChannels, Common.OutBits, Format.Mask,
             Expected);
         end;
       end;
-      if Tr^.Tags.Present and (AOpt.Target = ctApe) then TApeWriter(Writer).SetApeTag(Tr^.Tags.Comment)
-      else if Tr^.Tags.Present and (AOpt.Target <> ctFlac) then Writer.SetId3Tag(Tr^.Tags.Comment);
+      if Tr^.Tags.Present then
+        case AOpt.Target of
+          ctFlac: ;                  { it was made with them }
+          ctApe: TApeWriter(Writer).SetApeTag(Tr^.Tags.Comment);
+          ctAlac: TAlacWriter(Writer).SetTagList(Tr^.Tags.Comment);
+        else
+          Writer.SetId3Tag(Tr^.Tags.Comment);
+        end;
     except
       on E: EConvert do raise;
       on E: Exception do raise EConvert.Make(csWriteFailed, E.Message);
@@ -1138,7 +1441,7 @@ var
     try
       Writer.Finish;
     except
-      on E: Exception do raise EConvert.Make(csWriteFailed, E.Message);
+      on E: Exception do raise EConvert.Make(csWriteFailed, WriteProblem(Tr^.Temp, E.Message));
     end;
     Tr^.Bytes := Writer.SoundBytes;
     Tr^.Hash := Writer.Hash;
@@ -1157,7 +1460,7 @@ var
     try
       Writer.Write(AData, AUnits * UnitBytes);
     except
-      on E: Exception do raise EConvert.Make(csWriteFailed, E.Message);
+      on E: Exception do raise EConvert.Make(csWriteFailed, WriteProblem(T[AFirst + AIndex].Temp, E.Message));
     end;
     if (Level = nil) and not IsDsf then
     begin
@@ -1180,6 +1483,8 @@ begin
   Stream := nil;
   Durations := nil;
   SetLength(Durations, ACount);
+  Sources := nil;
+  SetLength(Sources, ACount);
   IsDsf := AOpt.Target = ctDsf;
   ToDsd := DsdMultiple(AOpt);
   for I := AFirst to AFirst + ACount - 1 do
@@ -1199,7 +1504,9 @@ begin
     try
       if Copied then
       begin
+        AuCutShortBytes := 0;
         Steps := TDsdFileSteps.Create(T[AFirst].Source);
+        T[AFirst].Res.MissingSeconds := AuCutShortBytes / (Steps.DsdRate / 8.0 * Steps.Channels);
         T[AFirst].Res.InRate := Steps.DsdRate;
         T[AFirst].Res.OutRate := Steps.DsdRate;
         T[AFirst].Res.InChannels := Steps.Channels;
@@ -1215,7 +1522,15 @@ begin
         Join := TJoinedSource.Create;
         for I := 0 to ACount - 1 do
         begin
-          Taken := OpenTrack(T[AFirst + I].Source, AOpt, ToDsd, T[AFirst + I].Res, Other);
+          try
+            Taken := OpenTrack(T[AFirst + I].Source, AOpt, ToDsd, T[AFirst + I].Res, Other);
+          except
+            on E: EConvert do
+              if (APart.Own >= 0) and (I <> APart.Own) then
+                raise EConvert.Make(E.Status, SysUtils.Format(MSG_NEIGHBOUR,
+                  [ExtractFileName(CueRealFile(T[AFirst + I].Source)), E.Message]))
+              else raise;
+          end;
           if I = 0 then Format := Other
           else if not SameFormat(Format, Other) then
           begin
@@ -1223,6 +1538,13 @@ begin
             raise EConvert.Make(csSourceFailed, MSG_BAD_FORMAT);
           end;
           Durations[I] := Taken.GetDuration;
+          if (I = 0) and (APart.From > 0) then
+            try
+              Taken := TLateSource.Create(Taken, APart.From);
+            except
+              on E: Exception do raise EUneven.Make(csSourceFailed, E.Message);
+            end;
+          Sources[I] := Taken;
           Join.Add(Taken);
         end;
         Common := T[AFirst].Res;
@@ -1231,6 +1553,7 @@ begin
           Gain := ALower;
           if Format.FromDsd then Gain := Gain * Power(10.0, AOpt.DsdGainDB / 20.0);
           Level := TLevel.Create(Gain);
+          Level.SkipDither(APart.Before * Format.Channels);
         end;
         { the resampler keeps its last outputs back for a track that may
           follow: silence brings them out, and the stream is cut where the
@@ -1283,17 +1606,29 @@ begin
       Skip := Int64(ResamplerDelay(Format.Rate, Format.WantRate, AOpt.Resampler)) * PerFrame;
     K := 0;
     UnitsOut := 0;
+    UnitsRead := 0;
+    OwnFrom := 0;
+    OwnTo := 0;
+    if APart.Own >= 0 then
+    begin
+      if APart.Own > 0 then OwnFrom := Skip + UnitOf(APart.Ends[APart.Own - 1]);
+      OwnTo := Skip + UnitOf(APart.Ends[APart.Own]);
+    end;
     Edge := 0;
     Done := False;
+    Taken_ := False;
     StartTrack(K);
     repeat
+      if (APart.Own >= 0) and (Level <> nil) and (UnitsRead = OwnFrom) then Level.Restart;
       try
         if Steps <> nil then Got := Steps.Read(@Buf[0], BUFFER_STEPS)
-        else Got := Chain.ReadData(@Buf[0], BUFFER_FRAMES * UnitBytes) div UnitBytes;
+        else Got := Chain.ReadData(@Buf[0], ReadSize(BUFFER_FRAMES) * UnitBytes) div UnitBytes;
       except
         on E: Exception do raise EConvert.Make(csSourceFailed, E.Message);
       end;
       if Got <= 0 then Break;
+      Inc(UnitsRead, Got);
+      if (APart.Own >= 0) and (UnitsRead = OwnTo) and not APart.Last then TakeLevel;
       P := 0;
       if Skip > 0 then
       begin
@@ -1317,8 +1652,9 @@ begin
         end;
         if Known and (UnitsOut >= Edge) then
         begin
+          CheckEnds(K);
           EndTrack(K);
-          if K = ACount - 1 then
+          if (K = ACount - 1) or (K = APart.Own) then
           begin
             Done := True;
             Break;
@@ -1326,6 +1662,12 @@ begin
           Inc(K);
           StartTrack(K);
         end;
+      end;
+      if APart.Own >= 0 then
+      begin
+        if UnitsRead > OwnFrom then Fraction := (UnitsRead - OwnFrom) / (OwnTo - OwnFrom + 1) else Fraction := 0;
+        if not Told(ATell, cgConvert, Fraction) then raise EConvert.Make(csCancelled, '');
+        Continue;
       end;
       if Steps <> nil then Fraction := Steps.Progress else Fraction := Chain.GetProgress;
       if not Told(ATell, cgConvert, Fraction) then raise EConvert.Make(csCancelled, '');
@@ -1336,16 +1678,13 @@ begin
     begin
       EndTrack(K);
       { the stream ended before the last track began }
-      if K < ACount - 1 then raise EConvert.Make(csSourceFailed, MSG_EMPTY);
+      if (K < ACount - 1) and (K <> APart.Own) then raise EConvert.Make(csSourceFailed, MSG_EMPTY);
     end;
 
     if Steps <> nil then Clip := Steps.Clipped else Clip := Chain.CheckClipping;
-    if Level <> nil then
-    begin
-      APeak := Level.Peak;
-      AClipped := Level.ClippedSamples;
-      ALimit := Level.Limit;
-    end;
+    if not Taken_ then TakeLevel;
+    if APart.Own >= 0 then Clip := False;
+    for I := 0 to ACount - 1 do NoteDamage(I);
     for I := AFirst to AFirst + ACount - 1 do
     begin
       T[I].Res.Clipped := Clip or (AClipped > 0);
@@ -1372,6 +1711,32 @@ begin
   end;
 end;
 
+{ The new file is written and checked: it gets its name }
+procedure GiveName(var ATrack: TTrack; AIfExists: TIfExists);
+var
+  Flags, Code: DWORD;
+begin
+  Flags := 0;
+  if AIfExists = ieReplace then Flags := MOVEFILE_REPLACE_EXISTING;
+  if MoveFileExW(PWideChar(W(ATrack.Temp)), PWideChar(W(ATrack.Target)), Flags) then
+  begin
+    ATrack.Res.TargetFile := ATrack.Target;
+    ATrack.Res.Status := csDone;
+    Exit;
+  end;
+  Code := GetLastError;
+  if (AIfExists = ieReplace) or not FileThere(ATrack.Target) then
+  begin
+    ATrack.Res.Status := csTargetInUse;
+    ATrack.Res.Message := MSG_IN_USE + ' ' + SysErrorMessage(Code);
+  end
+  else
+  begin
+    ATrack.Res.Status := csTargetExists;
+    ATrack.Res.Message := MSG_EXISTS;
+  end;
+end;
+
 { One run: converted (a second time at a lower level when it clipped and that
   is to be prevented), each new file read back, then given its name. False
   when it was cancelled. }
@@ -1380,7 +1745,6 @@ var
   I, Pass, Written, Nr: Integer;
   Lower, Peak, Limit: Double;
   Clipped: Int64;
-  Flags: DWORD;
   Tell: TTell;
 
   procedure RemoveTemps;
@@ -1388,7 +1752,7 @@ var
     J: Integer;
   begin
     for J := AFirst to AFirst + ACount - 1 do
-      if T[J].Write and (T[J].Res.TargetFile = '') then RemoveFile(T[J].Temp);
+      if T[J].TempMade and (T[J].Res.TargetFile = '') then RemoveFile(T[J].Temp);
   end;
 
   procedure FailAll(AStatus: TConvertStatus; const AMsg: string);
@@ -1413,7 +1777,7 @@ begin
     try
       for Pass := 1 to 2 do
       begin
-        ExecRun(T, AFirst, ACount, AOpt, Lower, ATell, Peak, Clipped, Limit);
+        ExecRun(T, AFirst, ACount, AOpt, Lower, AllOfIt, ATell, Peak, Clipped, Limit);
         if (Pass = 2) or (not AOpt.PreventClipping) or (Clipped = 0) or (Peak <= Limit) then Break;
         RemoveTemps;
         Lower := (Limit / Peak) * LOWER_MARGIN;
@@ -1438,27 +1802,8 @@ begin
         end;
 
       { given their names }
-      Flags := 0;
-      if AOpt.IfExists = ieReplace then Flags := MOVEFILE_REPLACE_EXISTING;
       for I := AFirst to AFirst + ACount - 1 do
-        if T[I].Write then
-        begin
-          if MoveFileExW(PWideChar(W(T[I].Temp)), PWideChar(W(T[I].Target)), Flags) then
-          begin
-            T[I].Res.TargetFile := T[I].Target;
-            T[I].Res.Status := csDone;
-          end
-          else if (AOpt.IfExists = ieReplace) or not FileThere(T[I].Target) then
-          begin
-            T[I].Res.Status := csTargetInUse;
-            T[I].Res.Message := MSG_IN_USE + ' ' + SysErrorMessage(GetLastError);
-          end
-          else
-          begin
-            T[I].Res.Status := csTargetExists;
-            T[I].Res.Message := MSG_EXISTS;
-          end;
-        end;
+        if T[I].Write then GiveName(T[I], AOpt.IfExists);
     except
       on E: EConvert do
       begin
@@ -1479,6 +1824,7 @@ begin
   if not (AOpt.Bits in [0, 16, 24, 32]) then Result := Format(MSG_BAD_BITS, [AOpt.Bits])
   else if (AOpt.Target = ctFlac) and (AOpt.Bits = 32) then Result := MSG_FLAC_BITS
   else if (AOpt.Target = ctApe) and (AOpt.Bits = 32) then Result := MSG_APE_BITS
+  else if (AOpt.Target = ctAlac) and (AOpt.Bits = 32) then Result := MSG_ALAC_BITS
   else if (AOpt.Target = ctApe) and (AOpt.ApeLevel <> APE_LEVEL_FAST) and (AOpt.ApeLevel <> APE_LEVEL_NORMAL) and
           (AOpt.ApeLevel <> APE_LEVEL_HIGH) and (AOpt.ApeLevel <> APE_LEVEL_EXTRA_HIGH) then Result := MSG_APE_LEVEL
   else if (AOpt.SampleRate < 0) or ((AOpt.SampleRate > 0) and (AOpt.SampleRate < 8000)) or
@@ -1489,27 +1835,23 @@ begin
 end;
 
 { The name the new file of track AIndex gets, and its temporary name }
-procedure PrepareTarget(var T: TTracks; AIndex: Integer; const AOpt: TConvertOptions);
+procedure PrepareTarget(var T: TTracks; AIndex: Integer; AIfExists: TIfExists);
 var
-  Ext: string;
   J: Integer;
   Numbered: Boolean;
 begin
-  Ext := TargetExtension(AOpt.Target);
-  if UTF8CompareText(ExtractFileExt(T[AIndex].Target), Ext) <> 0 then
-    raise EConvert.Make(csRefused, Format(MSG_WRONG_EXT, [Ext]));
   if SamePath(CueRealFile(T[AIndex].Source), T[AIndex].Target) then raise EConvert.Make(csRefused, MSG_SAME_FILE);
   Numbered := False;
   if FileThere(T[AIndex].Target) then
   begin
     { a source is never replaced: the new file gets a number }
-    if (AOpt.IfExists = ieReplace) and IsProtectedSource(T[AIndex].Target) then
+    if (AIfExists = ieReplace) and IsProtectedSource(T[AIndex].Target) then
     begin
       T[AIndex].Target := NumberedName(T[AIndex].Target);
       Numbered := True;
     end
     else
-      case AOpt.IfExists of
+      case AIfExists of
         ieLeave: raise EConvert.Make(csTargetExists, MSG_EXISTS);
         ieNumber:
           begin
@@ -1558,16 +1900,16 @@ end;
 
 function SameFolder(const A, B: string): Boolean;
 begin
-  Result := UTF8CompareText(ExtractFilePath(ExpandFileName(CueRealFile(A))),
-    ExtractFilePath(ExpandFileName(CueRealFile(B)))) = 0;
+  Result := UTF8CompareText(ExtractFilePath(FullPath(CueRealFile(A))),
+    ExtractFilePath(FullPath(CueRealFile(B)))) = 0;
 end;
 
 { Every field of the format a track has in a stream: two tracks with the same
   text have the same format }
 function FormatKey(const F: TTrackFormat): string;
 begin
-  Result := Format('%d/%d/%d/%d/%d/%x/%d', [F.Rate, F.Channels, F.Bits, Ord(F.FromDsd), F.WantRate, F.Mask,
-    Ord(F.Level)]);
+  Result := Format('%d/%d/%d/%d/%d/%x/%d/%d', [F.Rate, F.Channels, F.Bits, Ord(F.FromDsd), F.WantRate, F.Mask,
+    Ord(F.Level), Ord(F.Lossy)]);
 end;
 
 function OpenedStreamKey(const ASource: string; const AOptions: TConvertOptions): string;
@@ -1637,6 +1979,7 @@ begin
       Result.Channels := Src.GetChannels;
       Result.OutChannels := Result.Channels;
       Result.Bits := Src.GetBitsPerSample;
+      Result.Lossy := IsLossySource(Src);
       Roles := Src.ChannelRoles;
       if (Src.GetSampleRate = 0) or (Src.GetSampleRate > MAX_SOURCE_RATE) or
          (not (Src.GetBitsPerSample in [16, 24, 32])) or (Src.GetChannels < 1) then Exit;
@@ -1672,10 +2015,9 @@ begin
   F := Default(TTrackFormat);
   F.FromDsd := AFacts.Dsd;
   F.Rate := AFacts.Rate;
+  F.Lossy := AFacts.Lossy and (ToDsd = 0) and (AOptions.Bits = 0);
   if ToDsd > 0 then F.WantRate := PCM_TO_DSD_INPUT_RATE
-  else if AOptions.SampleRate > 0 then F.WantRate := AOptions.SampleRate
-  else if AFacts.Dsd and (AFacts.Rate > DSD_PCM_MAX_RATE) then F.WantRate := DSD_PCM_MAX_RATE
-  else F.WantRate := AFacts.Rate;
+  else F.WantRate := WantedRate(AFacts.Rate, AFacts.Dsd, AOptions);
   if AFacts.Dsd then
   begin
     if (F.WantRate > 0) and (F.WantRate < AFacts.Rate) and (AFacts.Rate mod F.WantRate = 0) then
@@ -1692,7 +2034,7 @@ begin
   else
   begin
     Resampled := F.WantRate <> AFacts.Rate;
-    Mixed := (AFacts.Channels > 2) and ((ToDsd > 0) or AOptions.Stereo or (AOptions.Target = ctApe) or Resampled or
+    Mixed := (AFacts.Channels > 2) and ((ToDsd > 0) or AOptions.Stereo or (AOptions.Target in STEREO_TARGETS) or Resampled or
       (AFacts.CopyMask = 0));
     if Mixed then
     begin
@@ -1711,25 +2053,473 @@ begin
   if F.Level then Result := FormatKey(F);
 end;
 
+function NewFormatOf(const AFacts: TStreamFacts; const AOptions: TConvertOptions): TNewFormat;
+begin
+  Result := Default(TNewFormat);
+  if (not AFacts.Opens) or (OptionsProblem(AOptions) <> '') then Exit;
+  Result.Possible := True;
+  if AOptions.Target = ctDsf then
+  begin
+    Result.Dsd := True;
+    Result.Bits := 1;
+    { a DSD file whose bits are copied keeps its rate }
+    if AFacts.Dsd and (AOptions.DsdRate = 0) then Result.Rate := AFacts.DsdRate
+    else Result.Rate := DsdMultiple(AOptions) * DSD_BASE_RATE;
+  end
+  else
+  begin
+    Result.Rate := WantedRate(AFacts.Rate, AFacts.Dsd, AOptions);
+    Result.Bits := WantedBits(AFacts.Bits, AFacts.Dsd, AFacts.Lossy, AOptions);
+  end;
+end;
+
+function IsOfTargetKind(const ASource: string; ATarget: TConvertTarget): Boolean;
+var
+  Ext: string;
+begin
+  if IsCuePath(ASource) then Exit(False);
+  Ext := LowerCase(ExtractFileExt(ASource));
+  case ATarget of
+    ctWav: Result := (Ext = '.wav') or (Ext = '.wave');
+    ctAiff: Result := (Ext = '.aiff') or (Ext = '.aif');
+  else
+    Result := Ext = TargetExtension(ATarget);
+  end;
+end;
+
+function HasTheFormat(const ASource: string; const AFacts: TStreamFacts; const AOptions: TConvertOptions): Boolean;
+var
+  N: TNewFormat;
+begin
+  Result := False;
+  if not IsOfTargetKind(ASource, AOptions.Target) then Exit;
+  N := NewFormatOf(AFacts, AOptions);
+  if (not N.Possible) or (N.Dsd <> AFacts.Dsd) then Exit;
+  { more than two channels that are asked for as two }
+  if AOptions.Stereo and (AFacts.Channels > 2) and not AFacts.Dsd then Exit;
+  if N.Dsd then Result := N.Rate = AFacts.DsdRate
+  else Result := (N.Rate = AFacts.Rate) and (N.Bits = AFacts.Bits) and not AFacts.Lossy;
+end;
+
 function StreamKey(const ASource: string; const AOptions: TConvertOptions): string;
 begin
   Result := StreamKeyOf(ReadStreamFacts(ASource), AOptions);
 end;
 
-{ tracks that follow each other in one folder and have one format are one
-  stream, when their sound goes through a resampler or a DSD stage }
+{ the album a file says it belongs to, '' when it says nothing }
+function AlbumTagOf(const ASource: string): string;
+begin
+  try
+    Result := UTF8LowerCase(Trim(ReadTrackTextTags(ASource).Album));
+  except
+    Result := '';
+  end;
+end;
+
+{ Tracks that follow each other in one folder and have one format are one
+  stream, when their sound goes through a resampler or a DSD stage. Songs of
+  different albums in one folder are not: one of them that clips does not make
+  the others quieter. A track without an album name goes with those beside it. }
 function AlbumRunLength(const ASources: array of string; AFirst: Integer; const AOptions: TConvertOptions;
   AStop: TStopTest): Integer;
 var
-  First: string;
+  First, Album, Next: string;
 begin
   Result := 1;
   if Assigned(AStop) and AStop() then Exit;
   First := StreamKey(ASources[AFirst], AOptions);
-  if First = '' then Exit;
+  if (First = '') or (AFirst = High(ASources)) then Exit;
+  Album := AlbumTagOf(ASources[AFirst]);
   while (AFirst + Result <= High(ASources)) and SameFolder(ASources[AFirst], ASources[AFirst + Result]) and
         not (Assigned(AStop) and AStop()) and (StreamKey(ASources[AFirst + Result], AOptions) = First) do
+  begin
+    Next := AlbumTagOf(ASources[AFirst + Result]);
+    if (Next <> '') and (Album <> '') and (Next <> Album) then Break;
+    if Album = '' then Album := Next;
     Inc(Result);
+  end;
+end;
+
+{ The tracks of a call with the names their new files get; a track that is not
+  written has its status. AProblem: what is wrong with the options. The names
+  are held until LetGoNames. }
+procedure PrepareTracks(var T: TTracks; const ASources, ATargets: array of string; const AOptions: TConvertOptions;
+  const AProblem: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(T) do
+  begin
+    T[I].Source := ASources[I];
+    T[I].Target := ATargets[I];
+    T[I].Res := Default(TConvertResult);
+    if ATargets[I] = '' then
+    begin
+      T[I].Res.Status := csTargetExists;
+      T[I].Res.Message := MSG_EXISTS;
+      Continue;
+    end;
+    try
+      if AProblem <> '' then raise EConvert.Make(csRefused, AProblem);
+      if UTF8CompareText(ExtractFileExt(T[I].Target), TargetExtension(AOptions.Target)) <> 0 then
+        raise EConvert.Make(csRefused, Format(MSG_WRONG_EXT, [TargetExtension(AOptions.Target)]));
+      PrepareTarget(T, I, AOptions.IfExists);
+    except
+      on E: EConvert do
+      begin
+        T[I].Res.Status := E.Status;
+        T[I].Res.Message := E.Message;
+      end;
+      on E: Exception do
+      begin
+        T[I].Res.Status := csWriteFailed;
+        T[I].Res.Message := E.Message;
+      end;
+    end;
+  end;
+end;
+
+procedure LetGoNames(const T: TTracks);
+var
+  I: Integer;
+begin
+  for I := 0 to High(T) do
+    if T[I].Temp <> '' then
+    begin
+      LetGoName(T[I].Target);
+      LetGoName(T[I].Temp);
+    end;
+end;
+
+type
+  { TTracksRun }
+
+  TTracksRun = class(TAlbumRun)
+  private
+    FT: TTracks;
+    FOpt: TConvertOptions;
+    FRate, FNewRate: Integer;       // of the sound in front of the resampler, and behind it
+    FStart: array of Int64;         // the frame of the stream each track begins at; one more: where the last ends
+    FTop: array of Double;          // the highest level of each track in the first pass
+    FClips: array of Int64;
+    FLimit: Double;
+    FBad: array of Boolean;         // failed, or stopped
+    FChecked: array of Boolean;     // written and read back
+    FEnded: array of Boolean;       // it has its name, or never will
+    FPass: Integer;
+    FLower: Double;
+    FNothing: Boolean;              // no track is to be written
+    FUneven, FWhole, FStopped, FSureAgain: Boolean;
+    FSources: array of string;
+    function IsTooLoud(AIndex: Integer): Boolean;
+    procedure PlanPart(AIndex: Integer; out ATracks: TTracks; out APart: TPart);
+    procedure DropTemp(AIndex: Integer);
+    procedure Failed(AIndex: Integer; AStatus: TConvertStatus; const AMsg: string);
+  public
+    constructor Create(const ASources, ATargets: array of string; const AOptions: TConvertOptions;
+      const ALengths: array of Int64; ARate, ANewRate: Integer);
+    destructor Destroy; override;
+    function Count: Integer; override;
+    function NeedsWork(AIndex: Integer): Boolean; override;
+    procedure ConvertTrack(AIndex: Integer; AProgress: TConvertProgress); override;
+    function Next: TRunStep; override;
+    procedure ConvertWhole(AProgress: TConvertProgress); override;
+    function LoweredTo: Double; override;
+    function ResultOf(AIndex: Integer): TConvertResult; override;
+  end;
+
+constructor TTracksRun.Create(const ASources, ATargets: array of string; const AOptions: TConvertOptions;
+  const ALengths: array of Int64; ARate, ANewRate: Integer);
+var
+  I, N: Integer;
+begin
+  inherited Create;
+  N := Length(ASources);
+  FOpt := AOptions;
+  FRate := ARate;
+  FNewRate := ANewRate;
+  FLimit := 1.0;
+  FLower := 1.0;
+  FPass := 1;
+  SetLength(FSources, N);
+  SetLength(FT, N);
+  SetLength(FStart, N + 1);
+  SetLength(FTop, N);
+  SetLength(FClips, N);
+  SetLength(FBad, N);
+  SetLength(FChecked, N);
+  SetLength(FEnded, N);
+  FStart[0] := 0;
+  for I := 0 to N - 1 do
+  begin
+    FSources[I] := ASources[I];
+    FStart[I + 1] := FStart[I] + ALengths[I];
+  end;
+  ProtectSources(FSources);
+  PrepareTracks(FT, ASources, ATargets, AOptions, '');
+  FNothing := True;
+  for I := 0 to N - 1 do
+  begin
+    FEnded[I] := not FT[I].Write;
+    if FT[I].Write then FNothing := False;
+  end;
+end;
+
+destructor TTracksRun.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FT) do DropTemp(I);
+  LetGoNames(FT);
+  UnprotectSources(FSources);
+  inherited Destroy;
+end;
+
+function TTracksRun.Count: Integer;
+begin
+  Result := Length(FT);
+end;
+
+procedure TTracksRun.DropTemp(AIndex: Integer);
+begin
+  if not FT[AIndex].TempMade or (FT[AIndex].Res.TargetFile <> '') then Exit;
+  RemoveFile(FT[AIndex].Temp);
+  FT[AIndex].TempMade := False;
+end;
+
+procedure TTracksRun.Failed(AIndex: Integer; AStatus: TConvertStatus; const AMsg: string);
+begin
+  FBad[AIndex] := True;
+  if AStatus = csCancelled then FStopped := True
+  else FEnded[AIndex] := True;
+  if FT[AIndex].Write then
+  begin
+    FT[AIndex].Res.Status := AStatus;
+    FT[AIndex].Res.Message := AMsg;
+  end;
+  DropTemp(AIndex);
+end;
+
+function TTracksRun.IsTooLoud(AIndex: Integer): Boolean;
+begin
+  Result := FOpt.PreventClipping and (FClips[AIndex] > 0) and (FTop[AIndex] > FLimit);
+end;
+
+function TTracksRun.NeedsWork(AIndex: Integer): Boolean;
+begin
+  if FNothing or FBad[AIndex] or FStopped or FUneven then Exit(False);
+  Result := FT[AIndex].Write or ((FPass = 1) and FOpt.PreventClipping);
+end;
+
+function CommonStep(A, B: Integer): Integer;
+var
+  Rest: Integer;
+begin
+  while B <> 0 do
+  begin
+    Rest := A mod B;
+    A := B;
+    B := Rest;
+  end;
+  Result := A;
+end;
+
+{ The track with what it has to hear of the tracks beside it. The part begins
+  at a frame that both rates have: there, a sample of the new rate lies on a
+  sample of the old one, as at the start of the stream. }
+procedure TTracksRun.PlanPart(AIndex: Integer; out ATracks: TTracks; out APart: TPart);
+var
+  First, Last, I: Integer;
+  At, Step: Int64;
+begin
+  Step := FRate div CommonStep(FRate, FNewRate);
+  At := FStart[AIndex] - Int64(RUN_IN_SECONDS) * FRate;
+  if At < 0 then At := 0;
+  At := At - At mod Step;
+  First := AIndex;
+  while (First > 0) and (FStart[First] > At) do Dec(First);
+  Last := AIndex;
+  while (Last < High(FT)) and (FStart[Last + 1] - FStart[AIndex + 1] < Int64(LOOK_AHEAD_SECONDS) * FRate) do Inc(Last);
+  ATracks := nil;
+  SetLength(ATracks, Last - First + 1);
+  for I := First to Last do ATracks[I - First].Source := FSources[I];
+  APart := Default(TPart);
+  APart.Own := AIndex - First;
+  APart.From := At - FStart[First];
+  APart.Before := At div Step * (FNewRate div CommonStep(FRate, FNewRate));
+  APart.Last := AIndex = High(FT);
+  SetLength(APart.Ends, APart.Own + 1);
+  for I := First to AIndex do APart.Ends[I - First] := FStart[I + 1] - At;
+end;
+
+procedure TTracksRun.ConvertTrack(AIndex: Integer; AProgress: TConvertProgress);
+var
+  P: TTracks;
+  Part: TPart;
+  Tell: TTell;
+  Peak, Limit: Double;
+  Clips: Int64;
+  Measured: Boolean;
+
+  procedure Note;
+  begin
+    FTop[AIndex] := Peak;
+    FClips[AIndex] := Clips;
+    FLimit := Limit;
+    if IsTooLoud(AIndex) then FSureAgain := True;
+    Measured := True;
+  end;
+
+begin
+  Measured := False;
+  PlanPart(AIndex, P, Part);
+  DropTemp(AIndex);
+  Tell := Default(TTell);
+  Tell.Proc := AProgress;
+  Tell.Span := 1;
+  P[Part.Own] := FT[AIndex];
+  { once it is known that all tracks are made again, only their level is
+    wanted }
+  if (FPass = 1) and FSureAgain then P[Part.Own].Write := False;
+  try
+    try
+      ExecRun(P, 0, Length(P), FOpt, FLower, Part, Tell, Peak, Clips, Limit);
+    finally
+      FT[AIndex].TempMade := P[Part.Own].TempMade;
+    end;
+    if FT[AIndex].Write then
+    begin
+      P[Part.Own].Write := True;
+      FT[AIndex] := P[Part.Own];
+      FT[AIndex].Res.Joined := True;
+      if FLower <> 1.0 then FT[AIndex].Res.LoweredDB := LevelDB(FLower);
+    end;
+    if FPass = 1 then Note;
+    { a file that will be made again is not looked at }
+    if (not FT[AIndex].Write) or ((FPass = 1) and FSureAgain) then Exit;
+    CheckNewFile(FT[AIndex].Temp, FT[AIndex].Res, FT[AIndex].Bytes, FT[AIndex].Hash, Tell);
+    CheckNewTags(FT[AIndex].Temp, FT[AIndex].Tags, FT[AIndex].Res);
+    FChecked[AIndex] := True;
+  except
+    on E: EUneven do
+    begin
+      DropTemp(AIndex);
+      FUneven := True;
+    end;
+    on E: EConvert do Failed(AIndex, E.Status, E.Message);
+    on E: Exception do Failed(AIndex, csWriteFailed, E.Message);
+  end;
+  { It could not be written (a full drive, a folder that cannot be made). When
+    it is made later it has to fit the others, so its level counts for them. }
+  if FBad[AIndex] and FOpt.PreventClipping and (FPass = 1) and not (Measured or FStopped) and
+     (FT[AIndex].Res.Status = csWriteFailed) then
+    try
+      PlanPart(AIndex, P, Part);
+      ExecRun(P, 0, Length(P), FOpt, FLower, Part, Tell, Peak, Clips, Limit);
+      Note;
+    except
+      on E: EConvert do if E.Status = csCancelled then FStopped := True;
+      on E: Exception do ;
+    end;
+end;
+
+function TTracksRun.Next: TRunStep;
+var
+  I: Integer;
+  Top: Double;
+begin
+  if FStopped or FWhole then Exit(rsEnd);
+  if FUneven then Exit(rsWhole);
+  if FPass = 1 then
+  begin
+    FPass := 2;
+    if FSureAgain then
+    begin
+      Top := 0;
+      for I := 0 to High(FT) do
+      begin
+        if FTop[I] > Top then Top := FTop[I];
+        FChecked[I] := False;
+      end;
+      FLower := (FLimit / Top) * LOWER_MARGIN;
+      Exit(rsAgain);
+    end;
+  end;
+  for I := 0 to High(FT) do
+    if FChecked[I] and not FEnded[I] then
+    begin
+      GiveName(FT[I], FOpt.IfExists);
+      FEnded[I] := True;
+      DropTemp(I);
+    end;
+  Result := rsEnd;
+end;
+
+procedure TTracksRun.ConvertWhole(AProgress: TConvertProgress);
+var
+  I: Integer;
+  Tell: TTell;
+begin
+  FWhole := True;
+  for I := 0 to High(FT) do
+  begin
+    DropTemp(I);
+    if FT[I].Write then FT[I].Res := Default(TConvertResult);
+  end;
+  Tell := Default(TTell);
+  Tell.Proc := AProgress;
+  Tell.Span := 1;
+  if not DoRun(FT, 0, Length(FT), FOpt, Tell) then FStopped := True;
+  for I := 0 to High(FT) do FEnded[I] := True;
+end;
+
+function TTracksRun.LoweredTo: Double;
+begin
+  if FLower = 1.0 then Result := 0 else Result := LevelDB(FLower);
+end;
+
+function TTracksRun.ResultOf(AIndex: Integer): TConvertResult;
+begin
+  Result := FT[AIndex].Res;
+  if FEnded[AIndex] then Exit;
+  Result.Status := csCancelled;
+  Result.TargetFile := '';
+end;
+
+function OpenAlbumRun(const ASources, ATargets: array of string; const AOptions: TConvertOptions;
+  AStop: TStopTest): TAlbumRun;
+var
+  Lengths: array of Int64;
+  First, F: TTrackFormat;
+  Res: TConvertResult;
+  Src: TAudioSource;
+  I: Integer;
+begin
+  Result := nil;
+  if (Length(ASources) < 2) or (Length(ATargets) <> Length(ASources)) or (OptionsProblem(AOptions) <> '') or
+     (AOptions.Target = ctDsf) then Exit;
+  Lengths := nil;
+  SetLength(Lengths, Length(ASources));
+  First := Default(TTrackFormat);
+  try
+    for I := 0 to High(ASources) do
+    begin
+      if Assigned(AStop) and AStop() then Exit;
+      Res := Default(TConvertResult);
+      Src := OpenTrack(ASources[I], AOptions, 0, Res, F);
+      try
+        Lengths[I] := FramesOf(Src);
+      finally
+        Src.Free;
+      end;
+      if I = 0 then First := F;
+      if (Lengths[I] <= 0) or (not F.Level) or not SameFormat(First, F) then Exit;
+    end;
+  except
+    { the conversion says what is wrong }
+    Exit;
+  end;
+  Result := TTracksRun.Create(ASources, ATargets, AOptions, Lengths, First.Rate, First.WantRate);
 end;
 
 function ConvertAlbum(const ASources, ATargets: array of string; const AOptions: TConvertOptions;
@@ -1752,27 +2542,7 @@ begin
   ProtectSources(ASources);
   try
     Problem := OptionsProblem(AOptions);
-    for I := 0 to N - 1 do
-    begin
-      T[I].Source := ASources[I];
-      T[I].Target := ATargets[I];
-      T[I].Res := Default(TConvertResult);
-      try
-        if Problem <> '' then raise EConvert.Make(csRefused, Problem);
-        PrepareTarget(T, I, AOptions);
-      except
-        on E: EConvert do
-        begin
-          T[I].Res.Status := E.Status;
-          T[I].Res.Message := E.Message;
-        end;
-        on E: Exception do
-        begin
-          T[I].Res.Status := csWriteFailed;
-          T[I].Res.Message := E.Message;
-        end;
-      end;
-    end;
+    PrepareTracks(T, ASources, ATargets, AOptions, Problem);
 
     Stopped := False;
     I := 0;
@@ -1808,14 +2578,110 @@ begin
     end;
   finally
     { the names this call held }
-    for I := 0 to N - 1 do
-      if T[I].Temp <> '' then
-      begin
-        LetGoName(T[I].Target);
-        LetGoName(T[I].Temp);
-      end;
+    LetGoNames(T);
     UnprotectSources(ASources);
   end;
+end;
+
+function CopyUnchanged(const ASource, ATarget: string; AIfExists: TIfExists; AProgress: TConvertProgress;
+  out AResult: TConvertResult): Boolean;
+const
+  BLOCK = 1024 * 1024;
+var
+  T: TTracks;
+  Tell: TTell;
+  Src, Copy_: TFileStream;
+  Buf: array of Byte;
+  Size, Done: Int64;
+  Got: Integer;
+  Hash, HashBack: QWord;
+  Written: TFileTime;
+
+  procedure Go(AStage: TConvertStage);
+  begin
+    if not Told(Tell, AStage, Done / Max(Size, 1)) then raise EConvert.Make(csCancelled, '');
+  end;
+
+begin
+  T := nil;
+  SetLength(T, 1);
+  T[0].Source := ASource;
+  T[0].Target := ATarget;
+  T[0].Res := Default(TConvertResult);
+  T[0].Res.Unchanged := True;
+  Tell.Proc := AProgress;
+  Tell.Base := 0;
+  Tell.Span := 1;
+  Buf := nil;
+  SetLength(Buf, BLOCK);
+  Src := nil;
+  Copy_ := nil;
+  ProtectSources([ASource]);
+  try
+    try
+      PrepareTarget(T, 0, AIfExists);
+      CheckOpens(ASource);
+      Src := TFileStream.Create(LongPath(ASource), fmOpenRead or fmShareDenyWrite);
+      Size := Src.Size;
+      Done := 0;
+      Hash := FNV_START;
+      Copy_ := CreateTempFile(T[0].Temp, T[0].TempMade);
+      try
+        repeat
+          Got := Src.Read(Buf[0], BLOCK);
+          if Got <= 0 then Break;
+          Hash := HashBytes(Hash, @Buf[0], Got);
+          Copy_.WriteBuffer(Buf[0], Got);
+          Inc(Done, Got);
+          Go(cgConvert);
+        until False;
+        { a copy has the date of its original }
+        Written := Default(TFileTime);
+        if GetFileTime(Src.Handle, nil, nil, @Written) then SetFileTime(Copy_.Handle, nil, nil, @Written);
+      except
+        on E: EConvert do raise;
+        on E: Exception do raise EConvert.Make(csWriteFailed, WriteProblem(T[0].Temp, E.Message));
+      end;
+      if Done <> Size then raise EConvert.Make(csSourceFailed, MSG_COPY_CHECK);
+      FreeAndNil(Copy_);
+      Copy_ := TFileStream.Create(LongPath(T[0].Temp), fmOpenRead or fmShareDenyWrite);
+      Done := 0;
+      HashBack := FNV_START;
+      repeat
+        Got := Copy_.Read(Buf[0], BLOCK);
+        if Got <= 0 then Break;
+        HashBack := HashBytes(HashBack, @Buf[0], Got);
+        Inc(Done, Got);
+        Go(cgCheck);
+      until False;
+      if (Done <> Size) or (HashBack <> Hash) then raise EConvert.Make(csCheckFailed, MSG_COPY_CHECK);
+      FreeAndNil(Copy_);
+      GiveName(T[0], AIfExists);
+    except
+      on E: EConvert do
+      begin
+        T[0].Res.Status := E.Status;
+        T[0].Res.Message := E.Message;
+      end;
+      on E: Exception do
+      begin
+        T[0].Res.Status := csWriteFailed;
+        T[0].Res.Message := E.Message;
+      end;
+    end;
+  finally
+    Copy_.Free;
+    Src.Free;
+    if T[0].Temp <> '' then
+    begin
+      if T[0].TempMade and (T[0].Res.TargetFile = '') then RemoveFile(T[0].Temp);
+      LetGoName(T[0].Target);
+      LetGoName(T[0].Temp);
+    end;
+    UnprotectSources([ASource]);
+  end;
+  AResult := T[0].Res;
+  Result := AResult.Status = csDone;
 end;
 
 function ConvertFile(const ASource, ATarget: string; const AOptions: TConvertOptions;
@@ -1833,10 +2699,17 @@ initialization
   NamesHeld := TStringList.Create;
   NamesHeld.Sorted := True;
   NamesHeld.Duplicates := dupIgnore;
+  Kept := TStringList.Create;
+  { compared by their bytes: the rules of a language cost seconds with
+    thousands of names }
+  Kept.UseLocale := False;
+  Kept.CaseSensitive := True;
+  Kept.Sorted := True;
+  Kept.OwnsObjects := True;
 
 finalization
   FreeAndNil(NamesHeld);
-  Kept := nil;
+  FreeAndNil(Kept);
   DoneCriticalSection(NameLock);
 
 end.

@@ -38,6 +38,8 @@ procedure CloseFileCheckWindow;
 { the window, not shown (screenshot mode): AResults its list of findings,
   else the window while it checks }
 function CreateFileCheckDemo(AOwner: TComponent; AResults: Boolean): TAuForm;
+{ for tests: the check of that window has ended, its list comes }
+procedure FileCheckDemoResults(AForm: TAuForm);
 
 { for tests: the window with these findings, not shown, and its list }
 function CreateFileCheckResults(AOwner: TComponent; const AFindings: array of TFileCheckFinding;
@@ -57,7 +59,7 @@ function FileCheckTotal(AForm: TAuForm): Integer;
 implementation
 
 uses
-  Clipbrd, AuTagLoader;
+  Clipbrd, AuTagLoader, uSettingsManager;
 
 const
   SCAN_W = 600;
@@ -82,6 +84,7 @@ type
     FTimer: TAuTimer;
     FStarted: QWord;
     FOnResults: Boolean;
+    FScanW, FScanH: Integer;            // the window's size while it checked (96 DPI)
     FStopped: Boolean;
     FTotal, FFine: Integer;
     FFound: array of TFileCheckFinding;
@@ -122,6 +125,7 @@ type
     procedure CloseClick(Sender: TObject);
     function ListText: string;
   protected
+    function PlaceToNote: TPoint; override;
     procedure Resize; override;
     procedure DoClose(var CloseAction: TCloseAction); override;
   public
@@ -225,6 +229,11 @@ begin
   Result := F;
 end;
 
+procedure FileCheckDemoResults(AForm: TAuForm);
+begin
+  if AForm is TFileCheckForm then TFileCheckForm(AForm).ShowResults;
+end;
+
 function CreateFileCheckResults(AOwner: TComponent; const AFindings: array of TFileCheckFinding;
   AFine, ATotal: Integer; AStopped: Boolean): TAuForm;
 var
@@ -279,6 +288,7 @@ begin
   HelpKeyword := 'Check files';
   { a fixed size: the check's page has nothing that a larger window would
     show more of, and the list's page is made large enough when it comes }
+  RememberToolWindow(Self, twCheckFiles);
   FSortCol := -1;
 
   { while it checks: a long folder or file name takes a second line; one
@@ -414,6 +424,16 @@ begin
   end;
 end;
 
+{ the place to remember is that of the smaller page the window opens with (the
+  list grows around its middle) }
+function TFileCheckForm.PlaceToNote: TPoint;
+begin
+  Result := inherited PlaceToNote;
+  if not FOnResults then Exit;
+  Inc(Result.X, (Width - MulDiv(FScanW, PixelsPerInch, 96)) div 2);
+  Inc(Result.Y, (Height - MulDiv(FScanH, PixelsPerInch, 96)) div 2);
+end;
+
 procedure TFileCheckForm.Resize;
 begin
   inherited Resize;
@@ -541,6 +561,9 @@ begin
   if Length(FShown) > 0 then FList.SelectOnly(0);
   { a bigger window for the list (within the work area; at 1080p and 150 %
     it fits as it is) }
+  BeginPut;
+  FScanW := MulDiv(Width, 96, PixelsPerInch);
+  FScanH := MulDiv(Height, 96, PixelsPerInch);
   W := S(RES_W);
   H := S(RES_H) + TitleBar.Height;
   if HandleAllocated then
@@ -558,6 +581,7 @@ begin
     SetBounds(Left, Top, Math.Min(W, WA.Right - S(40)), Math.Min(H, WA.Bottom - S(40)));
   end;
   ShowPage(True);
+  EndPut;
   FList.FitColumns;
   ListSel(nil);
   if Visible then

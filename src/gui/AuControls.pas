@@ -472,8 +472,11 @@ type
   { the commands of a text field's right-click menu }
   TAuEditCommand = (ecCut, ecCopy, ecPaste, ecDelete, ecSelectAll);
 
+  TAuEditMenuEvent = procedure(Sender, AMenu: TObject) of object;
+
   TAuEdit = class(TAuControl)
   private
+    FOnMenu: TAuEditMenuEvent;
     FText: UnicodeString;
     FCaret, FAnchor: Integer;
     FScrollX: Single;
@@ -556,6 +559,9 @@ type
     property Placeholder: string read FPlaceholder write FPlaceholder;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
     property OnEnterKey: TNotifyEvent read FOnEnterKey write FOnEnterKey;
+    { the right-click menu is about to open: its owner may add entries. AMenu
+      is the TAuMenu. }
+    property OnMenu: TAuEditMenuEvent read FOnMenu write FOnMenu;
   end;
 
   { TAuMemo - multi-line text (word wrapped); Enter starts a new line. Shares
@@ -566,8 +572,12 @@ type
     Start, Len: Integer;        // 0-based index into FText; Len without the line break
   end;
 
+  { Ctrl and the wheel over a text to read: ADelta 1 = larger, -1 = smaller }
+  TAuZoomEvent = procedure(Sender: TObject; ADelta: Integer) of object;
+
   TAuMemo = class(TAuEdit)
   private
+    FOnZoom: TAuZoomEvent;
     FLines: array of TAuMemoLine;
     FLayoutW: Integer;
     FLayoutValid: Boolean;
@@ -627,8 +637,10 @@ type
     destructor Destroy; override;
     property Text: string read GetMemoText write SetMemoText;
     property ScrollBar: TAuScrollBar read FBar;
-    { the font size (unscaled, default 13) }
+    { the font size (unscaled, default 13); the line at the top stays there }
     property TextSize: Single read FTextSize write SetTextSize;
+    { without it the wheel scrolls, whatever keys are held }
+    property OnZoom: TAuZoomEvent read FOnZoom write FOnZoom;
     { for tests: the width a line may have, and the lines the text was broken into }
     function LineRoom: Integer;
     function LineCount: Integer;
@@ -651,9 +663,12 @@ type
     FA: TAuAnim;
     FSlide, FLeft0, FTop0: Integer;
     procedure Step(Sender: TObject; ADone: Boolean);
+    function GetMoving: Boolean;
   public
     constructor Create(AForm: TCustomForm);
     destructor Destroy; override;
+    { the window is on its way down into its place }
+    property Moving: Boolean read GetMoving;
     { paints the (cloaked) window, shows it and fades it in; ASlidePx: the
       way it moves down into its place (0: none; a maximized window does
       not move); AMs: how long }
@@ -2120,7 +2135,9 @@ begin
   begin
     TW := Math.Min(TextWidth(FCaption, Font), Width);
     G.FillRect(0, Height / 2 + SF(FSize * 0.75), TW, Math.Max(1, SF(1.5)), C);
-  end;
+  end
+  else if FLink and ShowFocus then
+    G.FillRect(0, Height - Math.Max(1, SF(1.5)), Width, Math.Max(1, SF(1.5)), C);
 end;
 
 { ---- TAuButton ---- }
@@ -3084,7 +3101,12 @@ end;
 destructor TAuEdit.Destroy;
 begin
   if FocusedEdit = Self then FocusedEdit := nil;
-  if EditMenuTarget = Self then EditMenuTarget := nil;
+  if EditMenuTarget = Self then
+  begin
+    EditMenuTarget := nil;
+    { still open: its entries may belong to the window that goes too (OnMenu) }
+    if (EditMenu <> nil) and EditMenu.IsOpen then FreeAndNil(EditMenu);
+  end;
   inherited Destroy;
 end;
 
@@ -3190,6 +3212,7 @@ begin
   EditMenu.Add('Delete', @EditMenuHandler.Delete, icTrash, 'Del').Enabled := CanEditCommand(ecDelete);
   EditMenu.AddSeparator;
   EditMenu.Add('Select all', @EditMenuHandler.SelectAll, icNone, 'Ctrl+A').Enabled := CanEditCommand(ecSelectAll);
+  if Assigned(FOnMenu) then FOnMenu(Self, EditMenu);
   EditMenu.Popup(AScreenPt.X, AScreenPt.Y);
 end;
 
@@ -3660,12 +3683,19 @@ begin
 end;
 
 procedure TAuMemo.SetTextSize(V: Single);
+var
+  TopPos: Integer;
 begin
   if V < 6 then V := 6;
   if V = FTextSize then Exit;
+  TopPos := 0;
+  if FLayoutValid and (FScrollY > 0) and (Length(FLines) > 0) then
+    TopPos := FLines[Math.Min(FScrollY div LineH, High(FLines))].Start;
   FTextSize := V;
   FLayoutValid := False;
+  FBar.EndGlide;
   UpdateBar;
+  if TopPos > 0 then SetScrollY(LineOf(TopPos) * LineH);
   Invalidate;
 end;
 
@@ -4254,6 +4284,11 @@ end;
 
 function TAuMemo.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean;
 begin
+  if (ssCtrl in Shift) and Assigned(FOnZoom) then
+  begin
+    if WheelDelta <> 0 then FOnZoom(Self, Sign(WheelDelta));
+    Exit(True);
+  end;
   Result := ContentH > Height;
   if not Result then Exit;
   FBar.WheelBy(-Sign(WheelDelta) * LineH * 3);
@@ -4486,6 +4521,11 @@ begin
   PaintAndUncloak(H);
   AnimSet(FA, 0);
   AnimTo(FA, 1, AMs, nil, @Step);
+end;
+
+function TAuWindowFade.GetMoving: Boolean;
+begin
+  Result := (FSlide <> 0) and (FA.Value < 1);
 end;
 
 procedure TAuWindowFade.Step(Sender: TObject; ADone: Boolean);
@@ -5620,6 +5660,9 @@ var
 begin
   inherited MouseUp(Button, Shift, X, Y);
   if Button <> mbLeft then Exit;
+  { the edge ends where the button or the finger was let go: Windows may have
+    left out the last movement in front of that }
+  if FDrag then MouseMove(Shift + [ssLeft], X, Y);
   From := FTouchFrom;
   FTouchFrom := 0;
   if From = 0 then

@@ -218,6 +218,18 @@ begin
 end;
 
 { the control (or window class) at screen point P }
+{ The control of a window; nil for a window of another program: the LCL finds
+  its controls through a property of the window, and another LCL program has
+  the same property with an address of its own in it }
+function OwnControl(H: HWND): TWinControl;
+var
+  Pid: DWORD;
+begin
+  Pid := 0;
+  GetWindowThreadProcessId(H, @Pid);
+  if Pid = GetCurrentProcessId then Result := FindControl(H) else Result := nil;
+end;
+
 function WhoIsAt(const P: TPoint): string;
 var
   H: HWND;
@@ -225,7 +237,7 @@ var
   Cls: array[0..63] of WideChar;
 begin
   H := WindowFromPoint(P);
-  C := FindControl(H);
+  C := OwnControl(H);
   if C <> nil then Result := C.ClassName
   else
   begin
@@ -267,7 +279,7 @@ function IsOver(V: TWinControl; const P: TPoint): Boolean;
 var
   C: TWinControl;
 begin
-  C := FindControl(WindowFromPoint(P));
+  C := OwnControl(WindowFromPoint(P));
   Result := (C <> nil) and ((C = V) or V.ContainsControl(C));
 end;
 
@@ -1176,8 +1188,19 @@ begin
     EXPECT_SAME);
   P.GlideCheck('playlist: the wheel glides to the same place', APlaylist);
   P.GlideCheck('library tree: the wheel glides to the same place', ATree);
+  { --touch-rounds=<n>: only the splitter and the menu, n times (to look for
+    a fault that comes now and then) }
+  N := StrToIntDef(Application.GetOptionValue('touch-rounds'), 0);
+  for A := 2 to N do
+  begin
+    P.SplitterCheck(ATree.Parent);
+    P.LongMenuCheck(AMain);
+    PlaceOnTop(AMain, 0, 0);
+    P.Pump(400);
+  end;
   P.SplitterCheck(ATree.Parent);
   P.LongMenuCheck(AMain);
+  if N > 0 then Exit;
   { on top again: closing the menu may have handed the foreground to
     another program }
   PlaceOnTop(AMain, 0, 0);
@@ -1283,6 +1306,7 @@ function RunTouchProbe(AMain: TCustomForm; APlaylist, ATree, ATiles: TAuControl;
 var
   P: TProbe;
   Cursor0: TPoint;
+  I: Integer;
 begin
   P := TProbe.Create;
   P.FReport := AReport;
@@ -1297,7 +1321,12 @@ begin
     try
       ProbeAll(P, AMain, APlaylist, ATree, ATiles, AShowTiles, APdf);
     except
-      on E: Exception do P.Check('the probe', False, 'stopped by ' + E.ClassName + ': ' + E.Message);
+      on E: Exception do
+      begin
+        P.Check('the probe', False, 'stopped by ' + E.ClassName + ': ' + E.Message);
+        P.Line('     ' + BackTraceStrFunc(ExceptAddr));
+        for I := 0 to ExceptFrameCount - 1 do P.Line('     ' + BackTraceStrFunc(ExceptFrames[I]));
+      end;
     end;
     P.Line('');
     P.Line('failures: ' + IntToStr(P.Failures));

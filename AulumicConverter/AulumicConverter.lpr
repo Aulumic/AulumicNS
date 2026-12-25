@@ -23,7 +23,7 @@ program AulumicConverter;
     --shot=<file.png>      renders the main window into a picture and exits
     --shot-dpi=<dpi>       with it: every window at this DPI (144 = 150 %, the
                            picture in Aulumic's help), whatever the monitor
-    --shot-format=<0..4>   with it: FLAC, WAV, AIFF, DSF or APE chosen
+    --shot-format=<0..5>   with it: FLAC, WAV, AIFF, DSF, APE or ALAC chosen
     --shot-options         with it: the Options tab
     --shot-select=<row>    with it: that row chosen (the line under the list)
     --shot-about           with it: pictures of the About window (<name>-about.png,
@@ -48,7 +48,7 @@ uses
   AuAnim, AuTheme, AuIcons, AuControls, AuMenus, AuLists, AuForms, AuTitleBar, AuAppIcon,
   AuCrumbBar, AuFolderPicker,
   { the program }
-  uOSUtils, uCrashTracer, ACWriters, ACFlacWriter, ACApeWriter, ACDsd, ACTags, ACStream, ACConvert, ACJobs, ACSettingsPane, ACReport, ACHandOver, ACSourceInfo, ACAlbumRows, AuHelp, ACAppMark, ACAbout, ACMainForm;
+  uOSUtils, uCrashTracer, uAudioUtils, ACWriters, ACFlacWriter, ACApeWriter, ACAlacWriter, ACDsd, ACTags, ACStream, ACConvert, ACJobs, ACExtras, ACRoom, ACExample, ACSettingsPane, ACReport, ACHandOver, ACSourceInfo, ACAlbumRows, ACTaskbar, AuHelp, ACAppMark, ACAbout, ACMainForm;
 
 {$R *.res}
 { the help text, under the name the help viewer looks for }
@@ -211,6 +211,14 @@ begin
     Lines.Free;
   end;
 end;
+
+{ --shot-save: the Save to tab; --shot-options: the Options tab }
+function ShotTab: Integer;
+begin
+  Result := PANE_TAB_FORMAT;
+  if Application.HasOption('shot-save') then Result := PANE_TAB_SAVE;
+  if Application.HasOption('shot-options') then Result := PANE_TAB_OPTIONS;
+end;
 {$ENDIF}
 
 var
@@ -300,7 +308,7 @@ begin
   if Application.HasOption('test-close') then
   begin
     ConverterForm.Show;
-    ConverterForm.Pane.ShowAs(StrToIntDef(Application.GetOptionValue('shot-format'), 0), False,
+    ConverterForm.Pane.ShowAs(StrToIntDef(Application.GetOptionValue('shot-format'), 0), PANE_TAB_FORMAT,
       Application.GetOptionValue('test-close'));
     Application.ProcessMessages;
     ConverterForm.StartJob;
@@ -320,7 +328,7 @@ begin
     { shown first: the controls get their places when the window has its handle }
     ConverterForm.Show;
     ConverterForm.Pane.ShowAs(StrToIntDef(Application.GetOptionValue('shot-format'), 0),
-      Application.HasOption('shot-options'), Application.GetOptionValue('shot-run'));
+      ShotTab, Application.GetOptionValue('shot-run'));
     ConverterForm.UpdateSummary;
     Application.ProcessMessages;
     ConverterForm.WaitForInfo(5000);
@@ -342,6 +350,10 @@ begin
     the program it would be taken apart after the units it uses have closed
     down (their locks are gone by then), and closing could hang. }
   FreeAndNil(ConverterForm);
+  { A drive that never answered still holds the thread that asked it. The
+    process ends here then: that thread must not wake up in memory that was
+    given back. }
+  if ThreadsLeftBehind then TerminateProcess(GetCurrentProcess, ExitCode);
   { what the unit initializations of the engine made }
   FreeOSUtilsSingletons;
 end.

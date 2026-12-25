@@ -5,8 +5,8 @@ unit ACReport;
   Copyright (C) 2026 Andy
   Licensed under the GNU General Public License, version 3 (see LICENSE).
 
-  The report at the end of a job: a line for every file and the summary, in
-  a window that can save them as a text file.
+  The report of a job: the summary, and every file under what became of it,
+  in a window that can save them as a text file.
   =============================================================================}
 
 {$mode objfpc}{$H+}
@@ -171,6 +171,8 @@ begin
     L := TStringList.Create;
     try
       L.Assign(FLines);
+      L.Insert(0, FSummary.Caption);
+      L.Insert(1, '');
       L.WriteBOM := True;
       try
         L.SaveToFile(D.FileName, TEncoding.UTF8);

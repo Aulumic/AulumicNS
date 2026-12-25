@@ -12,8 +12,8 @@ program ACCli;
   to check its results with other programs.
 
     ACCli <source> <target> [options]
-    ACCli --album=<folder> --ext=<.wav|.aiff|.flac|.dsf|.ape> <source> ... [options]
-  Options: --rate=<Hz> --bits=16|24|32 --stereo --exists=leave|replace|number --level=0..8 --apelevel=1000|2000|3000|4000
+    ACCli --album=<folder> --ext=<.wav|.aiff|.flac|.dsf|.ape|.m4a> <source> ... [options]
+  Options: --rate=<Hz> --atmost=<Hz> --bits=16|24|32 --stereo --exists=leave|replace|number --level=0..8 --apelevel=1000|2000|3000|4000
            --dsd=64|128|256|512 --dsdgain=<dB> --notags --clip (clipping is not prevented)
   With --album the sources are converted as an album, each into the folder under its own name.
     ACCli --job=<folder> --ext=<...> [--threads=<n>] <file or folder> ... [options]
@@ -77,6 +77,11 @@ begin
     end;
     V := Copy(P, Pos('=', P) + 1, MaxInt);
     if Pos('--rate=', P) = 1 then Opt.SampleRate := StrToIntDef(V, 0)
+    else if Pos('--atmost=', P) = 1 then
+    begin
+      Opt.SampleRate := StrToIntDef(V, 0);
+      Opt.RateAtMost := True;
+    end
     else if Pos('--bits=', P) = 1 then Opt.Bits := StrToIntDef(V, 0)
     else if Pos('--level=', P) = 1 then Opt.FlacLevel := StrToIntDef(V, 5)
     else if Pos('--apelevel=', P) = 1 then Opt.ApeLevel := StrToIntDef(V, 2000)
@@ -99,6 +104,7 @@ begin
     if SameText(Ext, '.flac') then Opt.Target := ctFlac;
     if SameText(Ext, '.dsf') then Opt.Target := ctDsf;
     if SameText(Ext, '.ape') then Opt.Target := ctApe;
+    if SameText(Ext, '.m4a') then Opt.Target := ctAlac;
     List := TConvertList.Create;
     Lines := TStringList.Create;
     try
@@ -117,6 +123,8 @@ begin
         Job.WaitFor;
         Job.Report(Lines);
         for I := 0 to Lines.Count - 1 do WriteLn(Lines[I]);
+        WriteLn;
+        WriteLn(Job.Summary);
         WriteLn(Format('THREADS %d SECONDS %.1f', [Job.ThreadCount, Job.Seconds]));
         if Job.Counts.Done < Job.Count then ExitCode := 1;
       finally
@@ -150,7 +158,7 @@ begin
   end;
   if (N = 0) or (Ext = '') then
   begin
-    WriteLn('ACCli <source> <target> [options]   or   ACCli --album=<folder> --ext=<.wav|.aiff|.flac|.dsf|.ape> <source> ... [options]');
+    WriteLn('ACCli <source> <target> [options]   or   ACCli --album=<folder> --ext=<.wav|.aiff|.flac|.dsf|.ape|.m4a> <source> ... [options]');
     ExitCode := 2;
   end
   else
@@ -160,6 +168,7 @@ begin
     if SameText(Ext, '.flac') then Opt.Target := ctFlac;
     if SameText(Ext, '.dsf') then Opt.Target := ctDsf;
     if SameText(Ext, '.ape') then Opt.Target := ctApe;
+    if SameText(Ext, '.m4a') then Opt.Target := ctAlac;
     Made := ConvertAlbum(Sources, Targets, Opt, nil, Results);
     for I := 0 to N - 1 do Tell(Results[I]);
     if Made < N then ExitCode := 1;

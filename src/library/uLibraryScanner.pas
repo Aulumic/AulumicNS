@@ -123,8 +123,12 @@ type
     procedure AddTrackLocal(const AFilePath, AFolderDir: string;
       var AMeta: TAudioMetadata; AFileTime: int64; AFileSize: Int64);
     procedure SyncProgress;
+    procedure RunOnTerminate;
   protected
     procedure Execute; override;
+    // OnTerminate is queued: the thread ends without waiting for the main
+    // thread, which may itself be waiting for the thread (StopScan)
+    procedure DoTerminate; override;
 
   public
     FScannedFolderCount : integer;
@@ -305,6 +309,19 @@ end;
 procedure TLibraryScannerThread.Abandon;
 begin
   FOnProgress := nil;
+end;
+
+procedure TLibraryScannerThread.RunOnTerminate;
+begin
+  // nobody listens any more when the scan was stopped in the meantime
+  if Assigned(OnTerminate) then
+    OnTerminate(Self);
+end;
+
+procedure TLibraryScannerThread.DoTerminate;
+begin
+  if Assigned(OnTerminate) then
+    TThread.Queue(Self, @RunOnTerminate);
 end;
 
 destructor TLibraryScannerThread.Destroy;

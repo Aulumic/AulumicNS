@@ -53,8 +53,10 @@ type
     FJobForce      : Boolean;      // Guarded by FLock
     FJobApiKey     : string;       // Guarded by FLock
     FJobAlbums     : TStringArray; // Guarded by FLock
+    FJobMbId       : string;       // Guarded by FLock: the artist's id by a file's tags, '' = none
     FJobLang       : string;       // Guarded by FLock: the second language, '' = none
     FNowLang       : string;       // of the lookup being worked on (worker only)
+    FNowMbId       : string;       // of the lookup being worked on (worker only)
     FNowUnanswered : Boolean;      // a request of this lookup got no answer (worker only)
     FNowGeneration : Integer;      // the lookup being worked on (worker only)
     FNowForce      : Boolean;
@@ -62,6 +64,7 @@ type
     FResults       : TList;        // PLastFmResult items, guarded by FLock
     FActiveRequest : Pointer;      // Running WinHTTP request handle, guarded by FLock
     FSession       : Pointer;      // WinHTTP session, used by the worker only
+    FRetryAfterS   : Integer;      // seconds the last answer asked to wait, 0 = none named (worker only)
     FCallback      : TLastFmBioEvent;
 
     function  IsCancelled(AGeneration: Integer): Boolean;
@@ -81,9 +84,10 @@ type
     destructor Destroy; override;
 
     // UI thread only. AAlbums: some albums of the artist, which tell artists
-    // of one name apart
+    // of one name apart; AMbId: the artist's MusicBrainz id when the tags of
+    // a file name it (ArtistIdOfTags)
     procedure RequestArtist(const AArtistName: string; AForceRefresh: Boolean;
-      const AAlbums: TStringArray = nil);
+      const AAlbums: TStringArray = nil; const AMbId: string = '');
     procedure Cancel;
   end;
 
@@ -159,6 +163,25 @@ function SecurePictureUrl(const AUrl: string): string;
 function HttpUserAgent: string;
 // True for an address of MusicBrainz, which takes one request a second
 function IsMusicBrainzUrl(const AUrl: string): Boolean;
+
+type
+  // When MusicBrainz may be asked again
+  TMusicBrainzPace = record
+    FreeAt: QWord;     // GetTickCount64 from which on a request may go out
+    Refused: Integer;  // how often the request at hand was refused as busy
+  end;
+
+// How long to wait before the next request, in ms; 0 = ask now
+function MusicBrainzWaitMs(const APace: TMusicBrainzPace; ANow: QWord): Int64;
+// True when that wait is short enough to hold a lookup up for it
+function MusicBrainzWaitIsShort(AWaitMs: Int64): Boolean;
+// Notes the answer to a request (its status, and the seconds of its
+// Retry-After line, 0 without one) and says whether the same request is to
+// be sent again once the wait is over. MusicBrainz turns a part of all
+// requests away while its servers are busy, however slowly they come.
+function MusicBrainzAskAgain(var APace: TMusicBrainzPace; ANow: QWord;
+  AStatus, ARetryAfterS: Integer): Boolean;
+
 // The ids kept for an artist in AArtistDir (with trailing delimiter)
 function LoadArtistIds(const AArtistDir: string): TArtistIds;
 procedure SaveArtistIds(const AArtistDir: string; const AIds: TArtistIds);
@@ -208,10 +231,15 @@ var
   // the clock of that memory (a test sets its own)
   EmptyLookupClock: function: QWord = nil;
 
+{$IFDEF DEBUG}
+var
+  ArtistLookupsRunning: LongInt = 0;   // for the closing test's report
+{$ENDIF}
+
 implementation
 
 uses
-  uAppStrings, uAppConsts, uMetaUtils, uOSUtils, uVersionHelper;
+  uAppStrings, uAppConsts, uMetaUtils, uOSUtils, uVersionHelper, AuLog;
 
 var
   // The key for which Last.fm asked for a Pro subscription; used by the
@@ -339,6 +367,7 @@ const
   AL_WINHTTP_FLAG_SECURE              = $00800000;
   AL_INTERNET_SCHEME_HTTPS            = 2;
   AL_WINHTTP_QUERY_STATUS_CODE        = 19;
+  AL_WINHTTP_QUERY_RETRY_AFTER        = 36;
   AL_WINHTTP_QUERY_FLAG_NUMBER        = $20000000;
 
   // Timeouts (ms)
@@ -357,17 +386,18 @@ const
   // MusicBrainz refuses every request of an address that sends more than
   // one a second; a little more room than that
   MUSICBRAINZ_PACE_MS = 1100;
-  // it answers 503 while its servers are busy: tried again once, soon - a
-  // longer wait would hold back the text, which the guessed title finds too
-  MUSICBRAINZ_RETRIES  = 1;
-  MUSICBRAINZ_RETRY_MS = 1500;
+  // the waits before a request it refused as busy is sent again, one per
+  // try: about ten seconds in all, as the text waits for the answer
+  MUSICBRAINZ_RETRY_MS: array[1..5] of Integer = (1100, 1100, 1500, 2500, 3500);
+  // a longer wait that the server asks for is kept, but no lookup waits for it
+  MUSICBRAINZ_LONGEST_WAIT_MS = 5000;
+  MUSICBRAINZ_RETRY_AFTER_MAX_S = 300;
   // a picture is asked for at this width, one of the wikis' standard sizes
   PICTURE_WIDTH = 960;
 
 var
-  // when the last request to MusicBrainz ended (worker only)
-  MusicBrainzAskedAt: QWord = 0;
-  MusicBrainzAsked: Boolean = False;
+  // worker only
+  MusicBrainzPace: TMusicBrainzPace = (FreeAt: 0; Refused: 0);
 
 function HttpUserAgent: string;
 var
@@ -383,6 +413,37 @@ end;
 function IsMusicBrainzUrl(const AUrl: string): Boolean;
 begin
   Result := SameText(Copy(AUrl, 1, Length(MUSICBRAINZ_HOST)), MUSICBRAINZ_HOST);
+end;
+
+function MusicBrainzWaitMs(const APace: TMusicBrainzPace; ANow: QWord): Int64;
+begin
+  if ANow >= APace.FreeAt then Result := 0
+  else Result := Int64(APace.FreeAt - ANow);
+end;
+
+function MusicBrainzWaitIsShort(AWaitMs: Int64): Boolean;
+begin
+  Result := AWaitMs <= MUSICBRAINZ_LONGEST_WAIT_MS;
+end;
+
+function MusicBrainzAskAgain(var APace: TMusicBrainzPace; ANow: QWord;
+  AStatus, ARetryAfterS: Integer): Boolean;
+var
+  Wait, Asked: Integer;
+begin
+  Result := False;
+  Wait := MUSICBRAINZ_PACE_MS;
+  if (AStatus = 503) or (AStatus = 429) then
+  begin
+    Inc(APace.Refused);
+    Result := APace.Refused <= High(MUSICBRAINZ_RETRY_MS);
+    if Result then Wait := MUSICBRAINZ_RETRY_MS[APace.Refused];
+    Asked := ARetryAfterS;
+    if Asked > MUSICBRAINZ_RETRY_AFTER_MAX_S then Asked := MUSICBRAINZ_RETRY_AFTER_MAX_S;
+    if Asked * 1000 > Wait then Wait := Asked * 1000;
+    if not MusicBrainzWaitIsShort(Wait) then Result := False;
+  end;
+  APace.FreeAt := ANow + QWord(Wait);
 end;
 
 function LoadArtistIds(const AArtistDir: string): TArtistIds;
@@ -1219,7 +1280,7 @@ begin
 end;
 
 procedure TLastFmWorker.RequestArtist(const AArtistName: string; AForceRefresh: Boolean;
-  const AAlbums: TStringArray);
+  const AAlbums: TStringArray; const AMbId: string);
 var
   Gen    : Integer;
   ApiKey : string;
@@ -1251,6 +1312,8 @@ begin
     FJobForce      := AForceRefresh;
     FJobApiKey     := ApiKey;
     FJobLang       := Lang;
+    FJobMbId       := AMbId;
+    UniqueString(FJobMbId);
     SetLength(FJobAlbums, Length(AAlbums));
     for I := 0 to High(AAlbums) do
     begin
@@ -1398,6 +1461,7 @@ var
 begin
   Result  := False;
   AStatus := 0;
+  FRetryAfterS := 0;
   if (FSession = nil) or (AUrl = '') or (not Assigned(ADest)) or IsCancelled(AGeneration) then
     Exit;
 
@@ -1463,6 +1527,14 @@ begin
            AL_WINHTTP_QUERY_STATUS_CODE or AL_WINHTTP_QUERY_FLAG_NUMBER,
            nil, @StatusCode, StatusLen, nil) then
         AStatus := Integer(StatusCode);
+
+      // as a number of seconds; a server may also name a date, which is not read
+      StatusCode := 0;
+      StatusLen  := SizeOf(StatusCode);
+      if AL_WinHttpQueryHeaders(HRequest,
+           AL_WINHTTP_QUERY_RETRY_AFTER or AL_WINHTTP_QUERY_FLAG_NUMBER,
+           nil, @StatusCode, StatusLen, nil) and (StatusCode <= DWORD(MaxInt)) then
+        FRetryAfterS := Integer(StatusCode);
 
       Total := 0;
       repeat
@@ -1555,6 +1627,8 @@ begin
         FJobAlbums := nil;
         FNowLang := FJobLang;
         UniqueString(FNowLang);
+        FNowMbId := FJobMbId;
+        UniqueString(FNowMbId);
         FHasJob := False;
       finally
         FLock.Leave;
@@ -1565,7 +1639,9 @@ begin
 
       // One failing lookup must never stop the worker
       try
+        {$IFDEF DEBUG}InterlockedIncrement(ArtistLookupsRunning);{$ENDIF}
         ProcessJob(JArtist, JForce, JApiKey, JAlbums, JGen);
+        {$IFDEF DEBUG}InterlockedDecrement(ArtistLookupsRunning);{$ENDIF}
       except
         // Swallow: the panel keeps its previous content
       end;
@@ -1597,21 +1673,30 @@ function TLastFmWorker.FinderFetch(const AUrl: string): string;
 var
   SS: TStringStream;
   Status, Tries: Integer;
-  Wait: QWord;
-  ToMusicBrainz, Got: Boolean;
+  Wait: Int64;
+  Began: QWord;
+  ToMusicBrainz, Got, Again: Boolean;
 begin
   Result := '';
   Got := False;
-  ToMusicBrainz := IsMusicBrainzUrl(AUrl);
-  Wait := MUSICBRAINZ_PACE_MS;
+  Status := 0;
   Tries := 0;
+  Began := GetTickCount64;
+  ToMusicBrainz := IsMusicBrainzUrl(AUrl);
+  MusicBrainzPace.Refused := 0;
   repeat
+    Again := False;
     if ToMusicBrainz then
-      while MusicBrainzAsked and (GetTickCount64 - MusicBrainzAskedAt < Wait) do
+    begin
+      Wait := MusicBrainzWaitMs(MusicBrainzPace, GetTickCount64);
+      if not MusicBrainzWaitIsShort(Wait) then Break;
+      while Wait > 0 do
       begin
         if IsCancelled(FNowGeneration) then Exit;
         Sleep(50);
+        Wait := MusicBrainzWaitMs(MusicBrainzPace, GetTickCount64);
       end;
+    end;
     if IsCancelled(FNowGeneration) then Exit;
 
     Status := 0;
@@ -1627,19 +1712,17 @@ begin
     finally
       SS.Free;
       if ToMusicBrainz then
-      begin
-        MusicBrainzAskedAt := GetTickCount64;
-        MusicBrainzAsked := True;
-      end;
+        Again := MusicBrainzAskAgain(MusicBrainzPace, GetTickCount64, Status, FRetryAfterS);
     end;
     Inc(Tries);
-    Wait := MUSICBRAINZ_RETRY_MS;
     Got := Got or (Status > 0);
-  until (Result <> '') or (not ToMusicBrainz) or (Status <> 503) or (Tries > MUSICBRAINZ_RETRIES);
+  until not Again;
+  if MusicBrainzPace.Refused > 0 then
+    AddLogMeasure(Format('[Artist Info] MusicBrainz was busy: %d of %d tries refused in %d ms, last answer %d',
+      [MusicBrainzPace.Refused, Tries, Integer(GetTickCount64 - Began), Status]));
   if (Result = '') and RequestWentUnanswered(Got, Status) and (not IsCancelled(FNowGeneration)) then
     FNowUnanswered := True;
 end;
-
 procedure TLastFmWorker.ProcessJob(const AArtistName: string; AForceRefresh: Boolean;
   const AApiKey: string; const AAlbums: TStringArray; AGeneration: Integer);
 var
@@ -1647,7 +1730,7 @@ var
   // and the artist's Wikidata item ('' = not known)
   // and the language of that article ('en', or the PC's)
   // and the item's one-line description ('' = none)
-  FinderName, FinderTitle, FinderItem, FinderLang, FinderDesc: string;
+  FinderName, FinderTitle, FinderItem, FinderMbId, FinderLang, FinderDesc: string;
   FinderAsked: Boolean;
   ArtistDir, JsonFile: string;
   FirstArtist, CleanedArtist, PrimaryArtist, FallbackArtist, ActiveArtist: string;
@@ -1982,10 +2065,26 @@ var
       PutPictureCredit(ArtistDir, AInfo, @NowCancelled);
   end;
 
+  // one of the values of a P434 claim is AMbId
+  function P434Names(ANode: TJSONData; const AMbId: string): Boolean;
+  var
+    K: Integer;
+    V: TJSONData;
+  begin
+    Result := False;
+    for K := 0 to ANode.Count - 1 do
+    begin
+      V := ANode.Items[K].FindPath('mainsnak.datavalue.value');
+      if (V <> nil) and (V.JSONType = jtString) and SameText(V.AsString, AMbId) then
+        Exit(True);
+    end;
+  end;
+
   // Asks Wikidata whether an entry is a music artist, by the
   // presence of a MusicBrainz artist ID (property P434). Language independent:
   // "Biosphere" (the ecological term) has none, Biosphere the musician has one.
   // Returns 1 = music artist, 0 = not a music artist, -1 = unknown (no answer).
+  // Once the artist's id is known, an artist with another id is not the one.
   function WikidataIsMusicArtist(const AItemID: string): Integer;
   var
     I: Integer;
@@ -2018,7 +2117,8 @@ var
             if ClaimsNode.JSONType = jtObject then
               P434Node := ClaimsNode.FindPath('P434');
             if Assigned(P434Node) and (P434Node.JSONType = jtArray) and (P434Node.Count > 0) then
-              Result := 1;
+              if (FinderMbId = '') or P434Names(P434Node, FinderMbId) then
+                Result := 1;
           end;
         end;
       finally
@@ -2055,7 +2155,7 @@ var
     try
       // the English article; without one, the article in the PC's language
       Result := FindArtistArticleEx(ACandidateName, AAlbums, Ids, @FinderFetch,
-        ['enwiki', WikiSiteOfLanguage(FNowLang)], Site, Desc);
+        ['enwiki', WikiSiteOfLanguage(FNowLang)], Site, Desc, FNowMbId);
     except
       Result := '';
     end;
@@ -2067,6 +2167,7 @@ var
     FinderName  := ACandidateName;
     FinderTitle := Result;
     FinderItem  := Ids.Item;
+    FinderMbId  := Ids.MbId;
     FinderDesc  := Desc;
     FinderLang  := LanguageOfWikiSite(Site);
     if FinderLang = '' then
@@ -2298,6 +2399,7 @@ begin
   FinderName          := '';
   FinderTitle         := '';
   FinderItem          := '';
+  FinderMbId          := '';
   FinderLang          := 'en';
   FinderDesc          := '';
   FinderAsked         := False;

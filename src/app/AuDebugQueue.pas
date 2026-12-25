@@ -46,7 +46,7 @@ function QueueStateText(AManager: TPlaybackManager): string;
 implementation
 
 uses
-  uAppConsts;
+  uAppConsts, uSettingsManager;
 
 const
   COL_MARK = 0;
@@ -176,7 +176,7 @@ begin
   FormStyle := fsStayOnTop;
   Constraints.MinWidth := S(320);
   Constraints.MinHeight := S(200);
-  FitToWorkArea;          // a small screen at a large scaling
+  RememberToolWindow(Self, twDebugQueue);
   FManager := AManager;
   FLookup := ALookup;
   FLastRevision := -1;

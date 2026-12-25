@@ -32,12 +32,14 @@ type
   published
     procedure AHighEfficiencyAacFileIsRefusedByName;
     procedure AnApeFileOfAnOlderVersionIsRefusedByName;
+    procedure ADamagedFileIsConvertedAndSaysSo;
+    procedure AFileThatIsCutOffSaysSo;
   end;
 
 implementation
 
 uses
-  base64, AuAudioTypes, uAppStrings;
+  base64, AuAudioTypes, uAppStrings, ACWriters, ACFlacWriter, ACJobs;
 
 {$I ..\..\Tests\ApeFixtures.inc}
 
@@ -232,6 +234,128 @@ begin
   AddMem(MEM + 'old.ape', OldApeFile);
   Refused(MEM + 'old.ape', ctFlac, ERR_DECODE_APE_OLD);
   Refused(MEM + 'old.ape', ctDsf, ERR_DECODE_APE_OLD);
+end;
+
+{ Four seconds of noise and sine as a FLAC or WAV file, in memory }
+function SoundFile(AFlac: Boolean): TBytes;
+const
+  FRAMES = 4 * 44100;
+var
+  M: TMemoryStream;
+  W: TPcmWriter;
+  Buf: array of SmallInt;
+  I: Integer;
+  Seed: Int64;
+begin
+  Buf := nil;
+  SetLength(Buf, FRAMES * 2);
+  Seed := 4711;
+  for I := 0 to High(Buf) do
+  begin
+    Seed := (Seed * 48271) mod 2147483647;
+    Buf[I] := Round(8000 * Sin(I * 0.03)) + Integer(Seed mod 2000) - 1000;
+  end;
+  M := TMemoryStream.Create;
+  try
+    if AFlac then W := TFlacWriter.Create(M, 44100, 2, 16, 5, FRAMES)
+    else W := TWavWriter.Create(M, 44100, 2, 16, 3, FRAMES * 4);
+    try
+      W.Write(@Buf[0], FRAMES * 4);
+      W.Finish;
+    finally
+      W.Free;
+    end;
+    Result := nil;
+    SetLength(Result, M.Size);
+    Move(M.Memory^, Result[0], M.Size);
+  finally
+    M.Free;
+  end;
+end;
+
+{ What the file holds behind the damage is still wanted: it is converted, and
+  nobody is told that all is well }
+procedure TTestRefused.ADamagedFileIsConvertedAndSaysSo;
+var
+  D: TBytes;
+  I: Integer;
+  Opt: TConvertOptions;
+  S: TJobSettings;
+  Job: TConvertJob;
+  F: TJobFile;
+  Lines: TStringList;
+begin
+  AddMem(MEM + 'good.flac', SoundFile(True));
+  D := SoundFile(True);
+  for I := Length(D) div 2 to Length(D) div 2 + 20 do D[I] := D[I] xor $5A;
+  AddMem(MEM + 'bad.flac', D);
+  Opt := DefaultConvertOptions;
+  Opt.Target := ctWav;
+  AssertTrue(FRes.Message, ConvertFile(MEM + 'good.flac', FDir + 'good.wav', Opt, nil, FRes));
+  AssertFalse('a whole file', SourceNotWhole(FRes));
+  AssertTrue(FRes.Message, ConvertFile(MEM + 'bad.flac', FDir + 'bad.wav', Opt, nil, FRes));
+  AssertEquals('damaged parts', 1, FRes.DamagedParts);
+  AssertEquals('its length is kept', 4 * 44100, FRes.Frames);
+  { resampled, it goes through a stream }
+  Opt.SampleRate := 48000;
+  AssertTrue(FRes.Message, ConvertFile(MEM + 'bad.flac', FDir + 'bad48.wav', Opt, nil, FRes));
+  AssertEquals('damaged parts', 1, FRes.DamagedParts);
+  F := Default(TJobFile);
+  F.State := jsDone;
+  F.Res := FRes;
+  AssertEquals('the original is damaged: a part of it is silence in the new file', JobFileNote(F));
+  { a job says it at its end, and first in its report }
+  S := DefaultJobSettings;
+  S.Place := opFolder;
+  S.Folder := FDir;
+  S.Options.Target := ctAiff;
+  Job := TConvertJob.Create([MEM + 'good.flac', MEM + 'bad.flac'], S);
+  Lines := TStringList.Create;
+  try
+    Job.Start;
+    Job.WaitFor;
+    AssertEquals(2, Job.Counts.Done);
+    AssertTrue(Job.Summary, Pos(', 1 made from a damaged original.', Job.Summary) > 0);
+    Job.Report(Lines);
+    AssertEquals('CONVERTED, BUT THE ORIGINAL IS DAMAGED (1)', Lines[0]);
+    AssertEquals(MEM + 'bad.flac', Lines[1]);
+  finally
+    Lines.Free;
+    Job.Free;
+  end;
+end;
+
+procedure TTestRefused.AFileThatIsCutOffSaysSo;
+var
+  D: TBytes;
+  Opt: TConvertOptions;
+  F: TJobFile;
+  I: Integer;
+begin
+  Opt := DefaultConvertOptions;
+  Opt.Target := ctAiff;
+  { a download that broke off: a quarter is missing }
+  for I := 0 to 1 do
+  begin
+    D := SoundFile(I = 0);
+    SetLength(D, Length(D) div 4 * 3);
+    if I = 0 then AddMem(MEM + 'cut.flac', D) else AddMem(MEM + 'cut.wav', D);
+  end;
+  AssertTrue(FRes.Message, ConvertFile(MEM + 'cut.flac', FDir + 'a.aiff', Opt, nil, FRes));
+  AssertEquals('FLAC', 1.0, FRes.MissingSeconds, 0.2);
+  AssertTrue(FRes.Message, ConvertFile(MEM + 'cut.wav', FDir + 'b.aiff', Opt, nil, FRes));
+  AssertEquals('WAV', 1.0, FRes.MissingSeconds, 0.01);
+  AddMem(MEM + 'whole.wav', SoundFile(False));
+  AssertTrue(FRes.Message, ConvertFile(MEM + 'whole.wav', FDir + 'c.aiff', Opt, nil, FRes));
+  AssertFalse('a whole file', SourceNotWhole(FRes));
+  F := Default(TJobFile);
+  F.State := jsDone;
+  F.Res.MissingSeconds := 1.0;
+  AssertEquals('the original is cut off: about 1 second of it is missing', JobFileNote(F));
+  F.Res.MissingSeconds := 12.4;
+  AssertEquals('the original is cut off: about 12 seconds of it is missing', JobFileNote(F));
+  F.Res.MissingSeconds := 125;
+  AssertEquals('the original is cut off: about 2:05 of it is missing', JobFileNote(F));
 end;
 
 initialization

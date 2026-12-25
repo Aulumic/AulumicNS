@@ -126,13 +126,15 @@ type
 
 procedure ShowBooklet(Files: TStrings; Index: Integer = 0; StartPage: Integer = 0);
 function BookletWindow: TCustomForm;
+{ for tests: such a window, not shown and without a booklet }
+function CreateBookletWindow(AOwner: TComponent): TAuForm;
 { frees the viewer (exit) }
 procedure CloseBooklet;
 
 implementation
 
 uses
-  AuTagLoader;
+  AuTagLoader, uSettingsManager;
 
 var
   BookletForm: TAuBookletForm = nil;
@@ -145,6 +147,11 @@ end;
 procedure CloseBooklet;
 begin
   FreeAndNil(BookletForm);
+end;
+
+function CreateBookletWindow(AOwner: TComponent): TAuForm;
+begin
+  Result := TAuBookletForm.CreateBooklet(AOwner);
 end;
 
 procedure ShowBooklet(Files: TStrings; Index: Integer; StartPage: Integer);
@@ -349,7 +356,7 @@ begin
   BorderIcons := [biSystemMenu, biMinimize, biMaximize];
   Constraints.MinWidth := S(560);
   Constraints.MinHeight := S(400);
-  FitToWorkArea;
+  RememberToolWindow(Self, twBooklet);
   FFiles := TStringList.Create;
   FFileMenu := TAuMenu.Create;
   FZoom := 1;

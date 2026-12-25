@@ -30,10 +30,10 @@ uses
   { the engine (with the built-in decoders and resampler) }
   ALAudioTypes, ALAudioOutput, ALWasapiApi, ALOutputWasapi, ALOutputAsio, ALOutputRing, ALMetadata, ALReaders, AuDsdModulator, ALPcmToDsdSource,
   ALReaderFLAC, ALReaderWAV, ALReaderAIFF, ALMp4, ALDecAlac, ALReaderALAC, ALDecApe, ALReaderAPE, ALDecMp3, ALReaderMP3, ALDecAac, ALReaderAAC, ALOgg, ALDecVorbis, ALReaderVorbis, ALOpusRange, ALDecCelt, ALDecSilk, ALDecOpus, ALReaderOpus, ALAsf, ALDecWmaLossless, ALReaderWma, ALCueCodePage, ALCueSheet, ALReaderDSF, ALReaderDFF, ALSourceFactory, ALHeadroom, ALAudioThread, ALAudioEngine,
-  AuAudioTypes, AuDecoder, AuDecFlac, AuDecWav, AuDecDsd, AuResample, uToneControl, AuParamEq, AuDeemphasis, ALDeemphSource, AuEqText, AuWaveform, AuSpectrum, AuFileCheck, uAudioUtils,
+  AuAudioTypes, AuDecoder, AuDecFlac, AuDecWav, AuDecDsd, AuResample, uToneControl, AuParamEq, AuDeemphasis, ALDeemphSource, AuEqText, AuWaveform, AuSpectrum, AuSpectrogram, AuFileCheck, uAudioUtils,
   { the library (stored by uDbStore) }
   uDbStore, uLibraryTypes, uLibraryQuery, uTagParser, uUserStatsManager,
-  uLibraryScanner, uLibraryManager, uLibraryWatcher, AuLogForm, AuDebugQueue, AuPrefs, uSettingsLog, AuPlaylistEditor, AuPlaylistManager, uMetadataCustodian, AuTagLoader, uInspectorSummary, AuPropertiesForm, AuLoudness, uReplayGainScan, uReplayGainThread, AuReplayGainForm, AuFileCheckForm, AuVirtualFolderForm, uArtistFinder, uLastFmScraper, AuCoverViewer, AuArtistInfo, AuPdf, AuBooklet, AuSignalPath, AuDemoLibrary, AuHelp, uVersionHelper, uUpdateCheck, uConverterLink, AuAbout, AuRemoteQr, AuRemoteProto, AuRemoteAccess, AuRemoteLink, AuRemoteLists, AuRemoteServer,
+  uLibraryScanner, uLibraryManager, uLibraryWatcher, AuLogForm, AuDebugQueue, AuPrefs, uSettingsLog, AuPlaylistEditor, AuPlaylistManager, uMetadataCustodian, AuTagLoader, uInspectorSummary, AuPropertiesForm, AuLoudness, uReplayGainScan, uReplayGainThread, AuReplayGainForm, AuFileCheckForm, AuSpectrogramForm, AuVirtualFolderForm, uArtistFinder, uLastFmScraper, AuCoverViewer, AuArtistInfo, AuPdf, AuBooklet, AuSignalPath, AuDemoLibrary, AuHelp, uVersionHelper, uUpdateCheck, uConverterLink, AuAbout, AuRemoteQr, AuRemoteProto, AuRemoteAccess, AuRemoteLink, AuRemoteLists, AuRemoteServer,
   uPlaylistFile, uPlaylistRows, uAutoPlaylist, uPlaylistImport, uPlaylistStore,
   { tags (the AulumicTag units) }
   audiotag, basetag, commonfunctions, id3v1genres, song, registerallreader, file_dsf, file_dff, file_dummy,
@@ -124,6 +124,9 @@ begin
   begin
     SysUtils.DeleteFile(ExtractFilePath(ParamStr(0)) + 'heaptrc.log');
     SetHeapTraceOutput(ExtractFilePath(ParamStr(0)) + 'heaptrc.log');
+    { --test-close: freed memory is not given out again, it stays filled with
+      $F0 - an object used after its end is met every time }
+    if Application.HasOption('test-close') then keepreleased := True;
   end;
   {$endif}
   { AulumicNS.exe --make-icon=<file.ico>: writes the application icon and exits;
@@ -178,7 +181,7 @@ begin
     their own exe): a screenshot run with AulumicNS open would hand over
     and make no pictures - MakeHelpShots would then empty help\shots. }
   if {$IFDEF DEBUG}not (Application.HasOption('shots') or Application.HasOption('ui-bench') or
-    Application.HasOption('touch-probe') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail')) and {$ENDIF} OtherInstanceRunning then
+    Application.HasOption('touch-probe') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or Application.HasOption('test-places') or Application.HasOption('test-close')) and {$ENDIF} OtherInstanceRunning then
   begin
     SetLength(Paths, 0);
     for I := 1 to ParamCount do
@@ -216,7 +219,7 @@ begin
   {$IFDEF DEBUG}
   ErrorBoxesOff := Application.HasOption('shots') or Application.HasOption('ui-bench') or
     Application.HasOption('touch-probe') or Application.HasOption('help-probe') or Application.HasOption('test-repair') or
-    Application.HasOption('test-hang') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or
+    Application.HasOption('test-hang') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or Application.HasOption('test-places') or Application.HasOption('test-close') or
     Application.HasOption('make-demo-library') or Application.HasOption('make-icon') or
     Application.HasOption('icon-preview');
   {$ENDIF}
@@ -251,6 +254,7 @@ begin
   try
     WriteShutDownTrace('Destroying the main window');
     FreeAndNil(MainForm);
+    EndBeforeCleanupIfThreadsLeft;
     FreeAppSingletons;
     WriteShutDownTrace('========== Shutdown Completed Successfully ==========');
   except

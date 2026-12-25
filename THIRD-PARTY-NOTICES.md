@@ -86,6 +86,15 @@ Opus is subject to the royalty-free patent licenses which are specified at:
 - Microsoft Corporation: https://datatracker.ietf.org/ipr/1914/
 - Broadcom Corporation: https://datatracker.ietf.org/ipr/1526/
 
+## Apple Lossless (ALAC)
+
+- What: the encoder of Aulumic Converter follows the format and the starting values of the reference published by Apple (in the source: `AulumicConverter\src\ACAlacWriter.pas`).
+- Copyright (c) 2011 Apple Inc.
+- Licence: Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0).
+- https://github.com/macosforge/alac
+
+Apple, iPhone, iPad and Mac are trademarks of Apple Inc. Aulumic is not connected with Apple.
+
 ## FFmpeg (WMA Lossless)
 
 - What: the decoder of Windows Media Audio Lossless, written in Pascal after the decoder of FFmpeg (libavcodec/wmalosslessdec.c), and the reader of ASF files, the container of .wma files, written after FFmpeg's ASF reader (libavformat/asfdec_f.c) (in the source: `src\audio\ALDecWmaLossless.pas` and `src\audio\ALAsf.pas`).
@@ -107,7 +116,7 @@ Aulumic talks to ASIO drivers through interface declarations written in Pascal (
 
 ## Online services
 
-Artist Info finds artists through MusicBrainz and Wikidata, whose data is in the public domain (CC0 1.0). It shows the introduction of the artist's Wikipedia article (CC BY-SA 4.0; the line under the text names it and links to it) or, with the user's own key, Last.fm's biography, and a picture from Wikimedia Commons with its author and licence named under it. All of this is subject to the terms of these services. The artist's name is sent to them, and for an artist who shares a name, up to three album titles from the library. No API key is built into the program: the Last.fm key is the user's own.
+Artist Info finds artists through MusicBrainz and Wikidata, whose data is in the public domain (CC0 1.0). It shows the introduction of the artist's Wikipedia article (CC BY-SA 4.0; the line under the text names it and links to it) or, with the user's own key, Last.fm's biography, and a picture from Wikimedia Commons with its author and licence named under it. All of this is subject to the terms of these services. The artist's name or MusicBrainz ID is sent to them, and for an artist who shares a name, up to three album titles from the library. No API key is built into the program: the Last.fm key is the user's own.
 
 ## Windows components
 

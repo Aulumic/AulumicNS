@@ -47,6 +47,7 @@ type
     procedure AReadThatSteppedAsideIsDoneAgain;
     procedure OneFileIsReadAtATime;
     procedure AStopAndAPlayAtOnceKeepTheShapes;
+    procedure AReadThatHangsAtTheExitIsLeftBehind;
     procedure AFailedReadIsDoneOnceMore;
     procedure TheCueWindowFreesItsSourceWhenItsMakingFails;
   end;
@@ -60,16 +61,18 @@ type
 implementation
 
 uses
-  TestHelpers, AuAudioTypes, ALCueSheet, AuGfx, AuTheme, AuControls, AuTransport, ALReaders;
+  TestHelpers, AuAudioTypes, ALCueSheet, AuGfx, AuTheme, AuControls, AuTransport, ALReaders, uAudioUtils;
 
 var
   BusyName: string = '';     // the file the made-up tag writer wants
   BusyAsked: Integer = 0;
   BusyFrom: Integer = 0;     // wanted from this question on (0: from the first)
+  BusySleep: Integer = 0;    // a question on another thread takes this long
 
 function MadeUpBusy(const AFile: string): Boolean;
 begin
   Inc(BusyAsked);
+  if (BusySleep > 0) and (GetCurrentThreadId <> MainThreadID) then Sleep(BusySleep);
   Result := (BusyName <> '') and SameText(AFile, BusyName) and (BusyAsked > BusyFrom);
 end;
 
@@ -562,6 +565,31 @@ end;
 
 { Nothing wanted for a moment - the tick between a stop and the play that
   follows - keeps what was read; only after a while it goes }
+{ a drive that does not answer: the service waits its three seconds, then the
+  program is told of the thread, which is freed once it has ended }
+procedure TTestWaveform.AReadThatHangsAtTheExitIsLeftBehind;
+var
+  S: TWaveformService;
+  T0: QWord;
+begin
+  WriteSteps(FDir + 'hang.wav', 10, 2000, 16, 2);
+  WaveformFileBusy := @MadeUpBusy;
+  S := TWaveformService.Create(10);
+  try
+    BusySleep := 4000;
+    S.Want(FDir + 'hang.wav', '');
+    Sleep(100);
+  finally
+    T0 := GetTickCount64;
+    S.Free;
+  end;
+  BusySleep := 0;
+  AssertTrue('Not waited for any longer', GetTickCount64 - T0 < 3700);
+  AssertTrue('The program knows of it', ThreadsLeftBehind);
+  while ThreadsLeftBehind and (GetTickCount64 - T0 < 9000) do Sleep(10);
+  AssertFalse('Freed when it had ended', ThreadsLeftBehind);
+end;
+
 procedure TTestWaveform.AStopAndAPlayAtOnceKeepTheShapes;
 var
   S: TWaveformService;

@@ -32,10 +32,10 @@ Aulumic is one program file, `AulumicNS.exe` (NS stands for Native Sound). It ne
 - For classical music: the movements of a work under a heading of their own, and browsing by composer.
 - Album tiles: the albums of any part of the library as covers, next to the tree.
 - Playlists and auto-playlists with a query builder, a search, M3U import and export, ratings and favourites.
-- A tag editor, a check of the tags for things that don't agree, a check of the files for damage, a cover viewer, a booklet viewer for PDF booklets and artist information.
+- A tag editor, a check of the tags for things that don't agree, a check of the files for damage, a spectrogram of a track, a cover viewer, a booklet viewer for PDF booklets and artist information.
 
 **Converter**
-- Aulumic Converter, a second program in the same download, converts music files into FLAC, WAV, AIFF, DSF or APE (Monkey's Audio). FLAC and APE compress without losing anything: a converted file plays back every sample of the original, bit for bit, at every compression level. It reads everything Aulumic plays: FLAC, WAV, AIFF, Apple Lossless, AAC, MP3, Ogg Vorbis, Opus, Monkey's Audio, WMA Lossless and DSD (DSF and DFF). It can change the sample rate or bit depth, convert PCM to DSD and back, and copies the tags and covers along. Your original files are never touched. It starts from Aulumic's menus, or on its own.
+- Aulumic Converter, a second program in the same download, converts music files into FLAC, APE (Monkey's Audio), ALAC (Apple Lossless), WAV, AIFF or DSF. FLAC, APE and ALAC compress without losing anything: a converted file plays back every sample of the original, bit for bit, at every compression level. It reads everything Aulumic plays: FLAC, WAV, AIFF, Apple Lossless, AAC, MP3, Ogg Vorbis, Opus, Monkey's Audio, WMA Lossless and DSD (DSF and DFF). It can change the sample rate or bit depth, convert PCM to DSD and back, and copies tags, covers and booklets along. Your original files are never touched. It starts from Aulumic's menus, or on its own.
 
 **Look and feel**
 - Three layouts of the main window, and a library that folds into a narrow strip of icons.
@@ -70,7 +70,7 @@ Aulumic does one thing: it plays your own music files, unchanged, on Windows. So
 - **Multichannel output:** no. Lossless, Ogg Vorbis and Opus files with more than two channels play as a stereo mix; an AAC file with more than two channels is not played.
 - **Shared mode and plugins:** Aulumic takes the audio device exclusively, which is what makes bit-perfect playback possible, so other programs are silent on that device while it plays. There are no VST plugins and no room correction.
 - **Convolution (FIR) room correction:** no. The parametric EQ has up to 20 filters a channel; impulse response files are not read.
-- **Converting to MP3, AAC or other lossy formats:** no. Aulumic Converter writes FLAC, WAV, AIFF, DSF and APE.
+- **Converting to MP3, AAC or other lossy formats:** no. Aulumic Converter writes FLAC, APE, ALAC, WAV, AIFF and DSF.
 - **Linux and macOS:** Windows 10 and 11 only. The output and the whole user interface are built on Windows itself.
 
 Wishes are welcome under **Discussions**, faults under **Issues**; the Support section below says what to expect.
@@ -139,7 +139,7 @@ Tests\lib\x86_64-win64\AulumicNSTests.exe --all --format=plain
 | `src\library` | The music library: database, scanner, queries, folder watching |
 | `src\tags` | AulumicTag: reading and writing tags (a fork of OvoTag) |
 | `help` | The help text (Markdown) and its screenshots, built into the program |
-| `AulumicConverter` | Aulumic Converter: its window, the conversion, the FLAC, APE and DSF writers, its tests. It is built from the units in `src` |
+| `AulumicConverter` | Aulumic Converter: its window, the conversion, the FLAC, APE, ALAC and DSF writers, its tests. It is built from the units in `src` |
 | `Tests` | The test program |
 | `Tools` | Development tools: an audio simulator, a library benchmark, check scripts |
 
@@ -161,6 +161,7 @@ Parts by others, and their licences, are listed in [THIRD-PARTY-NOTICES.md](THIR
 - **The MP3 decoder** follows minimp3 by lieff, which is in the public domain (CC0).
 - **The AAC decoder** follows FAAD2, under the GNU General Public License, version 2 or later. Code from FAAD2 is copyright (c) Nero AG, www.nero.com.
 - **The Monkey's Audio decoder** and the converter's APE encoder follow the Monkey's Audio SDK by Matthew T. Ashland (BSD licence).
+- **The converter's Apple Lossless encoder** follows the format and the starting values of the reference published by Apple (Apache License 2.0).
 - **The Vorbis decoder** follows the Vorbis specification, with stb_vorbis by Sean Barrett (public domain) and libvorbis of the Xiph.Org Foundation (BSD licence) as references.
 - **The Opus decoder** follows libopus (BSD licence, Xiph.Org and others) and RFC 6716.
 - **The WMA Lossless decoder** and the reader of .wma files follow FFmpeg (GNU Lesser General Public License, version 2.1 or later; used under the GPL, version 3).

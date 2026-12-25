@@ -47,7 +47,7 @@ interface
 
 uses
   Windows, Classes, SysUtils, Types, Math, Controls, Forms, ExtCtrls, LCLType, AuGfx, AuAnim, AuTheme, AuIcons, AuControls,
-  AuLists, AuForms;
+  AuLists, AuForms, uAppConsts;
 
 type
   TMdKind = (mkH1, mkH2, mkH3, mkPara, mkBullet1, mkBullet2, mkNumber, mkQuote, mkRule, mkTable, mkImage);
@@ -242,11 +242,15 @@ var
   { the title of the help window; a second program that is built with this
     unit sets its own }
   HelpWindowTitle: string = 'Aulumic - Help';
+  { where the size and the place of the help window are kept (nil: they are
+    not), and the size of its text, READ_TEXT_MIN .. READ_TEXT_MAX: the program
+    that shows it stores both }
+  HelpMemory: PAuWindowMemory = nil;
+  HelpTextSize: Integer = READ_TEXT_SIZE;
 
 implementation
 
 const
-  HELP_TEXT_SIZE = 14;      // the standard size of the help text
   { a double click on a group's row is two clicks and then "activate": the
     activate that follows a click this soon is not a third one }
   GROUP_CLICK_MS = 600;
@@ -634,7 +638,7 @@ begin
   FWantKeys := True;
   TabStop := True;
   FocusEdge := True;
-  FSize := HELP_TEXT_SIZE;
+  FSize := EnsureRange(HelpTextSize, READ_TEXT_MIN, READ_TEXT_MAX);
   FHighlight := -1;
   FScroll := TAuScrollBar.Create(Self);
   FScroll.Parent := Self;
@@ -1363,8 +1367,9 @@ end;
 { Delta 0: the standard size }
 procedure TMdView.Zoom(Delta: Single);
 begin
-  if Delta = 0 then FSize := HELP_TEXT_SIZE
-  else FSize := EnsureRange(FSize + Delta, 10, 26);
+  if Delta = 0 then FSize := READ_TEXT_SIZE
+  else FSize := EnsureRange(FSize + Delta, READ_TEXT_MIN, READ_TEXT_MAX);
+  HelpTextSize := Round(FSize);
   Layout;
   Invalidate;
 end;
@@ -2210,6 +2215,9 @@ end;
 procedure TMdPicture.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 begin
   inherited MouseUp(Button, Shift, X, Y);
+  { the edge ends where the button was let go: the last movement in front of
+    that may be missing }
+  if FDragging and (Button = mbLeft) then MouseMove(Shift + [ssLeft], X, Y);
   if FDragging and FDragWide and (not FDragMoved) and (Button = mbLeft) then
   begin
     { a tap above the edge: the click it would have been }
@@ -2247,7 +2255,7 @@ begin
   Position := poMainFormCenter;
   Constraints.MinWidth := S(760);
   Constraints.MinHeight := S(480);
-  FitToWorkArea;          // a small screen at a large scaling
+  RememberIn(HelpMemory, [akSize, akPlace]);
   OnKeyDown := @HelpKey;
   OnClose := @HelpClose;
 
@@ -3252,7 +3260,9 @@ var
       mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0);
       Wait(25);
     end;
-    { held still for a moment: nothing may go on by itself }
+    { held still for a moment: nothing may go on by itself (once the last
+      movement is carried out: one pixel of the thumb is a screen of text) }
+    Wait(200);
     Prev := FView.ScrollOffset;
     Wait(600);
     Check(AName + ': the panel keeps its height while the thumb is held', Changes0 = 0,

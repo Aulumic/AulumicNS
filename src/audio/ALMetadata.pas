@@ -28,6 +28,12 @@ type
     // The recording was made with pre-emphasis: a tag of the file says so
     // (IsPreEmphasisTag), or the FLAGS line of its track in a cue sheet
     PreEmphasis : boolean;
+    // What MusicBrainz Picard writes to say which artists these are, several
+    // joined by ';': the ids of the artist and of the album artist, and the
+    // names the artist's ids belong to. Empty for a track of a cue sheet.
+    MbArtistIds      : string;
+    MbAlbumArtistIds : string;
+    MbArtistNames    : string;
     Comment     : string;
     TrackNumber : integer;
     DiscNumber  : integer;
@@ -91,6 +97,14 @@ function TryReadTrackMetadata(const FileName: string; out AMeta: TAudioMetadata)
 // HasCover is always False here. For the play thread, which reads the
 // ReplayGain values and the album of a track before it plays.
 function ReadTrackTextTags(const FileName: string): TAudioMetadata;
+
+type
+  TMbTagKind = (mtNone, mtArtistIds, mtAlbumArtistIds, mtArtistNames);
+
+// The field of MusicBrainz Picard a tag name stands for; each tag format
+// writes the name its own way (MUSICBRAINZ_ARTISTID, MusicBrainz Artist Id,
+// MusicBrainz/Artist Id)
+function MbTagKindOf(const AName: string): TMbTagKind;
 
 // The tag that marks a recording made with pre-emphasis: PRE_EMPHASIS or
 // PRE-EMPHASIS, in any case
@@ -451,6 +465,21 @@ begin
   Result := ReadMetadataInternal(FileName, False, False, False, True, True);
 end;
 
+function MbTagKindOf(const AName: string): TMbTagKind;
+var
+  N: string;
+  I: Integer;
+begin
+  Result := mtNone;
+  if (Length(AName) < 7) or (Length(AName) > 60) then Exit;
+  N := '';
+  for I := 1 to Length(AName) do
+    if UpCase(AName[I]) in ['A'..'Z'] then N := N + UpCase(AName[I]);
+  if N = 'MUSICBRAINZARTISTID' then Result := mtArtistIds
+  else if N = 'MUSICBRAINZALBUMARTISTID' then Result := mtAlbumArtistIds
+  else if (N = 'ARTISTS') or (N = 'WMARTISTS') then Result := mtArtistNames;
+end;
+
 function IsPreEmphasisTag(const AName: string): Boolean;
 var
   N: string;
@@ -535,6 +564,10 @@ begin
   // ReplayGain values are those the sheet gives for the track and the album
   AMeta.Work := '';
   AMeta.AllTags := Tr.ReplayGain + Sheet.ReplayGain;
+  // the names come from the sheet, so the ids of the file may be another's
+  AMeta.MbArtistIds := '';
+  AMeta.MbAlbumArtistIds := '';
+  AMeta.MbArtistNames := '';
   // pre-emphasis: a sheet that marks tracks itself (a FLAGS line with PRE)
   // decides alone; a sheet that marks none leaves it to a tag that marks the
   // whole file
@@ -603,6 +636,17 @@ var
     begin
       Result := True;
       AYes := PreEmphasisTagSaysYes(AFrame.AsString);
+    end;
+  end;
+
+  { the ids and names of MusicBrainz Picard: fields of their own, or TXXX
+    frames with that description }
+  procedure TakeMbField(const AName, AValue: string);
+  begin
+    case MbTagKindOf(AName) of
+      mtArtistIds: AppendTag(Result.MbArtistIds, SanitizeAndCompactTag(AValue, 1024), 1024);
+      mtAlbumArtistIds: AppendTag(Result.MbAlbumArtistIds, SanitizeAndCompactTag(AValue, 1024), 1024);
+      mtArtistNames: AppendTag(Result.MbArtistNames, SanitizeAndCompactTag(AValue, 1024), 1024);
     end;
   end;
 
@@ -780,6 +824,13 @@ begin
           if (Result.Work = '') and ((UpperID = 'TXXX') or (UpperID = 'TXX')) and (Frame is TID3Frame) and
              TID3Frame(Frame).SplitTextPair(PairDesc, PairValue) and SameText(Trim(PairDesc), TAG_WORK) then
             Result.Work := SanitizeAndCompactTag(PairValue, 512);
+
+          if ((UpperID = 'TXXX') or (UpperID = 'TXX')) and (Frame is TID3Frame) then
+          begin
+            if TID3Frame(Frame).SplitTextPair(PairDesc, PairValue) then TakeMbField(PairDesc, PairValue);
+          end
+          else
+            TakeMbField(UpperID, CleanStr);
 
           // Pre-emphasis: a field of that name, or a TXXX frame with that
           // description (the first one counts)

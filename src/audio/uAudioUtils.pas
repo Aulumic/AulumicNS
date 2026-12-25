@@ -145,6 +145,15 @@ function DsdRateName(ADsdRate: Integer): string;
   SetThreadDescription, Windows 10 1607 and later; nothing on older ones) }
 procedure NameThisThread(const AName: string);
 
+{ Main thread, at exit. A thread that was told to stop and is still inside a
+  read of a drive that does not answer is handed over here: it is freed once it
+  has ended. While one is left, the process has to end before the heap and the
+  objects the thread uses are taken away (uAppLifetime.EndProcessIfThreadsLeft):
+  a thread that wakes up behind them meets an access violation, and the
+  process may then never end. }
+procedure LeaveThreadBehind(AThread: TThread);
+function ThreadsLeftBehind: Boolean;
+
 // Check for flac file
 function IsFlacFile(const FileName: string): boolean; inline;
 
@@ -289,6 +298,35 @@ end;
 function DsdRateName(ADsdRate: Integer): string;
 begin
   Result := 'DSD' + IntToStr(DsdMultiple(ADsdRate));
+end;
+
+var
+  GLeftBehind: array of TThread;
+
+procedure LeaveThreadBehind(AThread: TThread);
+begin
+  if AThread = nil then Exit;
+  AThread.FreeOnTerminate := False;
+  AThread.Terminate;
+  SetLength(GLeftBehind, Length(GLeftBehind) + 1);
+  GLeftBehind[High(GLeftBehind)] := AThread;
+end;
+
+function ThreadsLeftBehind: Boolean;
+var
+  I, N: Integer;
+begin
+  N := 0;
+  for I := 0 to High(GLeftBehind) do
+    { the handle is signalled when the thread is really gone }
+    if WaitForSingleObject(GLeftBehind[I].Handle, 0) = WAIT_OBJECT_0 then GLeftBehind[I].Free
+    else
+    begin
+      GLeftBehind[N] := GLeftBehind[I];
+      Inc(N);
+    end;
+  SetLength(GLeftBehind, N);
+  Result := N > 0;
 end;
 
 type

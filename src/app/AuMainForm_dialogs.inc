@@ -304,6 +304,43 @@ begin
   end;
 end;
 
+{ ---- Spectrogram ---- }
+
+{ one track in the Spectrogram window; a file the tag writer wants is let go }
+procedure TMainForm.OpenSpectrogram(const APath, ATrackTitle: string);
+begin
+  SpectrogramFileBusy := @WaveFileBusy;
+  ShowSpectrogram(Self, APath, SpectrogramTitle(APath, ATrackTitle));
+end;
+
+{ the tree's menu: the track it was opened on }
+procedure TMainForm.MnLibSpectrogram(Sender: TObject);
+var
+  SL: TStringList;
+  T: TTrackInfo;
+begin
+  if FLibrary = nil then Exit;
+  SL := TStringList.Create;
+  try
+    LibraryPaths(FLib.ActionNodes, SL);
+    if SL.Count <> 1 then Exit;
+    { (not in the library: T is empty) }
+    FLibrary.TryGetTrack(SL[0], T);
+    OpenSpectrogram(SL[0], T.Title);
+  finally
+    SL.Free;
+  end;
+end;
+
+{ the playlist's menu: the selected track }
+procedure TMainForm.MnPlSpectrogram(Sender: TObject);
+var
+  Sel: TIntArray;
+begin
+  Sel := FPl.SelectedEntries;
+  if Length(Sel) = 1 then OpenSpectrogram(FPl.Entry(Sel[0]).FilePath, FPl.Entry(Sel[0]).Title);
+end;
+
 { the converter with these files in its list (none: with an empty list) }
 procedure TMainForm.ConvertPaths(APaths: TStrings);
 var

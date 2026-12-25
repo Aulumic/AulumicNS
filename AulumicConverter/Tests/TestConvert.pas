@@ -72,6 +72,8 @@ type
     procedure TheRateOfAnAiffHeader;
     procedure ATrackOfACueSheetIsItsPartOfTheFile;
     procedure AVorbisFileBecomesALosslessFileOfItsSamples;
+    procedure ALossyFileBecomes16BitUnless24IsChosen;
+    procedure ALimitLowersTheRateOnly;
     procedure AnOpusFileBecomesALosslessFileOfItsSamples;
     procedure AWmaLosslessFileBecomesAFileOfItsSamples;
   end;
@@ -438,7 +440,7 @@ end;
   block's }
 procedure TTestConvert.TheHighestRatesInEveryFormat;
 const
-  TARGETS: array[0..3] of TConvertTarget = (ctWav, ctAiff, ctFlac, ctApe);
+  TARGETS: array[0..4] of TConvertTarget = (ctWav, ctAiff, ctFlac, ctApe, ctAlac);
   RATES: array[0..1] of Integer = (705600, 768000);
 var
   T, K, R, C, B, Want: Integer;
@@ -805,6 +807,7 @@ begin
   AssertEquals(VORBIS_A_FRAMES * 6, Length(A));
   AssertEquals(24, Bits);
 
+  FOpt.Bits := 24;
   FOpt.Target := ctWav;
   AssertTrue(FRes.Message, Convert('in.ogg', 'out.wav'));
   B := Decode('out.wav', Rate, Channels, Bits);
@@ -819,6 +822,71 @@ begin
   AssertEquals(24, Bits);
   AssertSame('FLAC', A, B);
   AssertEquals('Nothing else is left', 0, Leftovers);
+end;
+
+{ A lossy file has no bit depth. "Same as the original" makes 16 bit of it, in
+  every format, and what the list says of it is what comes out }
+procedure TTestConvert.ALossyFileBecomes16BitUnless24IsChosen;
+const
+  TARGETS: array[0..4] of TConvertTarget = (ctFlac, ctWav, ctAiff, ctApe, ctAlac);
+var
+  S: RawByteString;
+  F: TFileStream;
+  T, B, Rate, Channels, Bits: Integer;
+  Name: string;
+  Facts: TStreamFacts;
+begin
+  S := DecodeStringBase64(OPUS_A_B64);
+  F := TFileStream.Create(FDir + 'in.opus', fmCreate);
+  try
+    F.WriteBuffer(S[1], Length(S));
+  finally
+    F.Free;
+  end;
+  Facts := ReadStreamFacts(FDir + 'in.opus');
+  AssertTrue('known as lossy', Facts.Lossy);
+  AssertEquals('its decoder hands out more', 24, Facts.Bits);
+  for T := 0 to High(TARGETS) do
+    for B := 0 to 1 do
+    begin
+      FOpt.Target := TARGETS[T];
+      FOpt.Bits := B * 24;
+      Name := Format('out%d%d', [T, B]) + TargetExtension(TARGETS[T]);
+      AssertTrue(FRes.Message, Convert('in.opus', Name));
+      Decode(Name, Rate, Channels, Bits);
+      AssertEquals(Name, 16 + B * 8, Bits);
+      AssertEquals('the list says so', Bits, NewFormatOf(Facts, FOpt).Bits);
+      AssertEquals(Rate, NewFormatOf(Facts, FOpt).Rate);
+    end;
+end;
+
+procedure TTestConvert.ALimitLowersTheRateOnly;
+
+  procedure Is_(ARate, ALimit, AWant: Integer);
+  begin
+    AssertEquals(Format('%d under %d', [ARate, ALimit]), AWant, RateUnderLimit(ARate, ALimit));
+  end;
+
+begin
+  { not above it: as it is }
+  Is_(44100, 48000, 44100);
+  Is_(48000, 48000, 48000);
+  Is_(32000, 96000, 32000);
+  Is_(8000, 48000, 8000);
+  { above it: the highest even part }
+  Is_(96000, 48000, 48000);
+  Is_(88200, 48000, 44100);
+  Is_(176400, 48000, 44100);
+  Is_(192000, 96000, 96000);
+  Is_(176400, 96000, 88200);
+  Is_(352800, 96000, 88200);
+  Is_(705600, 192000, 176400);
+  Is_(768000, 192000, 192000);
+  { never below 44.1 kHz for it: then the limit itself }
+  Is_(64000, 48000, 48000);
+  Is_(48000, 44100, 44100);
+  Is_(0, 48000, 0);
+  Is_(96000, 0, 96000);
 end;
 
 procedure TTestConvert.AnOpusFileBecomesALosslessFileOfItsSamples;
@@ -839,6 +907,7 @@ begin
   AssertEquals('0.3 s at 48 kHz', 14400 * 6, Length(A));
   AssertEquals(24, Bits);
 
+  FOpt.Bits := 24;
   FOpt.Target := ctWav;
   AssertTrue(FRes.Message, Convert('in.opus', 'out.wav'));
   B := Decode('out.wav', Rate, Channels, Bits);

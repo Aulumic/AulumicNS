@@ -162,6 +162,9 @@ begin
   { the colour profile and the font, when they are not the first }
   AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=1 --profile=4 --ui-font=3',
     ConverterCommandLine('', Ord(tmDark), 1, -1, 4, 3));
+  { rounded panes are the usual ones: only their absence is said }
+  AssertEquals('"C:\Program Files\Aulumic\AulumicConverter.exe" --theme=0 --accent=1 --panes=0',
+    ConverterCommandLine('', Ord(tmDark), 1, -1, 0, 0, False));
 end;
 
 procedure TTestConverterLink.StartingWithoutTheConverterSaysWhy;

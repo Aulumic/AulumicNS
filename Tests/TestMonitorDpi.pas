@@ -22,7 +22,7 @@ interface
 uses
   Windows, Classes, SysUtils, Types, IniFiles, Forms, Controls, fpcunit, testregistry,
   AuTheme, AuControls, AuForms, AuToneForm, LMessages,
-  uSettingsManager, TestHelpers;
+  uSettingsManager, AuPrefs, TestHelpers;
 
 type
   TTestMonitorDpi = class(TTestCase)
@@ -59,6 +59,7 @@ type
     procedure AWindowFollowsAScreenThatChangesWhileItIsOpen;
     procedure AWindowShownAgainFitsTheScreenOfNow;
     procedure TheEqWindowFollowsAnotherScaling;
+    procedure PreferencesFitsFullHdAt150WithoutScrolling;
   end;
 
 implementation
@@ -242,12 +243,9 @@ begin
   AssertEquals(1368, W);
   AssertEquals(912, H);
   AssertEquals(2.0, K, 0.001);
-  ToolWindowSizeFor(W, H, K, 0, 0, 900, 780, TW, TH);
+  ToolWindowSizeFor(W, H, K, 900, 780, TW, TH);
   AssertTrue('no wider than the tablet shows: ' + IntToStr(TW), TW <= 684);
   AssertTrue('no higher: ' + IntToStr(TH), TH <= 456);
-  ToolWindowSizeFor(W, H, K, 1600, 1200, 900, 780, TW, TH);
-  AssertTrue('a remembered size too: ' + IntToStr(TW), TW <= 684);
-  AssertTrue(TH <= 456);
 end;
 
 procedure TTestMonitorDpi.WithOneScalingTheLimitIsTheMainWindowsScreen;
@@ -266,11 +264,11 @@ begin
   AssertEquals(3840, W);
   AssertEquals(2088, H);
   AssertEquals(1.5, K, 0.001);
-  ToolWindowSizeFor(W, H, K, 0, 0, 900, 780, TW, TH);
+  ToolWindowSizeFor(W, H, K, 900, 780, TW, TH);
   AssertEquals(900, TW);
   AssertEquals(780, TH);
   { 1920 x 1040 at 150 %: 92 % of 1280 x 693, less the title bar }
-  ToolWindowSizeFor(1920, 1040, 1.5, 0, 0, 1400, 940, TW, TH);
+  ToolWindowSizeFor(1920, 1040, 1.5, 1400, 940, TW, TH);
   AssertEquals(1178, TW);
   AssertEquals(598, TH);
 end;
@@ -593,6 +591,40 @@ end;
 { the EQ window open low on a large screen, then the screen becomes 1920 x 1080
   at 175 %, as Windows tells it: the new scaling with the rectangle it
   suggests, then the new resolution; and back }
+{ 1920 x 1080 at 150 % less the taskbar of Windows (48 lines at 100 %): every
+  page and every tab in one piece }
+procedure TTestMonitorDpi.PreferencesFitsFullHdAt150WithoutScrolling;
+var
+  F: TAuForm;
+  SL: TStringList;
+  Fit: string;
+begin
+  ForcedDpi := 144;
+  CurDpi := 144;
+  ForcedWorkW := 1920;
+  ForcedWorkH := 1080 - 72;
+  SL := TStringList.Create;
+  F := nil;
+  try
+    F := CreatePrefsForm(nil, SL, 0);
+    F.Position := poDesigned;
+    F.SetBounds(-4000, 0, F.Width, F.Height);
+    F.Show;
+    Application.ProcessMessages;
+    AssertTrue(Format('As high as the screen at most: %d', [F.ClientHeight]), F.ClientHeight <= ForcedWorkH);
+    AssertTrue('The window itself does not scroll', F.BodyScroll = nil);
+    Fit := PrefsPageFit(F);
+    AssertTrue('Something was measured', Pos('Shortcuts', Fit) > 0);
+    AssertEquals(Fit, 0, Pos('SCROLLS', Fit));
+  finally
+    F.Free;
+    SL.Free;
+    ForcedDpi := 0;
+    ForcedWorkW := 0;
+    ForcedWorkH := 0;
+  end;
+end;
+
 procedure TTestMonitorDpi.TheEqWindowFollowsAnotherScaling;
 const
   NEW_DPI = 168;

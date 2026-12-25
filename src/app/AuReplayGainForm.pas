@@ -34,8 +34,14 @@ function ReplayGainScanSelection(AManager: TLibraryManager; ATracks: TTrackList)
 procedure ShowReplayGainWindow;
 { at exit: the scan stops, the window goes }
 procedure CloseReplayGainWindow;
+{$IFDEF DEBUG}
+{ --test-close: the whole library, nothing asked }
+procedure ReplayGainScanUnasked(AManager: TLibraryManager);
+{$ENDIF}
 { the window, not shown (screenshot mode): AResults shows the results page }
 function CreateReplayGainDemo(AOwner: TComponent; AResults: Boolean): TAuForm;
+{ for tests: the scan of that window has ended, its table comes }
+procedure ReplayGainDemoResults(AForm: TAuForm);
 
 implementation
 
@@ -55,6 +61,7 @@ type
     FCommitting, FStopPending: Boolean;
     FCrashMessage: string;
     FOnResults: Boolean;
+    FScanW, FScanH: Integer;        // the window's size while it scanned (96 DPI)
     { scan page }
     FInfo, FAlbum, FTrack, FStats: TAuLabel;
     FBarAlbum, FBarTrack: TAuProgress;
@@ -85,6 +92,8 @@ type
     procedure CancelClick(Sender: TObject);
     procedure FormCloseQuery(Sender: TObject; var CanClose: Boolean);
   protected
+    function NotesSize: Boolean; override;
+    function PlaceToNote: TPoint; override;
     procedure Resize; override;
     procedure DoClose(var CloseAction: TCloseAction); override;
   public
@@ -176,6 +185,17 @@ begin
   GRgForm.Show;
 end;
 
+{$IFDEF DEBUG}
+procedure ReplayGainScanUnasked(AManager: TLibraryManager);
+var
+  Groups: TRGAlbumGroups;
+  Missing: Integer;
+begin
+  Groups := LibraryAlbumGroups(AManager, Missing);
+  StartScan(AManager, Groups, True);
+end;
+{$ENDIF}
+
 function ReplayGainScanLibrary(AManager: TLibraryManager): Boolean;
 var
   Groups: TRGAlbumGroups;
@@ -260,6 +280,11 @@ begin
   FreeAndNil(GRgForm);
 end;
 
+procedure ReplayGainDemoResults(AForm: TAuForm);
+begin
+  if AForm is TReplayGainForm then TReplayGainForm(AForm).ShowResults;
+end;
+
 function CreateReplayGainDemo(AOwner: TComponent; AResults: Boolean): TAuForm;
 const
   Albums: array[0..1] of string = ('Silence, Noise and Calm', 'Northern Lights');
@@ -314,6 +339,7 @@ begin
   BorderIcons := [biSystemMenu, biMinimize];
   Constraints.MinWidth := S(SCAN_W);
   Constraints.MinHeight := S(SCAN_H) + TitleBar.Height;
+  RememberToolWindow(Self, twReplayGain);
   FLibrary := ALibrary;
   FResults := TList.Create;
   OnCloseQuery := @FormCloseQuery;
@@ -443,6 +469,21 @@ begin
   end;
 end;
 
+{ the size to remember is that of the table, the place that of the smaller page
+  the window opens with (the table grows around its middle) }
+function TReplayGainForm.NotesSize: Boolean;
+begin
+  Result := FOnResults;
+end;
+
+function TReplayGainForm.PlaceToNote: TPoint;
+begin
+  Result := inherited PlaceToNote;
+  if not FOnResults then Exit;
+  Inc(Result.X, (Width - MulDiv(FScanW, PixelsPerInch, 96)) div 2);
+  Inc(Result.Y, (Height - MulDiv(FScanH, PixelsPerInch, 96)) div 2);
+end;
+
 procedure TReplayGainForm.Resize;
 begin
   inherited Resize;
@@ -516,7 +557,7 @@ begin
   end
   else
     CommitHealed(T.HealedFiles);
-  { freed later: OnTerminate runs inside the thread's own Synchronize }
+  { freed later: OnTerminate runs inside a method of the thread }
   FFinished := T;
   FThread := nil;
   if Crashed then Application.QueueAsyncCall(@ShowCrashAsync, 0)
@@ -542,6 +583,7 @@ var
   R: PRGScanResult;
   WA: TRect;
   W, H: Integer;
+  Kept: TAuWindowMemory;
 begin
   Ready := 0;
   Offline := 0;
@@ -573,18 +615,29 @@ begin
   FHead.Caption := Format('Results - %d of %d tracks measured', [Ready, FResults.Count]);
   FBtnSave.Enabled := Ready > 0;
   FGrid.RowCount := FResults.Count;
-  { a bigger window for the table (within the work area) }
-  W := S(RES_W);
-  H := S(RES_H) + TitleBar.Height;
-  WA := WorkAreaOf(Screen.MonitorFromWindow(Handle));
-  W := Math.Min(W, WA.Right - WA.Left - S(40));
-  H := Math.Min(H, WA.Bottom - WA.Top - S(56));      // (Windows adds a caption and a frame)
-  SetBounds(Left + (Width - W) div 2, Top + (Height - H) div 2, W, H);
-  if Top < WA.Top then Top := WA.Top;
-  if Left < WA.Left then Left := WA.Left;
+  { a bigger window for the table: the size it had the last time, else the
+    standard one within the work area; around the same middle }
+  BeginPut;
+  W := Width;
+  H := Height;
+  FScanW := MulDiv(W, 96, PixelsPerInch);
+  FScanH := MulDiv(H, 96, PixelsPerInch);
+  Kept := AppSettings.Data.ToolWindows[twReplayGain];
+  if (Kept.W > 0) and (Kept.H > 0) and RememberedSizeFits(Kept.W, Kept.H) then SetRememberedSize(Kept.W, Kept.H)
+  else
+  begin
+    WA := WorkAreaOf(Screen.MonitorFromWindow(Handle));
+    { (Windows adds a caption and a frame) }
+    SetBounds(Left, Top, Math.Min(S(RES_W), WA.Right - WA.Left - S(40)),
+      Math.Min(S(RES_H) + TitleBar.Height, WA.Bottom - WA.Top - S(56)));
+  end;
+  FitToWorkArea;
+  SetBounds(Left + (W - Width) div 2, Top + (H - Height) div 2, Width, Height);
+  { (in the window at its size: columns made narrow for a small one stay so) }
+  ShowPage(True);
+  EndPut;
   if not Visible then Show;
   BringToFront;
-  ShowPage(True);
   FGrid.FitColumns;
 end;
 

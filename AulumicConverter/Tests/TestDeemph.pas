@@ -290,8 +290,8 @@ end;
   has the pre-emphasis), an unmarked one gets none }
 procedure TTestConverterDeemphasis.WithoutItsTagsAMarkedFileStillGetsTheMark;
 const
-  TARGETS: array[0..2] of TConvertTarget = (ctFlac, ctWav, ctApe);
-  EXTS: array[0..2] of string = ('.flac', '.wav', '.ape');
+  TARGETS: array[0..3] of TConvertTarget = (ctFlac, ctWav, ctApe, ctAlac);
+  EXTS: array[0..3] of string = ('.flac', '.wav', '.ape', '.m4a');
 var
   M: TSamples;
   R: TConvertResult;

@@ -57,6 +57,7 @@ type
     procedure TheBannerShowsTheSpectrumInItsBottomRow;
     procedure TheBannersSpectrumFollowsItsHeight;
     procedure TheBannersSpectrumGivesWayInANarrowWindow;
+    procedure TheBannersLinesKeepApartAtALargerText;
   end;
 
   TTestSpectrumPlayback = class(TPlaybackTestBase)
@@ -70,7 +71,7 @@ type
 implementation
 
 uses
-  ALAudioTypes, TestHelpers, AuGfx, AuTheme, AuExtra, AuBanner;
+  uAppConsts, ALAudioTypes, TestHelpers, AuGfx, AuTheme, AuExtra, AuBanner;
 
 { TTestSpectrum }
 
@@ -664,6 +665,50 @@ begin
     AssertFalse('Off is not squeezed', Bn.SpectrumSqueezed);
   finally
     Bn.Free;
+  end;
+end;
+
+{ a larger text size: the lines share the height there is, so that the last
+  one does not reach into the row at the bottom (the track line, the badge);
+  at the normal size they are 10 px apart whatever the height }
+procedure TTestSpectrumBars.TheBannersLinesKeepApartAtALargerText;
+var
+  Bn: TNowPlayingBanner;
+  H, P: Integer;
+  F: TGfxFont;
+begin
+  try
+    for P := 9 to 12 do
+    begin
+      FontScale := P / 10;
+      Bn := PlayingBanner(1300, UI_TOP_PANEL_DEFAULTHEIGHT);
+      try
+        Bn.ShowSpectrum := False;
+        { (MAX_H and more is what the splitter allows; the four lines are there
+          from three quarters of it on) }
+        H := 320;
+        while H >= UI_TOP_PANEL_DEFAULTHEIGHT - 10 do
+        begin
+          Bn.SetBounds(0, 0, 1300, H);
+          Bn.Changed;
+          F := UIFont(16);         // (12 points, the two lower lines from the standard height on)
+          if (P <= 10) and (H >= UI_TOP_PANEL_DEFAULTHEIGHT) then
+            AssertEquals(Format('%d %%, %d px: as far apart as ever', [P * 10, H]),
+              10, Bn.SourceRowTop(3, F) - Bn.SourceRowTop(2, F) - Ceil(F.LineHeight));
+          AssertTrue(Format('%d %%, %d px: the text ends at %d, the track line begins at %d', [P * 10, H, Bn.TextBottom,
+            H - 10 - Ceil(Bn.MetaFont.LineHeight) - 2]), Bn.TextBottom <= H - 10 - Ceil(Bn.MetaFont.LineHeight) - 2);
+          AssertTrue(Format('%d %%, %d px: the rate line above the badge', [P * 10, H]),
+            Bn.SourceRowTop(3, F) + Ceil(F.LineHeight) <= H - 10 - 24);
+          AssertTrue(Format('%d %%, %d px: the lines apart', [P * 10, H]),
+            Bn.SourceRowTop(3, F) - Bn.SourceRowTop(2, F) >= Ceil(F.LineHeight) + 3);
+          Dec(H, 10);
+        end;
+      finally
+        Bn.Free;
+      end;
+    end;
+  finally
+    FontScale := 1;
   end;
 end;
 

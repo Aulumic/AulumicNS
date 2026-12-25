@@ -32,6 +32,10 @@ procedure FreeAppSingletons;
 
 procedure EndProcessIfThreadsLeft;
 
+{ The same before the global objects are freed: a thread that a drive still
+  blocks may ask them when the drive answers. Everything is saved by then. }
+procedure EndBeforeCleanupIfThreadsLeft;
+
 { The data folder at the start, once a message window can be shown and before
   anything is written: its place goes into the log; a folder that cannot be
   written is said (Start anyway / Quit); the folder's lock is taken, and when
@@ -56,7 +60,7 @@ implementation
 
 uses
   Windows, SysUtils, Controls, Dialogs, Forms, uSettingsManager, uEngineStateManager, uFileLockRegistry, uOSUtils,
-  uCrashTracer, ALAudioEngine, uAppConsts, uAppStrings, uDriveKeepAlive, AuLog, AuSettings, AuDialogs;
+  uCrashTracer, ALAudioEngine, uAppConsts, uAppStrings, uDriveKeepAlive, AuLog, AuSettings, AuDialogs, uAudioUtils;
 
 const
   { a copy that is ending holds the lock for a moment after its mutex is gone }
@@ -169,12 +173,18 @@ end;
 
 procedure EndProcessIfThreadsLeft;
 begin
-  if not (SetAsideThreadsRunning or PlayThreadsStillRunning) then
+  if not (SetAsideThreadsRunning or PlayThreadsStillRunning or ThreadsLeftBehind) then
     Exit;
   { a note: the trace is written, so a stuck thread at exit is on record }
   WriteShutDownNote('A thread is still running: the process ends now, ' +
                     'without the final runtime cleanup (no memory report).');
   TerminateProcess(GetCurrentProcess, ExitCode);
+end;
+
+procedure EndBeforeCleanupIfThreadsLeft;
+begin
+  FinishSetAsideThreads(DRIVE_WAKE_EXIT_WAIT_MS);
+  EndProcessIfThreadsLeft;
 end;
 
 end.

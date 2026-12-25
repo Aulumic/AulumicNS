@@ -413,21 +413,12 @@ var
   end;
 
 begin
-  { sizable; the size it had last time (96-DPI units), else
-    DLG_W x DLG_H; at most the screen (FitToWorkArea) }
-  W := AppSettings.Data.PropsWinW;
-  H := AppSettings.Data.PropsWinH;
-  if (W < MIN_W) or (H < MIN_H) then
-  begin
-    W := DLG_W;
-    H := DLG_H;
-  end;
-  CreateAu(AOwner, CAP_TAG_EDITOR_PROPERTIES, W, H);
+  CreateAu(AOwner, CAP_TAG_EDITOR_PROPERTIES, DLG_W, DLG_H);
   BorderStyle := bsSizeable;
   BorderIcons := [biSystemMenu, biMaximize];
   Constraints.MinWidth := S(MIN_W);
   Constraints.MinHeight := S(MIN_H);
-  FitToWorkArea;
+  RememberToolWindow(Self, twProperties);
   HelpKeyword := 'Properties';
   FLibrary := ALibrary;
   FItems := TList.Create;
@@ -708,9 +699,6 @@ procedure TPropertiesForm.Resize;
 begin
   inherited Resize;
   Layout;
-  { the size for the next time (not a maximized one) }
-  if Showing and (WindowState = wsNormal) then
-    SizeToRemember(AppSettings.Data.PropsWinW, AppSettings.Data.PropsWinH);
 end;
 
 { Explorer at the first selected file }

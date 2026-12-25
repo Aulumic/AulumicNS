@@ -393,6 +393,9 @@ const
   HINT_ARTIST_EDIT_DONE         = 'Finish editing (F2). Changes are saved automatically.';
   HINT_ARTIST_REFRESH           = 'Reload the biography and picture from online sources (F5). A chosen picture and an edited biography are kept.';
   HINT_ARTIST_IMG_EDIT          = 'Click or press Ctrl+O to replace the picture. An image file can also be dropped here or pasted with Ctrl+V.';
+  LBL_ARTIST_PIC_EMPTY          = 'Click to choose a picture, drop one here or paste it (Ctrl+V).';
+  LBL_ARTIST_SEARCH             = 'Search on:';
+  FMT_HINT_ARTIST_SEARCH        = 'Search %s for this artist';
   HINT_ARTIST_MEMO_EDIT         = 'Type or paste the biography. Press F2 when done; changes are saved automatically.';
 
   // Cover Art Popup Hints

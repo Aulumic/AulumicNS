@@ -14,13 +14,17 @@ unit ACStream;
   a resampler holds back its last outputs for a track that may follow, and
   the silence brings them out.
 
+  TLateSource hands out a source from one of its frames on: the end of the
+  track in front, which the filters of a track converted by itself have to
+  hear.
+
   ResamplerDelay says how many frames late the resampler hands out its sound
   (its filters are causal unless their phase is linear): a file is made
   without that delay, so the music starts and ends where it did.
 
   TLevel applies a gain to samples on their way to the file, notes the highest
   level it saw and counts the samples that did not fit. It is the gain stage
-  of a resampler (Hook) or works on 32-bit samples (TLevelSource).
+  of a resampler (Hook) or takes 32-bit samples to the bit depth of the new file (TLevelSource).
   =============================================================================}
 
 {$mode objfpc}{$H+}
@@ -51,7 +55,10 @@ type
     { The gain stage of a resampler: samples of -1 .. +1 in, samples on the
       scale of OutBits out; rounded to fewer than 32 bits with dither }
     procedure Hook(Buffer: PDouble; FrameCount, Channels, OutBits: Integer; out OutClipped: Boolean);
-    procedure Ints32(ABuf: PInteger; ACount: Integer);
+    { the dither goes on as if ASamples samples had been rounded }
+    procedure SkipDither(ASamples: Int64);
+    { the highest level and the samples that did not fit are counted from here }
+    procedure Restart;
     property Gain: Double read FGain;
     { the highest level after the gain, 1 = full scale }
     property Peak: Double read FPeak;
@@ -59,15 +66,19 @@ type
     property ClippedSamples: Int64 read FClipped;
   end;
 
-  { TLevelSource: 32-bit samples through a TLevel }
+  { TLevelSource: 32-bit samples through a TLevel to another bit depth }
 
   TLevelSource = class(TAudioSource)
   private
     FBase: TAudioSource;
     FLevel: TLevel;
+    FBits: Integer;
+    FInts: array of Integer;
+    FFloats: array of Double;
   public
-    { takes ABase over (32 bit); ALevel stays the caller's }
-    constructor Create(ABase: TAudioSource; ALevel: TLevel);
+    { takes ABase over (32 bit) and hands out ABits (16, 24, 32); ALevel stays
+      the caller's }
+    constructor Create(ABase: TAudioSource; ALevel: TLevel; ABits: Integer);
     destructor Destroy; override;
     function GetSampleRate: cardinal; override;
     function GetChannels: word; override;
@@ -77,6 +88,31 @@ type
     function ReadData(Buffer: Pointer; BytesToRead: integer): integer; override;
     procedure Seek(Percent: double); override;
     function CheckClipping: boolean; override;
+  end;
+
+  { TLateSource }
+
+  TLateSource = class(TAudioSource)
+  private
+    FBase: TAudioSource;
+    FFrom, FTotal, FPos: Int64;
+    FFrameBytes: Integer;
+    procedure GoToStart;
+  public
+    { takes ABase over (also when it cannot be put at AFrom: it is freed and an
+      exception raised) and begins at its frame AFrom }
+    constructor Create(ABase: TAudioSource; AFrom: Int64);
+    destructor Destroy; override;
+    function GetSampleRate: cardinal; override;
+    function GetChannels: word; override;
+    function GetBitsPerSample: word; override;
+    function GetProgress: double; override;
+    function GetDuration: double; override;
+    function ReadData(Buffer: Pointer; BytesToRead: integer): integer; override;
+    procedure Seek(Percent: double); override;
+    function CheckClipping: boolean; override;
+    function FindLayer(AClass: TClass): TAudioSource; override;
+    procedure SetDSDGain(GainDB: double); override;
   end;
 
   { TJoinedSource }
@@ -122,13 +158,26 @@ type
   settings comes late: where the top of a single sample's answer lies. }
 function ResamplerDelay(AInRate, AOutRate: Integer; const AConfig: TResamplerConfig): Integer;
 
+{ The frames a source hands out from its start to its end, as it says itself.
+  What a DSD stage cannot make a whole frame of at the end of a file is not
+  among them. 0: it does not say. }
+function FramesOf(ASource: TAudioSource): Int64;
+
 implementation
+
+uses
+  Math;
 
 const
   AHEAD_FRAMES = 16384;
   SCALE32 = 2147483648.0;
   DITHER_SEED = 20261211;
   MSG_FORMAT = 'The tracks of one stream have different formats.';
+  MSG_PLACE = 'The file cannot be read from this place on.';
+  { far below one frame: what the arithmetic adds to a length or a place }
+  FRAME_DUST = 1.0E-3;
+  DITHER_FACTOR = 1664525;
+  DITHER_STEP = 1013904223;
 
 type
   { one sample at half of full scale, then silence }
@@ -249,12 +298,46 @@ var
   A, B: Cardinal;
 begin
   {$push}{$R-}{$Q-}
-  FSeed := FSeed * 1664525 + 1013904223;
+  FSeed := FSeed * DITHER_FACTOR + DITHER_STEP;
   A := FSeed shr 8;
-  FSeed := FSeed * 1664525 + 1013904223;
+  FSeed := FSeed * DITHER_FACTOR + DITHER_STEP;
   B := FSeed shr 8;
   {$pop}
   Result := (Double(A) + Double(B)) / 16777216.0 - 1.0;
+end;
+
+{ Two steps a sample. N steps of X * F + S are one step with another factor
+  and sum, made by doubling. }
+procedure TLevel.SkipDither(ASamples: Int64);
+var
+  N: Int64;
+  F, S, AllF, AllS: Cardinal;
+begin
+  N := ASamples * 2;
+  F := DITHER_FACTOR;
+  S := DITHER_STEP;
+  AllF := 1;
+  AllS := 0;
+  {$push}{$R-}{$Q-}
+  while N > 0 do
+  begin
+    if Odd(N) then
+    begin
+      AllF := AllF * F;
+      AllS := AllS * F + S;
+    end;
+    S := S * (F + 1);
+    F := F * F;
+    N := N shr 1;
+  end;
+  FSeed := FSeed * AllF + AllS;
+  {$pop}
+end;
+
+procedure TLevel.Restart;
+begin
+  FPeak := 0;
+  FClipped := 0;
 end;
 
 procedure TLevel.Hook(Buffer: PDouble; FrameCount, Channels, OutBits: Integer; out OutClipped: Boolean);
@@ -309,38 +392,14 @@ begin
   end;
 end;
 
-procedure TLevel.Ints32(ABuf: PInteger; ACount: Integer);
-var
-  I: Integer;
-  V, A, S: Double;
-begin
-  for I := 0 to ACount - 1 do
-  begin
-    V := (ABuf[I] / SCALE32) * FGain;
-    A := Abs(V);
-    if A > FPeak then FPeak := A;
-    S := V * SCALE32;
-    if S > SCALE32 - 1.0 then
-    begin
-      S := SCALE32 - 1.0;
-      Inc(FClipped);
-    end
-    else if S < -SCALE32 then
-    begin
-      S := -SCALE32;
-      Inc(FClipped);
-    end;
-    ABuf[I] := Round(S);
-  end;
-end;
-
 { TLevelSource }
 
-constructor TLevelSource.Create(ABase: TAudioSource; ALevel: TLevel);
+constructor TLevelSource.Create(ABase: TAudioSource; ALevel: TLevel; ABits: Integer);
 begin
   inherited Create;
   FBase := ABase;
   FLevel := ALevel;
+  FBits := ABits;
   if (FBase = nil) or (FBase.GetBitsPerSample <> 32) then
   begin
     FreeAndNil(FBase);
@@ -366,7 +425,7 @@ end;
 
 function TLevelSource.GetBitsPerSample: word;
 begin
-  Result := 32;
+  Result := FBits;
 end;
 
 function TLevelSource.GetProgress: double;
@@ -380,9 +439,43 @@ begin
 end;
 
 function TLevelSource.ReadData(Buffer: Pointer; BytesToRead: integer): integer;
+var
+  Channels, Wide, Want, Got, I, V: Integer;
+  P: PByte;
+  Clipped: Boolean;
 begin
-  Result := FBase.ReadData(Buffer, BytesToRead - BytesToRead mod 4);
-  if Result > 0 then FLevel.Ints32(PInteger(Buffer), Result div 4);
+  Channels := FBase.GetChannels;
+  Wide := FBits div 8;
+  Want := BytesToRead div (Wide * Channels) * Channels;
+  if Want <= 0 then Exit(0);
+  if Length(FInts) < Want then
+  begin
+    SetLength(FInts, Want);
+    SetLength(FFloats, Want);
+  end;
+  Got := FBase.ReadData(@FInts[0], Want * 4);
+  if Got <= 0 then Exit(0);
+  Got := Got div 4;
+  for I := 0 to Got - 1 do FFloats[I] := FInts[I] / SCALE32;
+  FLevel.Hook(@FFloats[0], Got div Channels, Channels, FBits, Clipped);
+  P := Buffer;
+  for I := 0 to Got - 1 do
+  begin
+    V := Round(FFloats[I]);
+    case FBits of
+      16: PSmallInt(P)^ := V;
+      24:
+        begin
+          P[0] := V and $FF;
+          P[1] := (V shr 8) and $FF;
+          P[2] := (V shr 16) and $FF;
+        end;
+    else
+      PInteger(P)^ := V;
+    end;
+    Inc(P, Wide);
+  end;
+  Result := Got * Wide;
 end;
 
 procedure TLevelSource.Seek(Percent: double);
@@ -393,6 +486,137 @@ end;
 function TLevelSource.CheckClipping: boolean;
 begin
   Result := FBase.CheckClipping;
+end;
+
+function FramesOf(ASource: TAudioSource): Int64;
+begin
+  Result := Trunc(ASource.GetDuration * ASource.GetSampleRate + FRAME_DUST);
+  if Result < 0 then Result := 0;
+end;
+
+{ TLateSource }
+
+constructor TLateSource.Create(ABase: TAudioSource; AFrom: Int64);
+begin
+  inherited Create;
+  FBase := ABase;
+  try
+    FFrameBytes := FBase.GetChannels * (FBase.GetBitsPerSample div 8);
+    FTotal := FramesOf(FBase);
+    FFrom := EnsureRange(AFrom, 0, FTotal);
+    FPos := FFrom;
+    if FFrom > 0 then GoToStart;
+  except
+    FreeAndNil(FBase);
+    raise;
+  end;
+end;
+
+{ A seek is asked for a share of the length and may land on a border of the
+  file's own blocks. The place the source then reports is exact: it is put in
+  front of the frame that is wanted and read up to it. A place inside a frame
+  (a DSD file is cut finer than its samples as PCM) or behind the wanted one
+  is no good: further in front, at last the start of the file. }
+procedure TLateSource.GoToStart;
+const
+  DROP_FRAMES = 16384;
+var
+  Exact, Place: Double;
+  Back, At, ToDrop: Int64;
+  Drop: array of Byte;
+  Try_, Want, Got: Integer;
+begin
+  Exact := FBase.GetDuration * FBase.GetSampleRate;
+  At := -1;
+  for Try_ := 0 to 4 do
+  begin
+    case Try_ of
+      0: Back := 64;
+      1: Back := FBase.GetSampleRate div 16;
+      2: Back := FBase.GetSampleRate div 2;
+      3: Back := Int64(FBase.GetSampleRate) * 4;
+    else
+      Back := FFrom;
+    end;
+    if Back > FFrom then Back := FFrom;
+    FBase.Seek((FFrom - Back) / Exact);
+    Place := FBase.GetProgress * Exact;
+    At := Round(Place);
+    if (Abs(Place - At) < FRAME_DUST) and (At >= 0) and (At <= FFrom) then Break;
+    At := -1;
+  end;
+  if At < 0 then raise EReadError.Create(MSG_PLACE);
+  Drop := nil;
+  SetLength(Drop, DROP_FRAMES * FFrameBytes);
+  ToDrop := (FFrom - At) * FFrameBytes;
+  while ToDrop > 0 do
+  begin
+    Want := Length(Drop);
+    if ToDrop < Want then Want := Integer(ToDrop);
+    Got := FBase.ReadData(@Drop[0], Want);
+    if Got <= 0 then raise EReadError.Create(MSG_PLACE);
+    Dec(ToDrop, Got);
+  end;
+end;
+
+destructor TLateSource.Destroy;
+begin
+  FBase.Free;
+  inherited Destroy;
+end;
+
+function TLateSource.GetSampleRate: cardinal;
+begin
+  Result := FBase.GetSampleRate;
+end;
+
+function TLateSource.GetChannels: word;
+begin
+  Result := FBase.GetChannels;
+end;
+
+function TLateSource.GetBitsPerSample: word;
+begin
+  Result := FBase.GetBitsPerSample;
+end;
+
+function TLateSource.GetProgress: double;
+begin
+  if FTotal > FFrom then Result := EnsureRange((FPos - FFrom) / (FTotal - FFrom), 0.0, 1.0)
+  else Result := 1;
+end;
+
+function TLateSource.GetDuration: double;
+begin
+  if FBase.GetSampleRate = 0 then Result := 0
+  else Result := (FTotal - FFrom) / FBase.GetSampleRate;
+end;
+
+function TLateSource.ReadData(Buffer: Pointer; BytesToRead: integer): integer;
+begin
+  Result := FBase.ReadData(Buffer, BytesToRead - BytesToRead mod FFrameBytes);
+  if Result > 0 then Inc(FPos, Result div FFrameBytes);
+end;
+
+{ read from its start to its end }
+procedure TLateSource.Seek(Percent: double);
+begin
+end;
+
+function TLateSource.CheckClipping: boolean;
+begin
+  Result := FBase.CheckClipping;
+end;
+
+function TLateSource.FindLayer(AClass: TClass): TAudioSource;
+begin
+  if Self is AClass then Result := Self
+  else Result := FBase.FindLayer(AClass);
+end;
+
+procedure TLateSource.SetDSDGain(GainDB: double);
+begin
+  FBase.SetDSDGain(GainDB);
 end;
 
 { TJoinedSource }

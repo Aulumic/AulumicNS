@@ -40,10 +40,11 @@ function ConverterAvailable: Boolean;
 function WriteConverterList(APaths: TStrings; out AFile: string; const AFolder: string = ''): Boolean;
 { the command line that starts the converter with this list ('': an empty
   list) and, when ATheme is 0 or more, in that theme mode (TAuThemeMode's
-  order) with that accent, colour profile and font: the converter then looks
-  as Aulumic does }
+  order) with that accent, colour profile, font and rounded panes or not: the
+  converter then looks as Aulumic does }
 function ConverterCommandLine(const AListFile: string; ATheme: Integer = -1;
-  AAccent: Integer = 0; AHue: Integer = -1; AProfile: Integer = 0; AFont: Integer = 0): string;
+  AAccent: Integer = 0; AHue: Integer = -1; AProfile: Integer = 0; AFont: Integer = 0;
+  ARoundedPanes: Boolean = True): string;
 { Starts the converter with these files (nil or none: with an empty list).
   False with AWhy when it could not be started. }
 function StartConverter(APaths: TStrings; out AWhy: string): Boolean;
@@ -98,7 +99,7 @@ begin
 end;
 
 function ConverterCommandLine(const AListFile: string; ATheme: Integer; AAccent: Integer;
-  AHue, AProfile, AFont: Integer): string;
+  AHue, AProfile, AFont: Integer; ARoundedPanes: Boolean): string;
 begin
   Result := '"' + ConverterExePath + '"';
   if ATheme >= 0 then
@@ -109,6 +110,7 @@ begin
       Result := Result + Format(' --accent-hue=%d', [AHue]);
     if AProfile > 0 then Result := Result + Format(' --profile=%d', [AProfile]);
     if AFont > 0 then Result := Result + Format(' --ui-font=%d', [AFont]);
+    if not ARoundedPanes then Result := Result + ' --panes=0';
   end;
   if AListFile <> '' then Result := Result + ' "--list-once=' + AListFile + '"';
 end;
@@ -136,7 +138,7 @@ begin
     end;
   { CreateProcessW may write into the command line: a string of its own }
   Cmd := UTF8Decode(ConverterCommandLine(ListFile, Ord(AuTheme.ThemeMode), AuTheme.AccentIndex,
-    AuTheme.AccentHue, AuTheme.ColourProfile, UIFontKind));
+    AuTheme.AccentHue, AuTheme.ColourProfile, UIFontKind, CardsOn));
   UniqueString(Cmd);
   SI := Default(TStartupInfoW);
   SI.cb := SizeOf(SI);

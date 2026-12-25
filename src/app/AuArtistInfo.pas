@@ -14,6 +14,9 @@ unit AuArtistInfo;
   (F2) and the picture replaced (Ctrl+O, a dropped file, Ctrl+V), copied
   (Ctrl+Shift+C) or removed (Del) - also from its right-click menu; the
   user's own biography and picture are kept by Refresh (F5).
+  The picture has a pane at the left of the text, as wide as it is dragged; in a
+  narrow window it is above the text. Without a biography a line of links opens
+  the search of some sites for the artist in the browser.
   One window; it follows the next artist when it is opened again.
   =============================================================================}
 
@@ -26,16 +29,30 @@ uses
   LCLIntf, Clipbrd, Graphics,
   AuGfx, AuTheme, AuIcons, AuControls, AuMenus, AuForms, uLibraryManager;
 
-procedure ShowArtistInfo(AOwner: TComponent; ALibrary: TLibraryManager; const AArtist: string);
+{ AMbId: the artist's MusicBrainz id when the tags of a file name it }
+procedure ShowArtistInfo(AOwner: TComponent; ALibrary: TLibraryManager; const AArtist: string;
+  const AMbId: string = '');
 procedure CloseArtistInfo;
-{ the window with a given text and no lookup (screenshot mode) }
+{ the setting Rounded panes changed: an open window follows it }
+procedure ArtistInfoCardsChanged;
+{ the window with a given text and no lookup (screenshot mode); without a
+  text it looks as when nothing was found. APicture belongs to the window }
 function CreateArtistInfoDemo(AOwner: TComponent; const AArtist, ABio, AStats: string;
-  AEditing: Boolean): TAuForm;
+  AEditing: Boolean; APicture: TGfxBitmap = nil): TAuForm;
+{ the window for an artist, not shown; its lookup begins when it handles
+  messages }
+function CreateArtistInfoFor(AOwner: TComponent; const AArtist: string): TAuForm;
+{ the address of the search for an artist on site AIndex of the line under
+  'no biography' (0 .. ARTIST_SEARCH_COUNT - 1) }
+function ArtistSearchUrl(AIndex: Integer; const AArtist: string): string;
 { the line under a downloaded picture, '' without anything to say }
 function PictureCreditLine(const AAuthor, ALicence: string): string;
 { the line under a biography from Wikipedia: it names the language of an
   article that is not English }
 function BioSourceLine(const AArticleUrl: string): string;
+
+const
+  ARTIST_SEARCH_COUNT = 5;
 
 implementation
 
@@ -51,6 +68,29 @@ var
 const
   MAX_ARTIST_IMAGE_PX = 800;
   BTN = 38;
+  { unscaled: the picture's pane beside the text, the least room of the text
+    there, the width of the window from which they are side by side, the tallest
+    picture above the text, and the room between a pane's edge and what is in it }
+  PIC_DEFAULT_W = 300;
+  PIC_MIN_W = 140;
+  TEXT_MIN_W = 280;
+  SIDE_BY_SIDE_W = 700;
+  PIC_ABOVE_H = 300;
+  PANE_PAD = 12;
+  PANES_TOP = 78;
+
+type
+  TArtistSearchSite = record
+    Name, Url, Tail: string;
+  end;
+
+const
+  ARTIST_SEARCH: array[0..ARTIST_SEARCH_COUNT - 1] of TArtistSearchSite = (
+    (Name: 'the web'; Url: 'https://www.google.com/search?q='; Tail: '%20biography'),
+    (Name: 'Wikipedia'; Url: 'https://en.wikipedia.org/w/index.php?fulltext=1&search='; Tail: ''),
+    (Name: 'Discogs'; Url: 'https://www.discogs.com/search/?type=artist&q='; Tail: ''),
+    (Name: 'Bandcamp'; Url: 'https://bandcamp.com/search?item_type=b&q='; Tail: ''),
+    (Name: 'AllMusic'; Url: 'https://www.allmusic.com/search/artists/'; Tail: ''));
 
 type
   { TArtistPicture: the picture, fitted and centred; in edit mode an empty
@@ -78,8 +118,15 @@ type
     FSourceUrl: string;          // the page the biography comes from ('' = none)
     FBtnWeb, FBtnPic, FBtnClear, FBtnEdit, FBtnRefresh: TAuIconButton;
     FPicView: TArtistPicture;
+    FPicCard, FTextCard: TAuPanel;   // the two panes
+    FSplit: TAuSplitter;             // between them, side by side
+    FPlacing: Boolean;               // PlacePanes is at work
+    FSearchLbl: TAuLabel;
+    FSearch: array[0..ARTIST_SEARCH_COUNT - 1] of TAuLabel;
+    FSearchDot: array[1..ARTIST_SEARCH_COUNT - 1] of TAuLabel;
     FBioMemo: TAuMemo;
     FCurrentArtist: string;
+    FCurrentMbId: string;     { its MusicBrainz id by the tags, '' = none }
     FQueuedArtist: string;
     FQueuedForce: Boolean;
     FFetching: Boolean;          // between LoadArtist and the scraper's answer
@@ -93,6 +140,16 @@ type
     FDemo: Boolean;
     FPicMenu: TAuMenu;           // the picture's menu (kept until its item ran)
     procedure LayoutControls;
+    procedure PlacePanes(APicW: Integer);
+    function PictureHeight(AWidth, ARoom: Integer): Integer;
+    procedure LayoutPicCard;
+    procedure LayoutTextCard;
+    function PlaceSearch(X, Y, W: Integer; APlace: Boolean): Integer;
+    function NothingFound: Boolean;
+    procedure PicCardResize(Sender: TObject);
+    procedure SplitMoved(Sender: TObject);
+    procedure SearchClick(Sender: TObject);
+    procedure ApplyCards;
     procedure PicMenu(Sender: TObject);
     function CopyPicture: Boolean;
     procedure MnCopyPicture(Sender: TObject);
@@ -126,6 +183,10 @@ type
     procedure PicViewClick(Sender: TObject);
     procedure FormDrop(Sender: TObject; const FileNames: array of string);
     function AddBtn(AIcon: TAuIcon; const AHint: string; AClick: TNotifyEvent): TAuIconButton;
+    procedure StepTextSize(Sender: TObject; ADelta: Integer);
+    procedure MenuSizeStep(Sender: TObject; ADelta: Integer);
+    procedure FillSizeItem(AItem: TAuMenuItem);
+    procedure BioMenu(Sender, AMenu: TObject);
   protected
     procedure Resize; override;
     procedure KeyDown(var Key: Word; Shift: TShiftState); override;
@@ -133,20 +194,20 @@ type
   public
     constructor CreateInfo(AOwner: TComponent; ALibrary: TLibraryManager);
     destructor Destroy; override;
-    procedure LoadArtist(const AArtist: string; ForceRefresh: Boolean = False);
-    procedure ShowDemo(const AArtist, ABio, AStats: string; AEditing: Boolean);
+    procedure LoadArtist(const AArtist: string; ForceRefresh: Boolean = False; const AMbId: string = '');
+    procedure ShowDemo(const AArtist, ABio, AStats: string; AEditing: Boolean; APicture: TGfxBitmap);
   end;
 
 var
   GArtistInfo: TArtistInfoForm = nil;
 
-procedure ShowArtistInfo(AOwner: TComponent; ALibrary: TLibraryManager; const AArtist: string);
+procedure ShowArtistInfo(AOwner: TComponent; ALibrary: TLibraryManager; const AArtist, AMbId: string);
 begin
   if GArtistInfo = nil then GArtistInfo := TArtistInfoForm.CreateInfo(AOwner, ALibrary);
   GArtistInfo.Show;
   if GArtistInfo.WindowState = wsMinimized then GArtistInfo.WindowState := wsNormal;
   GArtistInfo.BringToFront;
-  GArtistInfo.LoadArtist(AArtist);
+  GArtistInfo.LoadArtist(AArtist, False, AMbId);
 end;
 
 procedure CloseArtistInfo;
@@ -154,13 +215,36 @@ begin
   FreeAndNil(GArtistInfo);
 end;
 
-function CreateArtistInfoDemo(AOwner: TComponent; const AArtist, ABio, AStats: string;
-  AEditing: Boolean): TAuForm;
+procedure ArtistInfoCardsChanged;
+begin
+  if GArtistInfo = nil then Exit;
+  UseDpiOf(GArtistInfo);
+  GArtistInfo.ApplyCards;
+end;
+
+function CreateArtistInfoFor(AOwner: TComponent; const AArtist: string): TAuForm;
 var
   F: TArtistInfoForm;
 begin
   F := TArtistInfoForm.CreateInfo(AOwner, nil);
-  F.ShowDemo(AArtist, ABio, AStats, AEditing);
+  F.LoadArtist(AArtist);
+  Result := F;
+end;
+
+function ArtistSearchUrl(AIndex: Integer; const AArtist: string): string;
+begin
+  Result := '';
+  if (AIndex < 0) or (AIndex > High(ARTIST_SEARCH)) or (Trim(AArtist) = '') then Exit;
+  Result := ARTIST_SEARCH[AIndex].Url + SimpleURLEncode(Trim(ExtractFirstArtist(AArtist))) + ARTIST_SEARCH[AIndex].Tail;
+end;
+
+function CreateArtistInfoDemo(AOwner: TComponent; const AArtist, ABio, AStats: string;
+  AEditing: Boolean; APicture: TGfxBitmap): TAuForm;
+var
+  F: TArtistInfoForm;
+begin
+  F := TArtistInfoForm.CreateInfo(AOwner, nil);
+  F.ShowDemo(AArtist, ABio, AStats, AEditing, APicture);
   Result := F;
 end;
 
@@ -191,14 +275,22 @@ begin
     begin
       G.FillRound(0, 0, Width, Height, S(10), Blend(EffBack, clText, 0.04));
       G.StrokeRound(0, 0, Width, Height, S(10), 1, clBorder);
-      DrawIcon(G, icImage, Width / 2, Height / 2, S(36), clTextFaint);
+      H := TextHeightWrapped(LBL_ARTIST_PIC_EMPTY, UIFont(12), Width - S(24));
+      W := (Height - S(36) - S(10) - H) / 2;
+      if W < S(6) then
+        G.Text(LBL_ARTIST_PIC_EMPTY, S(12), 0, Width - S(24), Height, UIFont(12), clTextDim, 1, 1, tfWrap)
+      else
+      begin
+        DrawIcon(G, icImage, Width / 2, W + S(18), S(36), clTextFaint);
+        G.Text(LBL_ARTIST_PIC_EMPTY, S(12), W + S(46), Width - S(24), H + S(2), UIFont(12), clTextDim, 1, 0, tfWrap);
+      end;
     end;
     Exit;
   end;
   K := Math.Min(Width / BW, Height / BH);
   W := BW * K;
   H := BH * K;
-  G.DrawBitmap(Bitmap, (Width - W) / 2, (Height - H) / 2, W, H);
+  G.DrawBitmapCover(Bitmap, (Width - W) / 2, (Height - H) / 2, W, H, S(6));
 end;
 
 procedure TArtistPicture.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -221,10 +313,10 @@ end;
 
 constructor TArtistInfoForm.CreateInfo(AOwner: TComponent; ALibrary: TLibraryManager);
 var
-  W, H: Integer;
+  W, H, I: Integer;
 begin
   { 900 x 780 at first, then the size it had }
-  ToolWindowSize(AppSettings.Data.ArtistWinW, AppSettings.Data.ArtistWinH, 900, 780, W, H);
+  ToolWindowSize(900, 780, W, H);
   CreateAu(AOwner, 'Artist Info', W, H);
   DropIn := VIEWER_DROP_PX;                // comes down from above as it opens
   HelpKeyword := 'Artist Info';
@@ -232,7 +324,7 @@ begin
   BorderIcons := [biSystemMenu, biMinimize, biMaximize];
   Constraints.MinWidth := S(400);
   Constraints.MinHeight := S(420);
-  FitToWorkArea;
+  RememberToolWindow(Self, twArtistInfo);
   FLibrary := ALibrary;
   FArtistLbl := AddLabel(Self, '', 20, 14, 400, False);
   FArtistLbl.FontSize := 18;
@@ -242,35 +334,66 @@ begin
   FBtnClear := AddBtn(icTrash, HINT_ARTIST_CLEAR_IMAGE, @ClearClick);
   FBtnEdit := AddBtn(icEdit, HINT_ARTIST_EDIT_START, @EditClick);
   FBtnRefresh := AddBtn(icRefresh, HINT_ARTIST_REFRESH, @RefreshClick);
+  FStatsLbl := AddLabel(Self, '', 20, 0, 400);
+  FStatsLbl.FontSize := 12;
+  FPicCard := TAuPanel.Create(Self);
+  FPicCard.Parent := Body;
+  FPicCard.Visible := False;
+  FSplit := TAuSplitter.Create(Self);
+  FSplit.Parent := Body;
+  FSplit.Target := FPicCard;
+  FSplit.OnMoved := @SplitMoved;
+  FSplit.Visible := False;
+  FTextCard := TAuPanel.Create(Self);
+  FTextCard.Parent := Body;
   FPicView := TArtistPicture.Create(Self);
-  FPicView.Parent := Body;
+  FPicView.Parent := FPicCard;
   FPicView.FocusOnClick := False;
   FPicView.OnClick := @PicViewClick;
   FPicView.OnRightClick := @PicMenu;
-  FStatsLbl := AddLabel(Self, '', 20, 0, 400);
-  FStatsLbl.FontSize := 12;
-  FStatsLbl.HAlign := 1;
   FBioMemo := TAuMemo.Create(Self);
-  FBioMemo.Parent := Body;
+  FBioMemo.Parent := FTextCard;
   FBioMemo.ReadOnly := True;
   FBioMemo.Plain := True;
-  FBioMemo.TextSize := 14;
+  FBioMemo.TextSize := AppSettings.Data.ArtistTextSize;
+  FBioMemo.OnZoom := @StepTextSize;
+  FBioMemo.OnMenu := @BioMenu;
   FBioMemo.OnChange := @BioChange;
-  FEditHint := AddLabel(Self, HINT_ARTIST_MEMO_EDIT, 20, 0, 400);
+  FEditHint := AddLabel(FTextCard, HINT_ARTIST_MEMO_EDIT, 20, 0, 400);
   FEditHint.FontSize := 12;
   FEditHint.Visible := False;
-  FSourceLbl := AddLabel(Self, '', 20, 0, 400, True);
+  FSourceLbl := AddLabel(FTextCard, '', 20, 0, 400, True);
   FSourceLbl.FontSize := 12;
   FSourceLbl.Hint := HINT_BIO_SOURCE;
   FSourceLbl.OnClick := @SourceClick;
   FSourceLbl.Visible := False;
-  FPicSourceLbl := AddLabel(Self, '', 20, 0, 400, True);
+  FPicSourceLbl := AddLabel(FPicCard, '', 20, 0, 400, True);
   FPicSourceLbl.FontSize := 12;
   FPicSourceLbl.Hint := HINT_PIC_SOURCE;
   FPicSourceLbl.OnClick := @PicSourceClick;
   FPicSourceLbl.Visible := False;
-  { read from the top: the picture's line comes before the text }
-  FPicSourceLbl.TabOrder := FBioMemo.TabOrder;
+  FSearchLbl := AddLabel(FTextCard, LBL_ARTIST_SEARCH, 0, 0, 100);
+  FSearchLbl.FontSize := 12;
+  FSearchLbl.Visible := False;
+  for I := 0 to High(FSearch) do
+  begin
+    if I > 0 then
+    begin
+      FSearchDot[I] := AddLabel(FTextCard, #$C2#$B7, 0, 0, 10);
+      FSearchDot[I].FontSize := 12;
+      FSearchDot[I].Visible := False;
+    end;
+    FSearch[I] := AddLabel(FTextCard, ARTIST_SEARCH[I].Name, 0, 0, 100);
+    FSearch[I].FontSize := 12;
+    FSearch[I].TextRole := crAccent;
+    FSearch[I].Tag := I;
+    FSearch[I].Hint := SafeFormat(FMT_HINT_ARTIST_SEARCH, [ARTIST_SEARCH[I].Name]);
+    FSearch[I].ShowHint := True;
+    FSearch[I].OnClick := @SearchClick;
+    FSearch[I].Link := True;
+    FSearch[I].Visible := False;
+  end;
+  FPicCard.OnResize := @PicCardResize;
   FLoadTimer := TAuTimer.Create(Self);
   FLoadTimer.Enabled := False;
   FLoadTimer.Interval := PANEL_LOAD_DELAY_MS;
@@ -280,6 +403,7 @@ begin
   { the biography has the focus: the arrows and page keys scroll it }
   ActiveControl := FBioMemo;
   UpdateButtons;
+  ApplyCards;
   LayoutControls;
 end;
 
@@ -321,70 +445,241 @@ begin
   UpdatePicSource;
 end;
 
+{ a line of text that takes more lines where it does not fit into one }
+function LineHeight(L: TAuLabel; W: Integer): Integer;
+begin
+  L.WordWrap := Ceil(TextWidth(L.Caption, L.Font)) + S(4) > W;
+  if L.WordWrap then Result := Math.Max(S(20), Ceil(TextHeightWrapped(L.Caption, L.Font, W)) + S(2))
+  else Result := S(20);
+end;
+
+{ as wide as its text: only the text is the link }
+procedure PlaceLine(L: TAuLabel; X, Y, W, H: Integer);
+begin
+  if not L.WordWrap then W := Math.Min(W, Ceil(TextWidth(L.Caption, L.Font)) + S(4));
+  L.SetBounds(X, Y, W, H);
+end;
+
 procedure TArtistInfoForm.LayoutControls;
 var
-  W, H, Y, X, PicH, Bottom: Integer;
-  BioVisible: Boolean;
+  X: Integer;
 begin
-  if FEditHint = nil then Exit;
-  W := ClientWidth;
-  H := BodyHeight;
-  X := W - S(20) - S(BTN);
+  if FSearch[High(FSearch)] = nil then Exit;
+  X := ClientWidth - S(20) - S(BTN);
   FBtnRefresh.SetBounds(X, S(12), S(BTN), S(BTN)); Dec(X, S(BTN));
   FBtnEdit.SetBounds(X, S(12), S(BTN), S(BTN)); Dec(X, S(BTN));
   FBtnClear.SetBounds(X, S(12), S(BTN), S(BTN)); Dec(X, S(BTN));
   FBtnPic.SetBounds(X, S(12), S(BTN), S(BTN)); Dec(X, S(BTN));
   FBtnWeb.SetBounds(X, S(12), S(BTN), S(BTN));
   FArtistLbl.SetBounds(S(20), S(12), Math.Max(S(40), X - S(28)), S(BTN));
-  Y := S(64);
-  { without a biography the picture takes the whole window }
-  BioVisible := FIsEditing or FFetching or (not HasPicture) or (Trim(FBioText) <> '');
-  if FIsEditing or FSourceLbl.Visible then Bottom := S(44) else Bottom := S(16);
-  if HasPicture or FIsEditing then
-  begin
-    { without a picture a low band: room for its placeholder, not a fifth of
-    the window }
-  if not HasPicture then PicH := S(64)
-    else if BioVisible then PicH := Math.Min(W - S(40), S(300))
-    else PicH := H - Y - S(30) - Bottom;
-    { the credit line takes its room from a picture that fills the window }
-    if FPicSourceLbl.Visible and (not BioVisible) then Dec(PicH, S(22));
-    PicH := Math.Max(S(40), PicH);
-    FPicView.SetBounds(S(20), Y, W - S(40), PicH);
-    FPicView.Visible := True;
-    Inc(Y, PicH);
-    if FPicSourceLbl.Visible then
+  FStatsLbl.SetBounds(S(20), S(50), ClientWidth - S(40), S(20));
+  FPicView.Editing := FIsEditing;
+  if FIsEditing then FPicView.Cursor := crHandPoint else FPicView.Cursor := crDefault;
+  if FSplit.Dragging then PlacePanes(FPicCard.Width)
+  else if AppSettings.Data.ArtistPicW > 0 then PlacePanes(S(AppSettings.Data.ArtistPicW))
+  else PlacePanes(S(PIC_DEFAULT_W));
+end;
+
+{ The two panes. Side by side the picture's has the width APicW, as far as the
+  window allows; in a narrow window it is above the text, as high as its
+  picture needs. Without a picture (and while none is chosen) the text has the
+  whole window. }
+procedure TArtistInfoForm.PlacePanes(APicW: Integer);
+var
+  Gap, Y, W, H, PH: Integer;
+  Pic, Wide: Boolean;
+begin
+  if FPlacing then Exit;
+  FPlacing := True;
+  try
+    Gap := S(CARD_GAP);
+    Y := S(PANES_TOP);
+    W := ClientWidth - 2 * Gap;
+    H := Math.Max(S(80), BodyHeight - Y - Gap);
+    Pic := HasPicture or FIsEditing;
+    Wide := ClientWidth >= S(SIDE_BY_SIDE_W);
+    if not Pic then FTextCard.SetBounds(Gap, Y, W, H)
+    else if Wide then
     begin
-      { as wide as its text: only the text is the link }
-      FPicSourceLbl.SetBounds(S(20), Y + S(4), Math.Min(FPicSourceLbl.Width, W - S(40)), S(20));
-      Inc(Y, S(22));
+      FSplit.MinSize := S(PIC_MIN_W);
+      FSplit.MaxSize := W - Gap - S(TEXT_MIN_W);
+      APicW := EnsureRange(APicW, FSplit.MinSize, FSplit.MaxSize);
+      FPicCard.SetBounds(Gap, Y, APicW, H);
+      FSplit.SetBounds(Gap + APicW, Y, Gap, H);
+      FTextCard.SetBounds(2 * Gap + APicW, Y, W - APicW - Gap, H);
+    end
+    else
+    begin
+      PH := 2 * S(PANE_PAD);
+      if FPicSourceLbl.Visible then Inc(PH, LineHeight(FPicSourceLbl, W - 2 * S(PANE_PAD)) + S(6));
+      Inc(PH, PictureHeight(W - 2 * S(PANE_PAD), Math.Max(S(40), Math.Min(S(PIC_ABOVE_H), H - Gap - S(130) - PH))));
+      FPicCard.SetBounds(Gap, Y, W, PH);
+      FTextCard.SetBounds(Gap, Y + PH + Gap, W, Math.Max(S(60), H - PH - Gap));
     end;
-    Inc(Y, S(10));
+    FPicCard.Visible := Pic;
+    FSplit.Visible := Pic and Wide;
+    if Pic then LayoutPicCard;
+    LayoutTextCard;
+  finally
+    FPlacing := False;
+  end;
+end;
+
+{ the height the picture takes at this width, at most ARoom }
+function TArtistInfoForm.PictureHeight(AWidth, ARoom: Integer): Integer;
+var
+  BW, BH: Integer;
+begin
+  if HasPicture and BitmapSize(FPicView.Bitmap, BW, BH) and (BW > 0) and (BH > 0) then
+    Result := Round(Math.Min(ARoom, AWidth * Double(BH) / BW))
+  else
+    Result := Math.Min(ARoom, Math.Min(S(180), AWidth));
+  Result := Math.Max(S(20), Result);
+end;
+
+procedure TArtistInfoForm.LayoutPicCard;
+var
+  P, W, H, L: Integer;
+begin
+  P := S(PANE_PAD);
+  W := Math.Max(S(20), FPicCard.Width - 2 * P);
+  L := 0;
+  if FPicSourceLbl.Visible then L := LineHeight(FPicSourceLbl, W);
+  H := FPicCard.Height - 2 * P;
+  if L > 0 then Dec(H, L + S(6));
+  H := PictureHeight(W, Math.Max(S(20), H));
+  FPicView.SetBounds(P, P, W, H);
+  if L > 0 then PlaceLine(FPicSourceLbl, P, P + H + S(6), W, L);
+end;
+
+procedure TArtistInfoForm.LayoutTextCard;
+var
+  P, W, H, L, I, TH: Integer;
+  Search: Boolean;
+begin
+  P := S(PANE_PAD);
+  W := Math.Max(S(40), FTextCard.Width - 2 * P);
+  H := FTextCard.Height;
+  Search := NothingFound;
+  FEditHint.Visible := FIsEditing;
+  FSearchLbl.Visible := Search;
+  for I := 0 to High(FSearch) do FSearch[I].Visible := Search;
+  if not Search then
+    for I := 1 to High(FSearchDot) do FSearchDot[I].Visible := False;
+  L := 0;
+  if FIsEditing then L := LineHeight(FEditHint, W)
+  else if Search then L := PlaceSearch(P, 0, W, False)
+  else if FSourceLbl.Visible then L := LineHeight(FSourceLbl, W);
+  if Search then
+  begin
+    { the links come right after the message }
+    TH := Ceil(TextHeightWrapped(FBioMemo.Text, UIFont(FBioMemo.TextSize), W - S(20))) + S(14);
+    TH := Math.Max(S(30), Math.Min(TH, H - 2 * P - L - S(8)));
+    FBioMemo.SetBounds(P, P, W, TH);
+    PlaceSearch(P, P + TH + S(8), W, True);
+    Exit;
+  end;
+  if FIsEditing then PlaceLine(FEditHint, P, H - P - L, W, L)
+  else if L > 0 then PlaceLine(FSourceLbl, P, H - P - L, W, L);
+  if L > 0 then Inc(L, S(8));
+  FBioMemo.SetBounds(P, P, W, Math.Max(S(30), H - 2 * P - L));
+end;
+
+{ whether the line of search links is shown: the lookup is over and brought no
+  text }
+function TArtistInfoForm.NothingFound: Boolean;
+begin
+  Result := FBioIsPlaceholder and (not FIsEditing) and (not FFetching) and (Trim(FCurrentArtist) <> '');
+end;
+
+{ the links one after the other from X, Y, on more lines where they do not fit;
+  the height they take }
+function TArtistInfoForm.PlaceSearch(X, Y, W: Integer; APlace: Boolean): Integer;
+var
+  I, At, LW, DW, LH: Integer;
+begin
+  LH := S(20);
+  Result := LH;
+  LW := Ceil(TextWidth(FSearchLbl.Caption, FSearchLbl.Font)) + S(4);
+  if APlace then FSearchLbl.SetBounds(X, Y, LW, LH);
+  At := LW + S(4);
+  for I := 0 to High(FSearch) do
+  begin
+    LW := Ceil(TextWidth(FSearch[I].Caption, FSearch[I].Font)) + S(4);
+    DW := 0;
+    if I > 0 then DW := S(16);
+    if (At > 0) and (At + DW + LW > W) then
+    begin
+      { a new line begins with its link, not with the dot before it }
+      At := 0;
+      DW := 0;
+      Inc(Result, LH);
+    end;
+    if APlace and (I > 0) then
+    begin
+      FSearchDot[I].HAlign := 1;
+      FSearchDot[I].SetBounds(X + At, Y + Result - LH, S(12), LH);
+      FSearchDot[I].Visible := DW > 0;
+    end;
+    if APlace then FSearch[I].SetBounds(X + At + DW, Y + Result - LH, LW, LH);
+    Inc(At, DW + LW);
+  end;
+end;
+
+procedure TArtistInfoForm.SearchClick(Sender: TObject);
+var
+  Url: string;
+begin
+  if FDemo then Exit;
+  Url := ArtistSearchUrl(TAuLabel(Sender).Tag, FCurrentArtist);
+  if Url <> '' then OpenURL(Url);
+end;
+
+{ the splitter gave the picture's pane another width }
+procedure TArtistInfoForm.PicCardResize(Sender: TObject);
+begin
+  if FPlacing or (not FSplit.Visible) then Exit;
+  UseDpiOf(Self);
+  PlacePanes(FPicCard.Width);
+end;
+
+procedure TArtistInfoForm.SplitMoved(Sender: TObject);
+begin
+  AppSettings.Data.ArtistPicW := Round(FPicCard.Width / UIScale);
+  LayoutControls;
+end;
+
+{ the panes as cards on the canvas, or on the window with a line between them }
+procedure TArtistInfoForm.ApplyCards;
+var
+  Pane, Behind: TAuRole;
+begin
+  if CardsOn then
+  begin
+    Pane := crSurface;
+    Behind := crCanvas;
   end
   else
   begin
-    FPicView.Visible := False;
-    FPicSourceLbl.Visible := False;
+    Pane := crBg;
+    Behind := crBg;
   end;
-  FPicView.Editing := FIsEditing;
-  if FIsEditing then FPicView.Cursor := crHandPoint else FPicView.Cursor := crDefault;
-  FStatsLbl.SetBounds(S(20), Y, W - S(40), S(22));
-  Inc(Y, S(30));
-  FBioMemo.Visible := BioVisible;
-  FBioMemo.SetBounds(S(20), Y, W - S(40), Math.Max(S(40), H - Y - Bottom));
-  FEditHint.Visible := FIsEditing;
-  FEditHint.SetBounds(S(20), H - S(34), W - S(40), S(22));
-  { as wide as its text (UpdateSource): only the text is the link }
-  FSourceLbl.SetBounds(S(20), H - S(34), FSourceLbl.Width, S(22));
+  TitleBar.BackRole := Behind;
+  TAuPanel(Body).BackRole := Behind;
+  FSplit.BackRole := Behind;
+  FSplit.Quiet := CardsOn;
+  FPicCard.BackRole := Pane;
+  FPicCard.Card := CardsOn;
+  FTextCard.BackRole := Pane;
+  FTextCard.Card := CardsOn;
+  if HandleAllocated then
+    RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN);
 end;
 
 procedure TArtistInfoForm.Resize;
 begin
   inherited Resize;
   LayoutControls;
-  { the size for the next time (not a maximized one) }
-  if Showing and (WindowState = wsNormal) then
-    SizeToRemember(AppSettings.Data.ArtistWinW, AppSettings.Data.ArtistWinH);
 end;
 
 function TArtistInfoForm.BioFilePath: string;
@@ -445,6 +740,41 @@ begin
   if FIsEditing then FBtnEdit.Hint := HINT_ARTIST_EDIT_DONE else FBtnEdit.Hint := HINT_ARTIST_EDIT_START;
   if FIsEditing then FPicView.Hint := HINT_ARTIST_IMG_EDIT else FPicView.Hint := '';
   FPicView.ShowHint := FIsEditing;
+end;
+
+{ the size of the biography's text, one step up or down; 0 = the standard size }
+procedure TArtistInfoForm.StepTextSize(Sender: TObject; ADelta: Integer);
+var
+  V: Integer;
+begin
+  if ADelta = 0 then V := READ_TEXT_SIZE
+  else V := EnsureRange(AppSettings.Data.ArtistTextSize + ADelta, READ_TEXT_MIN, READ_TEXT_MAX);
+  AppSettings.Data.ArtistTextSize := V;
+  FBioMemo.TextSize := V;
+end;
+
+procedure TArtistInfoForm.FillSizeItem(AItem: TAuMenuItem);
+begin
+  AItem.StepText := IntToStr(AppSettings.Data.ArtistTextSize);
+  AItem.StepLow := AppSettings.Data.ArtistTextSize <= READ_TEXT_MIN;
+  AItem.StepHigh := AppSettings.Data.ArtistTextSize >= READ_TEXT_MAX;
+end;
+
+procedure TArtistInfoForm.MenuSizeStep(Sender: TObject; ADelta: Integer);
+begin
+  StepTextSize(nil, ADelta);
+  FillSizeItem(TAuMenuItem(Sender));
+end;
+
+{ the text's right-click menu gets the line for its size, as the playlist's has }
+procedure TArtistInfoForm.BioMenu(Sender, AMenu: TObject);
+var
+  It: TAuMenuItem;
+begin
+  TAuMenu(AMenu).AddSeparator;
+  It := TAuMenu(AMenu).AddStepper('Text size', @MenuSizeStep, icNone, 'Ctrl +/-');
+  It.StepWidth := 30;
+  FillSizeItem(It);
 end;
 
 procedure TArtistInfoForm.BioChange(Sender: TObject);
@@ -513,7 +843,7 @@ begin
     FIsEditing := False;
     FBioMemo.ReadOnly := True;
     FBioMemo.Plain := True;
-    if (Trim(FBioText) = '') and not HasPicture then SetBioText(LBL_BIO_UNAVAILABLE, True);
+    if Trim(FBioText) = '' then SetBioText(LBL_BIO_UNAVAILABLE, True);
     UpdateSource;
     LayoutControls;
     UpdateButtons;
@@ -526,14 +856,15 @@ function TArtistInfoForm.SaveImageBytes(const ABytes: TBytes): Boolean;
 var
   B, Check: TGfxBitmap;
   ImgFile, Tmp: string;
-  Placed: Boolean;
+  Placed, Asking: Boolean;
 begin
   Result := False;
   if (Length(ABytes) < 8) or (Trim(FCurrentArtist) = '') or FDemo then Exit;
-  StopTimer;
-  CancelLookup;
   B := ImageFromBytes(ABytes, MAX_ARTIST_IMAGE_PX);
   if B = nil then Exit;
+  Asking := FFetching;
+  StopTimer;
+  CancelLookup;
   ImgFile := ImageFilePath;
   Tmp := ChangeFileExt(ImgFile, '.tmp.jpg');
   try
@@ -565,6 +896,13 @@ begin
   finally
     if B <> nil then DisposeBitmap(B);
     if FileExists(Tmp) then SysUtils.DeleteFile(Tmp);
+    { the text was still on its way: it is asked for again, and the lookup
+      keeps the user's own picture }
+    if Asking then
+    begin
+      FFetching := True;
+      FLoadTimer.Enabled := True;
+    end;
   end;
   if Result then
   begin
@@ -781,7 +1119,9 @@ begin
     end;
   end;
   SetPicture(nil);
-  if (not FIsEditing) and (not FBioIsPlaceholder) and (Trim(FBioText) = '') then
+  { (also in place of the note that it is being looked up: that was ended) }
+  if (not FIsEditing) and (Trim(FBioText) = '') and
+     ((not FBioIsPlaceholder) or (FBioMemo.Text = LBL_FETCHING_INFO)) then
     SetBioText(LBL_BIO_UNAVAILABLE, True);
   LayoutControls;
   UpdateButtons;
@@ -819,77 +1159,10 @@ begin
   FPicMenu.PopupAtCursor;
 end;
 
-{ the picture as shown onto the clipboard, as a bitmap (CF_DIB) that other
-  programs take; the colours are stored without the alpha multiplied in }
+{ the picture as shown onto the clipboard }
 function TArtistInfoForm.CopyPicture: Boolean;
-var
-  B: TGfxBitmap;
-  H: HGLOBAL;
-  P: PByte;
-  Hdr: PBitmapInfoHeader;
-  Src: PARGB;
-  Dst: PByte;
-  X, Y, A: Integer;
-  C: TARGB;
 begin
-  Result := False;
-  if not HasPicture then Exit;
-  B := FPicView.Bitmap;
-  if (B.Width <= 0) or (B.Height <= 0) or (B.Bits = nil) then Exit;
-  H := GlobalAlloc(GMEM_MOVEABLE, SizeOf(TBitmapInfoHeader) + PtrUInt(B.Width) * PtrUInt(B.Height) * 4);
-  if H = 0 then Exit;
-  P := GlobalLock(H);
-  if P = nil then
-  begin
-    GlobalFree(H);
-    Exit;
-  end;
-  try
-    Hdr := PBitmapInfoHeader(P);
-    FillChar(Hdr^, SizeOf(TBitmapInfoHeader), 0);
-    Hdr^.biSize := SizeOf(TBitmapInfoHeader);
-    Hdr^.biWidth := B.Width;
-    Hdr^.biHeight := B.Height;          // positive: the bottom row first
-    Hdr^.biPlanes := 1;
-    Hdr^.biBitCount := 32;
-    Hdr^.biCompression := BI_RGB;
-    Dst := P + SizeOf(TBitmapInfoHeader);
-    for Y := B.Height - 1 downto 0 do
-    begin
-      Src := B.Row(Y);
-      for X := 0 to B.Width - 1 do
-      begin
-        C := Src[X];
-        A := C shr 24;
-        if A = 0 then
-        begin
-          Dst[0] := 255; Dst[1] := 255; Dst[2] := 255;
-        end
-        else
-        begin
-          Dst[0] := Math.Min(255, (C and $FF) * 255 div A);
-          Dst[1] := Math.Min(255, ((C shr 8) and $FF) * 255 div A);
-          Dst[2] := Math.Min(255, ((C shr 16) and $FF) * 255 div A);
-        end;
-        Dst[3] := 0;
-        Inc(Dst, 4);
-      end;
-    end;
-  finally
-    GlobalUnlock(H);
-  end;
-  if not OpenClipboard(Handle) then
-  begin
-    GlobalFree(H);
-    Exit;
-  end;
-  try
-    EmptyClipboard;
-    Result := SetClipboardData(CF_DIB, H) <> 0;
-    if not Result then GlobalFree(H);
-  finally
-    CloseClipboard;
-  end;
+  Result := HasPicture and CopyBitmapToClipboard(FPicView.Bitmap, Handle);
 end;
 
 procedure TArtistInfoForm.MnCopyPicture(Sender: TObject);
@@ -924,7 +1197,7 @@ begin
       FModalPromptActive := False;
     end;
   end;
-  LoadArtist(FCurrentArtist, True);
+  LoadArtist(FCurrentArtist, True, FCurrentMbId);
 end;
 
 procedure TArtistInfoForm.KeyDown(var Key: Word; Shift: TShiftState);
@@ -943,6 +1216,20 @@ begin
   begin
     Key := 0;
     PicClick(nil);
+    Exit;
+  end;
+  { the size of the text, as in the help: Ctrl with plus / minus (on some
+    keyboards the plus needs Shift), Ctrl+0 for the standard size }
+  if (Shift - [ssShift] = [ssCtrl]) and (Key in [VK_ADD, VK_OEM_PLUS, VK_SUBTRACT, VK_OEM_MINUS]) then
+  begin
+    if Key in [VK_ADD, VK_OEM_PLUS] then StepTextSize(nil, 1) else StepTextSize(nil, -1);
+    Key := 0;
+    Exit;
+  end;
+  if (Shift = [ssCtrl]) and (Key in [Ord('0'), VK_NUMPAD0]) then
+  begin
+    StepTextSize(nil, 0);
+    Key := 0;
     Exit;
   end;
   if (Key = Ord('C')) and (Shift = [ssCtrl, ssShift]) then
@@ -988,7 +1275,7 @@ end;
 
 { ---- loading ---- }
 
-procedure TArtistInfoForm.LoadArtist(const AArtist: string; ForceRefresh: Boolean);
+procedure TArtistInfoForm.LoadArtist(const AArtist: string; ForceRefresh: Boolean; const AMbId: string);
 begin
   SaveBioIfNeeded;
   FIsEditing := False;
@@ -1016,6 +1303,7 @@ begin
   FFetching := True;
   FQueuedArtist := AArtist;
   FQueuedForce := ForceRefresh;
+  FCurrentMbId := AMbId;
   UpdateSource;
   LayoutControls;
   UpdateButtons;
@@ -1069,7 +1357,7 @@ begin
   FFetching := True;
   FAskedStored := (not FQueuedForce) and FileExists(BioFilePath);
   FAskedAt := GetTickCount64;
-  FScraper.RequestArtist(FQueuedArtist, FQueuedForce, Some);
+  FScraper.RequestArtist(FQueuedArtist, FQueuedForce, Some, FCurrentMbId);
 end;
 
 procedure TArtistInfoForm.BioReceived(const AArtistName, ABioText, AImagePath: string);
@@ -1094,12 +1382,8 @@ begin
   if (csDestroying in ComponentState) or (AArtistName <> FCurrentArtist) or FIsEditing then Exit;
   FFetching := False;
   if (AImagePath <> '') and FileExists(AImagePath) then SetPicture(ImageFromFile(AImagePath, 1600));
-  if HasPicture and IsPlaceholderBioText(ABioText) then
-    SetBioText('', False)
-  else
-    SetBioText(ABioText, (Trim(ABioText) <> '') and IsPlaceholderBioText(ABioText));
-  if (FBioText = '') and not FBioIsPlaceholder and not HasPicture then
-    SetBioText(LBL_BIO_UNAVAILABLE, True);
+  if Trim(ABioText) = '' then SetBioText(LBL_BIO_UNAVAILABLE, True)
+  else SetBioText(ABioText, IsPlaceholderBioText(ABioText));
   UpdateSource;
   LayoutControls;
   UpdateButtons;
@@ -1110,13 +1394,14 @@ begin
       [AArtistName, FROM_TEXT[FAskedStored], Integer(Came - FAskedAt), Integer(Took), Length(ABioText)]));
 end;
 
-procedure TArtistInfoForm.ShowDemo(const AArtist, ABio, AStats: string; AEditing: Boolean);
+procedure TArtistInfoForm.ShowDemo(const AArtist, ABio, AStats: string; AEditing: Boolean; APicture: TGfxBitmap);
 begin
   FCurrentArtist := AArtist;
   FArtistLbl.Caption := AArtist;
   FStatsLbl.Caption := AStats;
-  SetBioText(ABio, False);
+  if (ABio = '') and not AEditing then SetBioText(LBL_BIO_UNAVAILABLE, True) else SetBioText(ABio, False);
   FDemo := True;
+  SetPicture(APicture);
   if AEditing then
   begin
     FIsEditing := True;
@@ -1127,20 +1412,14 @@ begin
   begin
     FSourceLbl.Caption := LBL_BIO_SOURCE_WIKIPEDIA;
     FSourceLbl.FitWidth;
-    FSourceLbl.Visible := True;
+    FSourceLbl.Visible := ABio <> '';
     {$IFDEF DEBUG}
     { --shot-artist-pic=<picture file>: that picture with a made-up credit }
     if Application.HasOption('shot-artist-pic') then
-    begin
       SetPicture(ImageFromFile(Application.GetOptionValue('shot-artist-pic'), 1600));
-      if HasPicture then
-      begin
-        FPicSourceLbl.Caption := PictureCreditLine('A. Photographer', 'CC BY-SA 4.0');
-        FPicSourceLbl.FitWidth;
-        FPicSourceLbl.Visible := True;
-      end;
-    end;
     {$ENDIF}
+    FPicSourceLbl.Caption := PictureCreditLine('A. Photographer', 'CC BY-SA 4.0');
+    FPicSourceLbl.Visible := HasPicture;
   end;
   LayoutControls;
   UpdateButtons;

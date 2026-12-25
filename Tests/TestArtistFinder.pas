@@ -18,7 +18,8 @@ interface
 
 uses
   Classes, SysUtils, Process, fpcunit, testregistry, uArtistFinder, uLastFmScraper, uAppConsts,
-  AuArtistInfo, TestHelpers, uAppStrings;
+  AuArtistInfo, AuLog, TestHelpers, uAppStrings, ALMetadata, ALCueSheet, AuAudioTypes, AudioTag, baseTag,
+  tag_vorbis;
 
 type
   TTestArtistFinder = class(TTestCase)
@@ -54,6 +55,13 @@ type
     procedure ArtistsOfOneNameWithoutAlbumsFindNothing;
     procedure ArtistsOfOneNameAreToldApartOnThePath;
     procedure NoAnswerOnTheWayFindsNothing;
+    procedure TheIdOfTheTagsLeadsStraightToTheArticle;
+    procedure AnIdLeftBehindInATagIsNotBelieved;
+    procedure AnArtistWikidataDoesNotKnowIsNotReplacedByAnother;
+    procedure WikidataByNameTakesOnlyTheOneOfThatName;
+    procedure TheNameSearchAsksOnlyForMusicArtists;
+    procedure TheTagsSayWhoseIdItIs;
+    procedure TheIdsAreReadFromEveryKindOfTag;
     procedure TheIdsSurviveTheirFile;
     procedure TheProgramSaysWhoItIs;
     procedure BrokenAnswersGiveNothing;
@@ -80,6 +88,9 @@ type
     procedure ASourceThatIsNoPageGivesNoLine;
     procedure TheDescriptionStandsInOnlyWithoutAnArticle;
     procedure ARequestWithoutAnAnswerIsToldFromNotFound;
+    procedure ABusyMusicBrainzIsAskedAgainFiveTimes;
+    procedure TheWaitAServerAsksForIsKept;
+    procedure AnyOtherAnswerIsNotAskedForAgain;
     procedure AnEmptyLookupIsRememberedPerLanguage;
     procedure ACancelledLookupPutsNoPictureInPlace;
     procedure TheUsersPictureComesAfterADownload;
@@ -210,7 +221,7 @@ begin
   AssertTrue(U, Pos('release-group?query=artist%3A%22Nova%22%20AND%20%28releasegroup%3A%22One%22%20OR%20' +
     'releasegroup%3A%22Two%22%20OR%20releasegroup%3A%22Three%22%29&', U) > 0);
   AssertEquals(0, Pos('Four', U));
-  AssertEquals('https://musicbrainz.org/ws/2/artist/' + ID_A + '?inc=url-rels&fmt=json', MbArtistUrl(UpperCase(ID_A)));
+  AssertEquals('https://musicbrainz.org/ws/2/artist/' + ID_A + '?inc=aliases+url-rels&fmt=json', MbArtistUrl(UpperCase(ID_A)));
   AssertEquals('https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q12345&props=sitelinks%7Cdescriptions' +
     '&languages=en&sitefilter=enwiki&format=json', WikidataSiteUrl('Q12345', 'enwiki'));
 end;
@@ -337,10 +348,11 @@ begin
     FindArtistArticle('The Example Quartet', ['Any Album'], Ids, @Fetch, 'enwiki'));
   AssertEquals(ID_A, Ids.MbId);
   AssertEquals('Q12345', Ids.Item);
-  AssertEquals('Search, Wikidata by the id, item', 3, FAsked.Count);
-  AssertTrue(FAsked[0], Pos('artist?query=', FAsked[0]) > 0);
-  AssertTrue(FAsked[1], Pos('haswbstatement%3AP434%3D' + ID_A, FAsked[1]) > 0);
-  AssertTrue(FAsked[2], Pos('wbgetentities&ids=Q12345', FAsked[2]) > 0);
+  AssertEquals('Wikidata by name, search, Wikidata by the id, item', 4, FAsked.Count);
+  AssertTrue(FAsked[0], Pos('inlabel%3A%22The%20Example%20Quartet%22', FAsked[0]) > 0);
+  AssertTrue(FAsked[1], Pos('artist?query=', FAsked[1]) > 0);
+  AssertTrue(FAsked[2], Pos('haswbstatement%3AP434%3D' + ID_A, FAsked[2]) > 0);
+  AssertTrue(FAsked[3], Pos('wbgetentities&ids=Q12345', FAsked[3]) > 0);
   AssertEquals('One artist of the name: the albums are not asked', 0, AskedCount('release-group'));
   AssertEquals('One request to MusicBrainz', 1, AskedCount('musicbrainz.org'));
 
@@ -356,8 +368,8 @@ begin
   Ids.Item := '';
   AssertEquals('The Example Quartet (band)',
     FindArtistArticle('The Example Quartet', [], Ids, @Fetch, 'enwiki'));
-  AssertEquals(4, FAsked.Count);
-  AssertTrue(FAsked[2], Pos('artist/' + ID_A + '?inc=url-rels', FAsked[2]) > 0);
+  AssertEquals(5, FAsked.Count);
+  AssertTrue(FAsked[3], Pos('artist/' + ID_A + '?inc=aliases+url-rels', FAsked[3]) > 0);
   AssertEquals('Q12345', Ids.Item);
 end;
 
@@ -401,13 +413,13 @@ begin
   Ids.MbId := '';
   Ids.Item := '';
   AssertEquals('', FindArtistArticle('Nova', [], Ids, @Fetch, 'enwiki'));
-  AssertEquals('The search alone', 1, FAsked.Count);
+  AssertEquals('The two searches alone', 2, FAsked.Count);
   AssertEquals('Nobody is taken by chance', '', Ids.MbId);
   { albums that MusicBrainz does not know under that name }
   FAsked.Clear;
   Answer('release-group?query=', '{"count":0,"release-groups":[]}');
   AssertEquals('', FindArtistArticle('Nova', ['Unknown Album'], Ids, @Fetch, 'enwiki'));
-  AssertEquals(2, FAsked.Count);
+  AssertEquals(3, FAsked.Count);
   AssertEquals('', Ids.MbId);
 end;
 
@@ -427,8 +439,8 @@ begin
   AssertEquals('Nova (Italian singer)', FindArtistArticle('Nova', ['Second Light'], Ids, @Fetch, 'enwiki'));
   AssertEquals(ID_B, Ids.MbId);
   AssertEquals('Q777', Ids.Item);
-  AssertEquals(4, FAsked.Count);
-  AssertTrue(FAsked[1], Pos('releasegroup%3A%22Second%20Light%22', FAsked[1]) > 0);
+  AssertEquals(5, FAsked.Count);
+  AssertTrue(FAsked[2], Pos('releasegroup%3A%22Second%20Light%22', FAsked[2]) > 0);
 end;
 
 procedure TTestArtistFinder.NoAnswerOnTheWayFindsNothing;
@@ -437,9 +449,9 @@ var
 begin
   Ids.MbId := '';
   Ids.Item := '';
-  { no answer to the search }
+  { no answer to either search }
   AssertEquals('', FindArtistArticle('The Example Quartet', [], Ids, @Fetch, 'enwiki'));
-  AssertEquals(1, FAsked.Count);
+  AssertEquals(2, FAsked.Count);
   { the search answers, the entry does not: the artist is known for next time }
   FAsked.Clear;
   Answer('artist?query=', SEARCH_ONE);
@@ -457,6 +469,239 @@ begin
   FAsked.Clear;
   AssertEquals('', FindArtistArticle('   ', [], Ids, @Fetch, 'enwiki'));
   AssertEquals(0, FAsked.Count);
+end;
+
+{ the id of a file's tags: Wikidata by the id, the item with its names - no
+  search, and nothing asked of MusicBrainz }
+procedure TTestArtistFinder.TheIdOfTheTagsLeadsStraightToTheArticle;
+const
+  ITEM = '{"entities":{"Q12345":{"type":"item","id":"Q12345","labels":{"mul":{"language":"mul",' +
+    '"value":"The Example Quartet"}},"aliases":{"en":[{"language":"en","value":"T.E.Q."}]},' +
+    '"descriptions":{"en":{"value":"Dutch band"}},' +
+    '"sitelinks":{"nlwiki":{"title":"The Example Quartet"}}}}}';
+var
+  Ids: TArtistIds;
+  Site, Desc: string;
+begin
+  Answer('P434%3D' + ID_A, WD_OF_A);
+  Answer('ids=Q12345', ITEM);
+  Ids := Default(TArtistIds);
+  AssertEquals('The Example Quartet', FindArtistArticleEx('the example quartet', [], Ids, @Fetch,
+    ['enwiki', 'nlwiki'], Site, Desc, UpperCase(ID_A)));
+  AssertEquals('nlwiki', Site);
+  AssertEquals('Dutch band', Desc);
+  AssertEquals(ID_A, Ids.MbId);
+  AssertEquals('Q12345', Ids.Item);
+  AssertEquals(2, FAsked.Count);
+  AssertEquals(0, AskedCount('musicbrainz.org'));
+  { known already: the item alone is asked }
+  FAsked.Clear;
+  AssertEquals('The Example Quartet', FindArtistArticleEx('The Example Quartet', [], Ids, @Fetch,
+    ['nlwiki'], Site, Desc, ID_A));
+  AssertEquals(1, FAsked.Count);
+  { an earlier search by name found another artist: the tag counts }
+  FAsked.Clear;
+  Ids.MbId := ID_B;
+  Ids.Item := 'Q777';
+  AssertEquals('Another name of the artist fits too', 'The Example Quartet', FindArtistArticleEx('T.E.Q.', [], Ids, @Fetch,
+    ['nlwiki'], Site, Desc, ID_A));
+  AssertEquals(ID_A, Ids.MbId);
+  AssertEquals('Q12345', Ids.Item);
+  { what is no id is passed over }
+  FAsked.Clear;
+  FindArtistArticleEx('The Example Quartet', [], Ids, @Fetch, ['nlwiki'], Site, Desc, 'P434|x');
+  AssertEquals(1, FAsked.Count);
+end;
+
+{ the artist was corrected in the tags, the id of the earlier one is still
+  there: its artist has another name, so the name is looked up }
+procedure TTestArtistFinder.AnIdLeftBehindInATagIsNotBelieved;
+var
+  Ids: TArtistIds;
+  Site, Desc: string;
+begin
+  Answer('P434%3D' + ID_A, WD_OF_A);
+  Answer('ids=Q12345', '{"entities":{"Q12345":{"id":"Q12345","labels":{"en":{"value":"Somebody Else"}},' +
+    '"aliases":[],"sitelinks":{"enwiki":{"title":"Somebody Else"}}}}}');
+  Answer('artist?query=', SEARCH_TWO);
+  Answer('release-group?query=', ALBUMS_OF_B);
+  Answer('P434%3D' + ID_B, WD_OF_B);
+  Answer('ids=Q777', ITEM_777);
+  Ids := Default(TArtistIds);
+  AssertEquals('Nova (Italian singer)', FindArtistArticleEx('Nova', ['Second Light'], Ids, @Fetch,
+    ['enwiki'], Site, Desc, ID_A));
+  AssertEquals(ID_B, Ids.MbId);
+  { the same when only MusicBrainz knows that id }
+  FAsked.Clear;
+  FParts.Clear;
+  FAnswers.Clear;
+  Answer('P434%3D' + ID_A, WD_NONE);
+  Answer('artist/' + ID_A, ENTRY_A);
+  Answer('artist?query=', SEARCH_TWO);
+  Answer('release-group?query=', ALBUMS_OF_B);
+  Answer('P434%3D' + ID_B, WD_OF_B);
+  Answer('ids=Q777', ITEM_777);
+  Ids := Default(TArtistIds);
+  AssertEquals('Nova (Italian singer)', FindArtistArticleEx('Nova', ['Second Light'], Ids, @Fetch,
+    ['enwiki'], Site, Desc, ID_A));
+  AssertEquals(ID_B, Ids.MbId);
+end;
+
+{ the tags name an artist without an item: another artist of the name, whom
+  Wikidata does know, is never taken instead }
+procedure TTestArtistFinder.AnArtistWikidataDoesNotKnowIsNotReplacedByAnother;
+var
+  Ids: TArtistIds;
+  Site, Desc: string;
+begin
+  Answer('P434%3D' + ID_A, WD_NONE);
+  Answer('inlabel', WD_OF_B);
+  Answer('ids=Q777', '{"entities":{"Q777":{"id":"Q777","labels":{"en":{"value":"The Example Quartet"}},' +
+    '"sitelinks":{"enwiki":{"title":"The wrong one"}}}}}');
+  { MusicBrainz does not answer: nobody, and nothing is kept }
+  Ids := Default(TArtistIds);
+  AssertEquals('', FindArtistArticleEx('The Example Quartet', [], Ids, @Fetch, ['enwiki'], Site, Desc, ID_A));
+  AssertEquals('', Ids.MbId);
+  AssertEquals(0, AskedCount('inlabel'));
+  { it answers, without an item: the artist is known, an article is not }
+  FAsked.Clear;
+  Answer('artist/' + ID_A, '{"id":"' + ID_A + '","name":"Example Quartet","aliases":[{"name":"The Example Quartet"}],"relations":[]}');
+  AssertEquals('', FindArtistArticleEx('The Example Quartet', [], Ids, @Fetch, ['enwiki'], Site, Desc, ID_A));
+  AssertEquals(ID_A, Ids.MbId);
+  AssertEquals('', Ids.Item);
+  AssertEquals(0, AskedCount('inlabel'));
+  { two entries joined since the file was tagged: the id of today, its item }
+  FAsked.Clear;
+  Ids := Default(TArtistIds);
+  Answer('P434%3D' + ID_C, WD_NONE);
+  Answer('artist/' + ID_C, ENTRY_A);
+  Answer('ids=Q12345', ITEM_12345);
+  AssertEquals('The Example Quartet (band)', FindArtistArticleEx('The Example Quartet', [], Ids, @Fetch,
+    ['enwiki'], Site, Desc, ID_C));
+  AssertEquals(ID_A, Ids.MbId);
+end;
+
+{ exactly one item with that name, and every item seen; anything else is left
+  to MusicBrainz, which asks for the albums }
+procedure TTestArtistFinder.WikidataByNameTakesOnlyTheOneOfThatName;
+const
+  HITS = '{"query":{"searchinfo":{"totalhits":%d},"search":[{"title":"Q777"},{"title":"Q888"}]}}';
+  NAMES = '{"entities":{"Q777":{"id":"Q777","labels":{"%s":{"value":"%s"}}},' +
+    '"Q888":{"id":"Q888","labels":{"en":{"value":"%s"}},"aliases":{"en":[{"value":"Nova"}]}}}}';
+var
+  Ids: TArtistIds;
+  Items: TStringArray;
+
+  procedure Look(ATotal: Integer; const ALang, AFirst, ASecond, AWant, AWhat: string; AMusicBrainz: Integer);
+  begin
+    FAsked.Clear;
+    FParts.Clear;
+    FAnswers.Clear;
+    Answer('inlabel', Format(HITS, [ATotal]));
+    Answer('ids=Q777%7CQ888', Format(NAMES, [ALang, AFirst, ASecond]));
+    Answer('ids=Q777', ITEM_777);
+    Ids := Default(TArtistIds);
+    AssertEquals(AWhat, AWant, FindArtistArticle('Nova', [], Ids, @Fetch, 'enwiki'));
+    AssertEquals(AWhat, AMusicBrainz, AskedCount('musicbrainz.org'));
+  end;
+
+begin
+  Ids := Default(TArtistIds);
+  Look(2, 'en', 'Nova', 'Nova Trio', 'Nova (Italian singer)', 'One of the name', 0);
+  AssertEquals('Q777', Ids.Item);
+  AssertEquals(3, FAsked.Count);
+  Look(2, 'mul', 'NOVA', 'Nova Trio', 'Nova (Italian singer)', 'The name for all languages', 0);
+  Look(2, 'en', 'Nova', 'nova', '', 'Two of the name', 1);
+  Look(3, 'en', 'Nova', 'Nova Trio', '', 'More items than were named', 1);
+  Look(2, 'en', 'Nova Quintet', 'Nova Trio', '', 'It is another name only', 1);
+  AssertFalse(ParseWikidataByName('{"query":{"search":[{"title":"Q1"}]}}', Items));
+  AssertFalse(ParseWikidataByName('{"query":{"searchinfo":{"totalhits":1},"search":[{"title":"Q1&x"}]}}', Items));
+  AssertEquals(0, Length(Items));
+  AssertTrue(ParseWikidataByName(WD_NONE, Items));
+  AssertFalse(ParseWikidataByName('[1,2', Items));
+  AssertEquals('', ChooseWikidataName('{"entities":[]}', 'Nova'));
+  AssertEquals('', ChooseWikidataName('{"entities":{"Q1":{"id":"Q1","labels":[]}}}', 'Nova'));
+end;
+
+procedure TTestArtistFinder.TheNameSearchAsksOnlyForMusicArtists;
+var
+  U: string;
+begin
+  U := WikidataByNameUrl(' AC/DC "live" ');
+  AssertTrue(U, Pos('srsearch=haswbstatement%3AP434%20inlabel%3A%22AC%2FDC%20%5C%22live%5C%22%22&', U) > 0);
+  AssertTrue(U, Pos('https://www.wikidata.org/', U) = 1);
+  U := WikidataNamesUrl(['Q1', 'Q2'], ['en', 'nl', '']);
+  AssertTrue(U, Pos('ids=Q1%7CQ2&props=labels&languages=en%7Cmul%7Cnl&', U) > 0);
+end;
+
+{ the ids belong to the names in their order; anything unclear says nothing }
+procedure TTestArtistFinder.TheTagsSayWhoseIdItIs;
+begin
+  AssertEquals('The artist', ID_A, ArtistIdOfTags('nova', 'Nova', '', '', UpperCase(ID_A), ''));
+  AssertEquals('The album artist', ID_B, ArtistIdOfTags('Nova', 'Someone', 'Nova', '', ID_A, ID_B));
+  AssertEquals('Second of two', ID_B, ArtistIdOfTags('Nova', 'Someone; Nova', '', '', ID_A + '; ' + ID_B, ''));
+  AssertEquals('Joined by a slash', ID_B, ArtistIdOfTags('Nova', 'Someone; Nova', '', '', ID_A + '/' + ID_B, ''));
+  AssertEquals('By the list of names', ID_B, ArtistIdOfTags('Nova', 'Someone feat. Nova', '', 'Someone;Nova', ID_A + ';' + ID_B, ''));
+  AssertEquals('Two ids for one text', '', ArtistIdOfTags('Someone feat. Nova', 'Someone feat. Nova', '', '', ID_A + ';' + ID_B, ''));
+  AssertEquals('One id for two names', '', ArtistIdOfTags('Nova', 'Nova; Someone', '', '', ID_A, ''));
+  AssertEquals('A person without an id', '', ArtistIdOfTags('A Composer', 'Nova', 'Nova', '', ID_A, ID_A));
+  AssertEquals('Two ids for the name', '', ArtistIdOfTags('Nova', 'Nova', 'Nova', '', ID_A, ID_B));
+  AssertEquals('The same id twice', ID_A, ArtistIdOfTags('Nova', 'Nova', 'Nova', '', ID_A, ID_A));
+  AssertEquals('No id', '', ArtistIdOfTags('Nova', 'Nova', '', '', 'unknown', ''));
+  AssertEquals('No name', '', ArtistIdOfTags(' ', ' ', '', '', ID_A, ''));
+end;
+
+procedure TTestArtistFinder.TheIdsAreReadFromEveryKindOfTag;
+var
+  F: string;
+  R: TTagReader;
+  M: TAudioMetadata;
+begin
+  AssertTrue(MbTagKindOf('MUSICBRAINZ_ARTISTID') = mtArtistIds);
+  AssertTrue(MbTagKindOf('MusicBrainz Artist Id') = mtArtistIds);
+  AssertTrue(MbTagKindOf('MusicBrainz/Album Artist Id') = mtAlbumArtistIds);
+  AssertTrue(MbTagKindOf('Artists') = mtArtistNames);
+  AssertTrue(MbTagKindOf('WM/ARTISTS') = mtArtistNames);
+  AssertTrue(MbTagKindOf('ARTIST') = mtNone);
+  AssertTrue(MbTagKindOf('MUSICBRAINZ_ALBUMID') = mtNone);
+  F := FDir + 'ids.flac';
+  WritePatternFlac(F, 44100);
+  try
+    R := GetFileTagsObject(F);
+    try
+      R.Tags.SetFrameValue('TITLE', 'A Title', TVorbisFrame);
+      R.Tags.SetFrameValue('ARTIST', 'Nova', TVorbisFrame);
+      R.Tags.SetFrameValue('MUSICBRAINZ_ARTISTID', ID_A, TVorbisFrame);
+      R.Tags.SetFrameValue('MUSICBRAINZ_ALBUMARTISTID', ID_B, TVorbisFrame);
+      R.Tags.SetFrameValue('CUESHEET', 'FILE "ids.wav" WAVE'#10'TRACK 01 AUDIO'#10'TITLE "One"'#10'PERFORMER "Other"'#10 +
+        'INDEX 01 00:00:00'#10'TRACK 02 AUDIO'#10'TITLE "Two"'#10'INDEX 01 00:00:30'#10, TVorbisFrame);
+      AssertTrue(R.UpdateFile);
+    finally
+      R.Free;
+    end;
+    M := ReadTrackMetadata(F, False);
+    AssertEquals(ID_A, M.MbArtistIds);
+    AssertEquals(ID_B, M.MbAlbumArtistIds);
+    ForgetCueSheets;
+    CueFilesEnabled := True;
+    M := ReadTrackMetadata(CueTrackPath(F, 1), False);
+    AssertEquals('One', M.Title);
+    AssertEquals('A track of a sheet has names of its own', '', M.MbArtistIds + M.MbAlbumArtistIds);
+  finally
+    ForgetCueSheets;
+    SysUtils.DeleteFile(F);
+  end;
+  F := FDir + 'ids.wav';
+  WriteTestWav(F);
+  try
+    AddWavId3Tag(F, ['TIT2', 'A Title', 'TPE1', 'Someone feat. Nova', 'TXXX', 'MusicBrainz Artist Id'#0 + ID_A + '/' + ID_B,
+      'TXXX', 'ARTISTS'#0'Someone; Nova', 'TXXX', 'MusicBrainz Album Id'#0 + ID_C]);
+    M := ReadTrackMetadata(F, False);
+    AssertEquals('', M.MbAlbumArtistIds);
+    AssertEquals(ID_B, ArtistIdOfTags('Nova', M.Artist, M.AlbumArtist, M.MbArtistNames, M.MbArtistIds, M.MbAlbumArtistIds));
+  finally
+    SysUtils.DeleteFile(F);
+  end;
 end;
 
 procedure TTestArtistFinder.TheIdsSurviveTheirFile;
@@ -1040,6 +1285,84 @@ begin
   AssertTrue(RequestWentUnanswered(True, 500));
 end;
 
+{ MusicBrainz refuses a part of all requests while its servers are busy: the
+  same request goes out again five times, never sooner than its rule of one a
+  second, the waits not getting shorter and about ten seconds in all }
+procedure TTestArtistFinder.ABusyMusicBrainzIsAskedAgainFiveTimes;
+var
+  P: TMusicBrainzPace;
+  T: QWord;
+  I: Integer;
+  W, Last, Sum: Int64;
+begin
+  P := Default(TMusicBrainzPace);
+  AssertEquals('The first request waits for nothing', 0, MusicBrainzWaitMs(P, 5000));
+  T := 5000;
+  Last := 0;
+  Sum := 0;
+  for I := 1 to 5 do
+  begin
+    AssertTrue('Again after refusal ' + IntToStr(I), MusicBrainzAskAgain(P, T, 503, 1));
+    W := MusicBrainzWaitMs(P, T);
+    AssertTrue('More than a second apart', W > 1000);
+    AssertTrue('Not sooner than before', W >= Last);
+    AssertTrue(MusicBrainzWaitIsShort(W));
+    AssertEquals('One millisecond early', 1, MusicBrainzWaitMs(P, T + QWord(W) - 1));
+    AssertEquals('The wait is over', 0, MusicBrainzWaitMs(P, T + QWord(W)));
+    Last := W;
+    Sum := Sum + W;
+    T := T + QWord(W);
+  end;
+  AssertTrue('About ten seconds in all, not ' + IntToStr(Sum), (Sum > 6000) and (Sum <= 10000));
+  AssertFalse('The sixth refusal is the last', MusicBrainzAskAgain(P, T, 503, 1));
+  AssertTrue('The next request keeps its distance', MusicBrainzWaitMs(P, T) > 1000);
+  P := Default(TMusicBrainzPace);
+  AssertTrue('Too many requests is a refusal too', MusicBrainzAskAgain(P, T, 429, 0));
+end;
+
+{ a wait the server names is kept when it is the longer one; a long one is
+  kept too, but the lookup goes on without an answer }
+procedure TTestArtistFinder.TheWaitAServerAsksForIsKept;
+var
+  P: TMusicBrainzPace;
+begin
+  P := Default(TMusicBrainzPace);
+  AssertTrue(MusicBrainzAskAgain(P, 1000, 503, 3));
+  AssertEquals(3000, MusicBrainzWaitMs(P, 1000));
+  AssertTrue(MusicBrainzAskAgain(P, 4000, 503, 5));
+  AssertEquals(5000, MusicBrainzWaitMs(P, 4000));
+
+  P := Default(TMusicBrainzPace);
+  AssertFalse('A minute is not waited for', MusicBrainzAskAgain(P, 1000, 503, 60));
+  AssertEquals('and not asked within it', 60000, MusicBrainzWaitMs(P, 1000));
+  AssertFalse(MusicBrainzWaitIsShort(MusicBrainzWaitMs(P, 1000)));
+  AssertTrue('Near its end it is', MusicBrainzWaitIsShort(MusicBrainzWaitMs(P, 57000)));
+
+  P := Default(TMusicBrainzPace);
+  AssertFalse(MusicBrainzAskAgain(P, 1000, 503, MaxInt));
+  AssertEquals('Five minutes at most', 300000, MusicBrainzWaitMs(P, 1000));
+  P := Default(TMusicBrainzPace);
+  AssertTrue('A senseless number is none', MusicBrainzAskAgain(P, 1000, 503, -7));
+  AssertTrue(MusicBrainzWaitMs(P, 1000) > 1000);
+end;
+
+{ an answer, a "not found", an error of the server and no answer at all are
+  not asked for again; the next request keeps its distance }
+procedure TTestArtistFinder.AnyOtherAnswerIsNotAskedForAgain;
+const
+  STATES: array[0..3] of Integer = (200, 404, 500, 0);
+var
+  P: TMusicBrainzPace;
+  I: Integer;
+begin
+  for I := Low(STATES) to High(STATES) do
+  begin
+    P := Default(TMusicBrainzPace);
+    AssertFalse(IntToStr(STATES[I]), MusicBrainzAskAgain(P, 1000, STATES[I], 9));
+    AssertEquals(1100, MusicBrainzWaitMs(P, 1000));
+    AssertEquals('No refusal', 0, P.Refused);
+  end;
+end;
 procedure TTestArtistFinder.AnEmptyLookupIsRememberedPerLanguage;
 var
   T: string;
@@ -1346,10 +1669,12 @@ procedure TTestArtistFinder.TheRealWorkerWhenAsked;
 var
   W: TLastFmWorker;
   Parts: TStringList;
-  Was, Dir, Url, Author, Licence: string;
+  Was, Dir, Url, Author, Licence, TagId: string;
+  M: TAudioMetadata;
   T0: QWord;
   Ids: TArtistIds;
   Albums: TStringArray;
+  I: Integer;
 begin
   if GetEnvironmentVariable('AULUMIC_WORKER_LIVE') = '' then Exit;
   Parts := TStringList.Create;
@@ -1360,8 +1685,16 @@ begin
     Parts.Delimiter := '|';
     Parts.StrictDelimiter := True;
     Parts.DelimitedText := UTF8Encode(GetEnvironmentVariable(UnicodeString('AULUMIC_WORKER_LIVE')));
-    while Parts.Count < 3 do Parts.Add('');
+    while Parts.Count < 4 do Parts.Add('');
     Albums := nil;
+    { a fourth part: a file of the artist, whose tags may name the id }
+    TagId := '';
+    if Parts[3] <> '' then
+    begin
+      M := ReadTrackMetadata(Parts[3], False);
+      TagId := ArtistIdOfTags(Parts[0], M.Artist, M.AlbumArtist, M.MbArtistNames, M.MbArtistIds, M.MbAlbumArtistIds);
+      WriteLn('WORKER   id by the tags: ', TagId);
+    end;
     if Parts[1] <> '' then
     begin
       SetLength(Albums, 1);
@@ -1371,7 +1704,7 @@ begin
     if Parts[2] <> '' then WikiLanguageOverride := Parts[2];
     FWorkerAnswers := 0;
     T0 := GetTickCount64;
-    W.RequestArtist(Parts[0], True, Albums);
+    W.RequestArtist(Parts[0], True, Albums, TagId);
     { the text comes first, then the answer with the picture }
     while (GetTickCount64 - T0 < 90000) and ((FWorkerAnswers < 2) and not ((FWorkerAnswers = 1) and (GetTickCount64 - T0 > 60000))) do
     begin
@@ -1384,6 +1717,8 @@ begin
       [Parts[0], FWorkerAnswers, Integer(GetTickCount64 - T0), Length(FWorkerBio), Copy(FWorkerBio, 1, 60),
        ExtractFileName(FWorkerImage)]));
     WriteLn('WORKER   ids: ', Ids.MbId, ' ', Ids.Item);
+    for I := 0 to AppLog.Lines.Count - 1 do
+      if Pos('MusicBrainz', AppLog.Lines[I]) > 0 then WriteLn('WORKER   log: ', AppLog.Lines[I]);
     if ArtistPictureCredit(Dir, Url, Author, Licence) then
       WriteLn('WORKER   credit: ', PictureCreditLine(Author, Licence), '  ', Url)
     else

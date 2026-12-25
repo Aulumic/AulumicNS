@@ -121,7 +121,7 @@ implementation
 
 uses
   Windows, base64, md5, AuAudioTypes, AuFileCheck, ALReaderWAV, ALReaderFLAC, ALReaderALAC, ALReaderAPE, ALMp4, ALAudioTypes, ALReaders, ALSourceFactory, ALMetadata, AudioTag, baseTag, tag_id3v2,
-  tag_vorbis, file_ape, file_ogg, file_wma, AuWaveform, TestApe, TestOggTags, TestWmaTags, TestWma, TestHelpers;
+  tag_vorbis, file_ape, file_ogg, file_wma, AuWaveform, AuSpectrogram, TestApe, TestOggTags, TestWmaTags, TestWma, TestHelpers;
 
 {$I AlacFixtures.inc}
 {$I Mp3Fixtures.inc}
@@ -370,6 +370,7 @@ var
   S: TAudioSource;
   C: TPlayThreadConfig;
   Wave: TWaveform;
+  Pic: TSpectrogram;
   InRate, OutRate, I: Integer;
   Buf: array[0..16383] of Byte;
 
@@ -461,6 +462,19 @@ begin
     end;
   finally
     Wave.Free;
+  end;
+  // and so does the spectrogram
+  Pic := TSpectrogram.Create(AFile, 16);
+  try
+    try
+      ReadSpectrogramRaising(Pic, nil);
+    except
+      on E: Exception do
+        if IsFault(E) then
+          Note('spectrogram', E);
+    end;
+  finally
+    Pic.Free;
   end;
 end;
 

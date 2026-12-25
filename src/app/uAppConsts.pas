@@ -156,8 +156,6 @@ const
   FORM_ALIAS_MINWIDTH         = 680;
   FORM_ALIAS_MINHEIGHT        = 480;
 
-  FORM_TONE_POPUP_WIDTH       = 260;
-  FORM_TONE_POPUP_HEIGHT      = 280;
 
   // Log window (at 96 dpi). The minimum width keeps the three
   // buttons (Save to File... / Clear / Close) in view
@@ -172,6 +170,11 @@ const
   FONT_LISTDEFAULTSIZE        = 12;
   FONT_MAIN_MINSIZE           = 6;
   FONT_MAIN_MAXSIZE           = 20;
+  { the text of a window to read in (Artist Info, the help): its standard size
+    and its limits }
+  READ_TEXT_SIZE              = 14;
+  READ_TEXT_MIN               = 10;
+  READ_TEXT_MAX               = 26;
 
   FORMAT_MAIN_CAPTION         = '%title% | Aulumic';
 

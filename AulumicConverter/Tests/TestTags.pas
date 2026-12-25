@@ -17,7 +17,7 @@ unit TestTags;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, ACConvert, ACWriters, ACTags, ACFileList;
+  Classes, SysUtils, LazUTF8, fpcunit, testregistry, ACConvert, ACWriters, ACTags, ACFileList;
 
 type
   TTestTags = class(TTestCase)
@@ -52,16 +52,23 @@ type
     procedure ANameForTheNewFile;
     procedure AFileThatReadsOtherwiseIsNoticed;
     procedure AVorbisCommentGoesIntoAnApeFile;
+    procedure TagsGoIntoAnAppleLosslessFile;
+    procedure TheCoverComesFirstInAnAppleLosslessFile;
     procedure AnId3TagGoesIntoAnApeFile;
     procedure TheTagsOfAnApeFileGoIntoOtherFiles;
     procedure ATrackOfACueSheetBecomesAnApeFile;
     procedure ManyFieldsGoIntoAnApeFile;
+    procedure ManyPerformersGoIntoEveryKindOfFile;
+    procedure AVeryLargeCoverIsNoFailure;
+    procedure ANumberTooLargeForAnMp4FileIsLeftOut;
+    procedure WhatHasNoFieldGoesIntoAnotherMp4File;
+    procedure ATextInTheCodePageOfWindowsBecomesReadable;
   end;
 
 implementation
 
 uses
-  AuAudioTypes, AudioTag, basetag, tag_vorbis, tag_id3v2, ALMetadata, ALCueSheet;
+  ACFlacWriter, AuAudioTypes, AudioTag, basetag, tag_vorbis, tag_id3v2, ALMetadata, ALCueSheet, ALMp4;
 
 const
   MB_ID = '0f6a7d3c-1111-2222-3333-444455556666';
@@ -742,6 +749,162 @@ begin
   AssertTrue('the other fields stay', Pos('MUSICBRAINZ_ALBUMID', All) > 0);
 end;
 
+{ The tag list of an MP4 file: the names Apple's programs know, everything
+  else as a free-form entry, the cover first }
+procedure TTestTags.TagsGoIntoAnAppleLosslessFile;
+var
+  All, Raw: string;
+  R: TTagReader;
+  M: TMp4File;
+  I: Integer;
+  F: TVorbisFrame;
+
+  function EntryOf(const AName: string): string;
+  var
+    K: Integer;
+  begin
+    Result := '';
+    for K := 0 to High(M.Tags) do
+      if M.Tags[K].Name = AName then
+      begin
+        if Result <> '' then Result := Result + '|';
+        SetString(Raw, PAnsiChar(@M.Tags[K].Data[0]), Length(M.Tags[K].Data));
+        Result := Result + Raw;
+      end;
+  end;
+
+begin
+  MakeTaggedFlac('in.flac');
+  { an album of several artists, and two fields with two values }
+  R := GetFileTagsObject(FDir + 'in.flac');
+  try
+    F := TVorbisFrame.Create('COMPILATION');
+    F.Tagger := R.Tags;
+    F.AsString := '1';
+    R.Tags.Add(F);
+    for I := 1 to 2 do
+    begin
+      F := TVorbisFrame.Create('GROUPING');
+      F.Tagger := R.Tags;
+      F.AsString := 'Group ' + IntToStr(I);
+      R.Tags.Add(F);
+      F := TVorbisFrame.Create('MOOD');
+      F.Tagger := R.Tags;
+      F.AsString := 'Mood ' + IntToStr(I);
+      R.Tags.Add(F);
+    end;
+    AssertTrue(R.UpdateFile);
+  finally
+    R.Free;
+  end;
+  AssertTrue(FRes.Message, Convert('in.flac', 'out.m4a', ctAlac));
+  AssertTrue('tags copied', FRes.TagsCopied);
+  AssertEquals('nothing left out', '', FRes.TagNote);
+  CheckUsualFields('out.m4a', 'ALAC');
+  All := FieldsOf('out.m4a');
+  AssertTrue('a field of another program: ' + All, Pos('MUSICBRAINZ_ALBUMID: ' + UpperCase(MB_ID), All) > 0);
+  AssertTrue('the track total behind the number', Pos('TRACKNUMBER: 3/12', All) > 0);
+  AssertTrue('and not as a field of its own', Pos('TRACKTOTAL', All) = 0);
+  AssertTrue('the lyrics', Pos('LYRICS: LA LA LA', All) > 0);
+  AssertTrue('ReplayGain: the level is the same', Pos('REPLAYGAIN_TRACK_GAIN: -6.50 DB', All) > 0);
+  AssertTrue('the old encoder is not named', Pos('SOME ENCODER', All) = 0);
+  M := TMp4File.Create(FDir + 'out.m4a', True, True);
+  try
+    AssertTrue('the list is whole', M.TagListComplete);
+    AssertTrue('the artists are one text: ' + EntryOf(#$A9'ART'), (EntryOf(#$A9'ART') <> '') and
+      (Pos('|', EntryOf(#$A9'ART')) = 0));
+    AssertEquals('two values of a usual field are one text', 'Group 1; Group 2', EntryOf(#$A9'grp'));
+    AssertEquals('those of another field two texts', 'Mood 1|Mood 2', EntryOf('MOOD'));
+    AssertEquals('the sign for an album of several artists', #1, EntryOf('cpil'));
+    AssertTrue('ReplayGain under the name other programs use', EntryOf('replaygain_track_gain') <> '');
+    AssertEquals('the number and its total', #0#0#0#3#0#12#0#0, EntryOf('trkn'));
+    for I := 0 to High(M.Tags) do
+      if M.Tags[I].Name = 'covr' then AssertEquals('a PNG picture', 14, M.Tags[I].Kind);
+  finally
+    M.Free;
+  end;
+  { Aulumic's own editor can save the file: the packets lie where they lay }
+  R := GetFileTagsObject(FDir + 'out.m4a');
+  try
+    AssertFalse(R.LoadFailed);
+    for I := 0 to R.Tags.Count - 1 do
+      if SameText(R.Tags.Frames[I].ID, 'TITLE') then R.Tags.Frames[I].AsString := 'A much longer title than before';
+    AssertTrue('saved', R.UpdateFile);
+  finally
+    R.Free;
+  end;
+  AssertEquals('A much longer title than before', ReadTrackTextTags(FDir + 'out.m4a').Title);
+  { and back into the other kinds }
+  AssertTrue(FRes.Message, Convert('in.flac', 'first.m4a', ctAlac));
+  AssertTrue(FRes.Message, Convert('first.m4a', 'back.flac', ctFlac));
+  CheckUsualFields('back.flac', 'FLAC from ALAC');
+  AssertTrue(FRes.Message, Convert('first.m4a', 'second.m4a', ctAlac));
+  CheckUsualFields('second.m4a', 'ALAC from ALAC');
+  AssertTrue(FRes.Message, Convert('first.m4a', 'back.wav', ctWav));
+  AssertTrue(FRes.Message, Convert('back.wav', 'third.m4a', ctAlac));
+  CheckUsualFields('third.m4a', 'ALAC from an ID3 tag');
+end;
+
+{ A picture of the back that stands in front of the cover in the source, and
+  one of a kind an MP4 file cannot hold }
+procedure TTestTags.TheCoverComesFirstInAnAppleLosslessFile;
+var
+  R: TTagReader;
+  Pic: TImageElement;
+  Cover: TBytes;
+  M: TMp4File;
+  I, N: Integer;
+const
+  BACK: array[0..15] of Byte = ($FF, $D8, $FF, $E0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, $FF, $D9);
+  WEBP: array[0..11] of Byte = (82, 73, 70, 70, 4, 0, 0, 0, 87, 69, 66, 80);
+
+  procedure Add(AKind: Integer; const AMime: string; const AData; ASize: Integer);
+  begin
+    Pic := TImageElement.Create;
+    Pic.PictureType := AKind;
+    Pic.MIMEType := AMime;
+    Pic.Image.WriteBuffer(AData, ASize);
+    Pic.Image.Position := 0;
+    R.Tags.AddImage(Pic);
+  end;
+
+begin
+  MakeTaggedFlac('in.flac');
+  Cover := ReadTrackMetadata(FDir + 'in.flac', True, False, True).CoverData;
+  AssertTrue('the source has a cover', Length(Cover) > 0);
+  R := GetFileTagsObject(FDir + 'in.flac');
+  try
+    R.Tags.ClearImages;
+    Add(4, 'image/jpeg', BACK, SizeOf(BACK));
+    Add(5, 'image/webp', WEBP, SizeOf(WEBP));
+    Add(3, 'image/png', Cover[0], Length(Cover));
+    AssertTrue(R.UpdateFile);
+  finally
+    R.Free;
+  end;
+  AssertTrue(FRes.Message, Convert('in.flac', 'out.m4a', ctAlac));
+  AssertTrue('one picture was left out, and it is said', FRes.TagNote <> '');
+  M := TMp4File.Create(FDir + 'out.m4a', True, True);
+  try
+    N := 0;
+    for I := 0 to High(M.Tags) do
+      if M.Tags[I].Name = 'covr' then
+      begin
+        Inc(N);
+        if N = 1 then
+        begin
+          AssertEquals('the cover is first', 14, M.Tags[I].Kind);
+          AssertEquals('as it was', Length(Cover), Length(M.Tags[I].Data));
+        end
+        else
+          AssertEquals('then the back', 13, M.Tags[I].Kind);
+      end;
+    AssertEquals('two pictures', 2, N);
+  finally
+    M.Free;
+  end;
+end;
+
 procedure TTestTags.AnId3TagGoesIntoAnApeFile;
 var
   All: string;
@@ -872,6 +1035,223 @@ begin
     R.Free;
   end;
 end;
+{ A field added to a file, or its first one of this name changed }
+procedure PutField(const AFile, AId, AValue: string; AChange: Boolean = False);
+var
+  R: TTagReader;
+  F: TVorbisFrame;
+  I: Integer;
+begin
+  R := GetFileTagsObject(AFile);
+  try
+    if AChange then
+      for I := 0 to R.Tags.Count - 1 do
+        if SameText(R.Tags.Frames[I].ID, AId) then
+        begin
+          R.Tags.Frames[I].AsString := AValue;
+          if not R.UpdateFile then raise Exception.Create(R.LastUpdateError);
+          Exit;
+        end;
+    F := TVorbisFrame.Create(AId);
+    F.Tagger := R.Tags;
+    F.AsString := AValue;
+    R.Tags.Add(F);
+    if not R.UpdateFile then raise Exception.Create(R.LastUpdateError);
+  finally
+    R.Free;
+  end;
+end;
+
+{ One PERFORMER a musician, as records of classical music and jazz have them;
+  together they are longer than a field is read }
+procedure TTestTags.ManyPerformersGoIntoEveryKindOfFile;
+const
+  KINDS: array[0..4] of TConvertTarget = (ctAlac, ctWav, ctDsf, ctApe, ctFlac);
+var
+  R: TTagReader;
+  F: TVorbisFrame;
+  I: Integer;
+  Name: string;
+begin
+  MakeTaggedFlac('in.flac', 6000);
+  R := GetFileTagsObject(FDir + 'in.flac');
+  try
+    for I := 1 to 24 do
+    begin
+      F := TVorbisFrame.Create('PERFORMER');
+      F.Tagger := R.Tags;
+      F.AsString := Format('Jörg Testman (violin %d)', [I]);
+      R.Tags.Add(F);
+    end;
+    AssertTrue(R.UpdateFile);
+  finally
+    R.Free;
+  end;
+  for I := 0 to High(KINDS) do
+  begin
+    Name := 'out' + TargetExtension(KINDS[I]);
+    AssertTrue(Name + ': ' + FRes.Message, Convert('in.flac', Name, KINDS[I]));
+    AssertEquals(Name, 1, Pos('Jörg Testman (violin 1);', ReadTrackTextTags(FDir + Name).Performer));
+  end;
+end;
+
+{ Aulumic shows no cover above 15 MB; the file has it all the same }
+procedure TTestTags.AVeryLargeCoverIsNoFailure;
+var
+  R: TTagReader;
+  Img: TImageElement;
+  Pic: TBytes;
+  M: TMp4File;
+  I, Found: Integer;
+begin
+  MakeTaggedFlac('in.flac', 6000);
+  Pic := Picture;
+  SetLength(Pic, 16000000);
+  R := GetFileTagsObject(FDir + 'in.flac');
+  try
+    R.Tags.ClearImages;
+    Img := TImageElement.Create;
+    Img.MIMEType := 'image/png';
+    Img.PictureType := 3;
+    Img.Image.WriteBuffer(Pic[0], Length(Pic));
+    Img.Image.Position := 0;
+    R.Tags.AddImage(Img);
+    AssertTrue(R.UpdateFile);
+  finally
+    R.Free;
+  end;
+  AssertTrue(FRes.Message, Convert('in.flac', 'out.m4a', ctAlac));
+  Found := 0;
+  M := TMp4File.Create(FDir + 'out.m4a', True, True);
+  try
+    for I := 0 to High(M.Tags) do
+      if M.Tags[I].Name = 'covr' then Found := Length(M.Tags[I].Data);
+  finally
+    M.Free;
+  end;
+  AssertEquals(Length(Pic), Found);
+end;
+
+procedure TTestTags.ANumberTooLargeForAnMp4FileIsLeftOut;
+begin
+  { a date as the number of a podcast }
+  MakeTaggedFlac('in.flac', 6000);
+  PutField(FDir + 'in.flac', 'TRACKNUMBER', '20231105', True);
+  AssertTrue(FRes.Message, Convert('in.flac', 'a.m4a', ctAlac));
+  AssertTrue('and it is said', FRes.TagNote <> '');
+  AssertEquals(0, ReadTrackTextTags(FDir + 'a.m4a').TrackNumber);
+  AssertEquals('the other number stays', 2, ReadTrackTextTags(FDir + 'a.m4a').DiscNumber);
+  MakeTaggedFlac('in2.flac', 6000);
+  PutField(FDir + 'in2.flac', 'DISCNUMBER', '70000', True);
+  AssertTrue(FRes.Message, Convert('in2.flac', 'b.m4a', ctAlac));
+  AssertTrue(FRes.TagNote <> '');
+  { a total that is none }
+  MakeTaggedFlac('in3.flac', 6000);
+  PutField(FDir + 'in3.flac', 'TRACKTOTAL', '100000', True);
+  AssertTrue(FRes.Message, Convert('in3.flac', 'c.m4a', ctAlac));
+  AssertTrue('a total that was left out is said', FRes.TagNote <> '');
+  AssertEquals(3, ReadTrackTextTags(FDir + 'c.m4a').TrackNumber);
+end;
+
+procedure TTestTags.WhatHasNoFieldGoesIntoAnotherMp4File;
+var
+  M: TMp4File;
+  List, One: TBytes;
+  Err, Names, Fields: string;
+  I: Integer;
+
+  procedure Put(const AEntry: TBytes);
+  var
+    N: Integer;
+  begin
+    N := Length(List);
+    SetLength(List, N + Length(AEntry));
+    Move(AEntry[0], List[N], Length(AEntry));
+  end;
+
+begin
+  MakeTaggedFlac('in.flac', 6000);
+  AssertTrue(FRes.Message, Convert('in.flac', 'first.m4a', ctAlac));
+  { as iTunes writes it }
+  List := nil;
+  Put(Mp4TextEntry(#$A9'nam', ['A title']));
+  Put(Mp4DataEntry('cpil', 21, TBytes.Create(1)));
+  Put(Mp4DataEntry('pgap', 21, TBytes.Create(1)));
+  Put(Mp4DataEntry('tmpo', 21, TBytes.Create(0, 120)));
+  Put(Mp4TextEntry('soar', ['Beatles, The']));
+  Put(Mp4TextEntry('apID', ['somebody']));
+  AssertTrue(Mp4ReplaceTags(FDir + 'first.m4a', FDir + 'shop.m4a', List, Err));
+  AssertTrue(FRes.Message, Convert('shop.m4a', 'out.m4a', ctAlac));
+  Names := '';
+  M := TMp4File.Create(FDir + 'out.m4a', True, True);
+  try
+    for I := 0 to M.TagBoxCount - 1 do
+    begin
+      Names := Names + M.TagBoxName(I) + ' ';
+      One := M.TagBox(I);
+      if M.TagBoxName(I) = 'soar' then
+        AssertTrue('as it was', CompareMem(@One[0], @Mp4TextEntry('soar', ['Beatles, The'])[0], Length(One)));
+    end;
+  finally
+    M.Free;
+  end;
+  AssertEquals(#$A9'nam COMPILATION cpil pgap tmpo soar ', Names);
+  { other kinds of files have a field for one of them }
+  AssertTrue(FRes.Message, Convert('shop.m4a', 'out.flac', ctFlac));
+  Fields := FieldsOf('out.flac');
+  AssertTrue(Fields, Pos('COMPILATION: 1', Fields) > 0);
+end;
+
+{ "café" as a program wrote it that knew nothing of UTF-8 }
+procedure TTestTags.ATextInTheCodePageOfWindowsBecomesReadable;
+var
+  Want, Comment: string;
+  F: TFileStream;
+  W: TFlacWriter;
+  Block: TBytes;
+  Sound: array[0..11999] of SmallInt;
+  I: Integer;
+
+  procedure Text(const S: string);
+  var
+    N: Integer;
+  begin
+    N := Length(Comment);
+    SetLength(Comment, N + 4);
+    PCardinal(@Comment[N + 1])^ := Length(S);
+    Comment := Comment + S;
+  end;
+
+begin
+  { a comment block written byte by byte: Aulumic's own writer makes no such one }
+  Comment := '';
+  Text('Old tagger');
+  Comment := Comment + #2#0#0#0;
+  Text('TITLE=One');
+  Text('ALBUM=Caf'#$E9' de Paris');
+  Block := nil;
+  SetLength(Block, Length(Comment));
+  Move(Comment[1], Block[0], Length(Comment));
+  for I := 0 to High(Sound) do Sound[I] := Round(9000 * Sin(I * 0.05));
+  F := TFileStream.Create(FDir + 'in.flac', fmCreate);
+  try
+    W := TFlacWriter.CreateTagged(F, 44100, 2, 16, 5, 6000, Block, []);
+    try
+      W.Write(@Sound[0], SizeOf(Sound));
+      W.Finish;
+    finally
+      W.Free;
+    end;
+  finally
+    F.Free;
+  end;
+  Want := WinCPToUTF8('Caf'#$E9' de Paris');
+  AssertTrue(FRes.Message, Convert('in.flac', 'out.ape', ctApe));
+  AssertEquals(Want, ReadTrackTextTags(FDir + 'out.ape').Album);
+  AssertTrue(FRes.Message, Convert('in.flac', 'out.m4a', ctAlac));
+  AssertEquals(Want, ReadTrackTextTags(FDir + 'out.m4a').Album);
+end;
+
 initialization
   RegisterTest(TTestTags);
 end.

@@ -22,7 +22,7 @@ unit AuPrefs;
                  watching the folders, the scan at start. Tree: its double
                  click, the accordion, the groups shown. Cue files: reading
                  them, their code page
-    Appearance   Layout: the main window's layout, floating cards, the meter, the waveform. Colours:
+    Appearance   Layout: the main window's layout, rounded panes, the meter, the waveform. Colours:
                  theme, colour profile and accent (shown at once; Cancel
                  puts them back). Sizes: the text size, compact rows, the
                  text and tile sizes of the panes
@@ -466,6 +466,10 @@ const
   FOLDER_LIST_H = 150;       // the list of library folders
   RESET_BTN_W = 170;         // Reset this page, at the left of the bottom row
   HEAD_H = 62;               // the strip with a page's heading
+  { free below the last row of a page. With the taskbar of Windows a screen of
+    1920 x 1080 at 150 % leaves the window 16 lines less than DLG_H: the
+    highest page must still fit (TTestMonitorDpi) }
+  PAGE_FOOT = 14;
   TABROW_H = 38;             // a page's row of tabs
   { how often a dragged hue of the custom accent is put to work: about 15 times a second }
   HUE_APPLY_MS = 66;
@@ -1095,7 +1099,7 @@ end;
 { the height the page of part ATab needs when that part is shown (unscaled) }
 function TPrefsForm.TabNeed(ATab: Integer): Integer;
 begin
-  Result := HEAD_H + FTabs[ATab].H + 28;
+  Result := HEAD_H + FTabs[ATab].H + PAGE_FOOT;
   if FTabRows[FTabs[ATab].Page] <> nil then Inc(Result, TABROW_H + TABROW_GAP);
 end;
 
@@ -1599,8 +1603,8 @@ begin
   AddRow(FLayout);
   Inc(FY, LayoutPickerHeight);
   FFirstRow := False;
-  FCards := SwitchRow('Floating cards',
-    'The parts of a window as rounded cards with space between them.');
+  FCards := SwitchRow('Rounded panes',
+    'Rounded corners, with some space between the panes.');
   FRail := SwitchRow('Library as a rail',
     'A narrow strip of icons; the library opens over the playlist (Ctrl+B).');
   FRail.OnChange := @RailPreview;

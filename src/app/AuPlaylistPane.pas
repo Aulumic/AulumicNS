@@ -692,6 +692,9 @@ begin
   if Button <> mbLeft then Exit;
   if FGrip >= 0 then
   begin
+    { the edge ends where the button was let go: the last movement in front
+      of that may be missing }
+    MouseMove(Shift + [ssLeft], X, Y);
     FGrip := -1;
     if FGripWide and not FGripMoved then
     begin

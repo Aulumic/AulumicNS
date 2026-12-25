@@ -84,13 +84,14 @@ try {
           Copy-Item "$work\$($r[0])\shots\02-dark-playing.png" "$work\shots\$($r[0]).png"
         }
       }
-      # the converter's window with the first album of the demo library in its list
+      # the converter's window with the first album of the demo library in its list,
+      # and ALAC chosen: the files are FLAC, which would leave nothing to convert
       $conv = Join-Path $proj 'AulumicConverter\bin\Debug\AulumicConverter.exe'
       $album = Get-ChildItem $lib -Recurse -Filter *.flac | Sort-Object FullName | Select-Object -First 1 | ForEach-Object { $_.DirectoryName }
       if ((Test-Path $conv) -and $album) {
         New-Item -ItemType Directory -Force "$work\conv" | Out-Null
         Copy-Item $conv "$work\conv\"
-        $cargs = @("`"$album`"", "`"--shot=$work\shots\61-converter.png`"", '--shot-dpi=144', '--shot-select=1')
+        $cargs = @("`"$album`"", "`"--shot=$work\shots\61-converter.png`"", '--shot-dpi=144', '--shot-select=1', '--shot-format=5')
         $p = Start-Process "$work\conv\AulumicConverter.exe" -ArgumentList $cargs -PassThru -WorkingDirectory "$work\conv"
         if (-not $p.WaitForExit(60000)) { 'the converter''s screenshot timed out' }
       } else { 'no converter or no album: 61-converter.png is missing' }

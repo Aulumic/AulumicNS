@@ -13,10 +13,36 @@ unit uSettingsManager;
 interface
 
 uses
-  Classes, SysUtils, IniFiles, Forms, uPlaybackManager, uTonePresets, uEqStore;
+  Classes, SysUtils, IniFiles, Forms, AuTheme, AuForms, uPlaybackManager, uTonePresets, uEqStore;
 
 type
-  TWorkAreas = array of TRect;
+  { the windows whose size or place is remembered (TOOL_WINDOWS says which) }
+  TToolWindow = (twArtistInfo, twCoverViewer, twBooklet, twSpectrogram, twHelp, twLog, twDebugQueue, twReplayGain,
+    twCheckFiles, twProperties, twTagCheck, twVirtualFolder, twFolderPicker);
+
+  TToolWindowKeep = record
+    Key: string;                  // what its keys in the settings file begin with
+    Size, Place: Boolean;
+  end;
+
+const
+  { Every window that can be resized keeps its size. A window that stays open
+    beside the main window also keeps its place; a dialog opens in the middle
+    of the main window. }
+  TOOL_WINDOWS: array[TToolWindow] of TToolWindowKeep = (
+    (Key: 'ArtistWin';        Size: True;  Place: True),
+    (Key: 'CoverWin';         Size: True;  Place: True),
+    (Key: 'BookletWin';       Size: True;  Place: True),
+    (Key: 'SpectrogramWin';   Size: True;  Place: True),
+    (Key: 'HelpWin';          Size: True;  Place: True),
+    (Key: 'LogWin';           Size: True;  Place: True),
+    (Key: 'DebugQueueWin';    Size: True;  Place: True),
+    (Key: 'ReplayGainWin';    Size: True;  Place: True),
+    (Key: 'CheckFilesWin';    Size: False; Place: True),
+    (Key: 'PropertiesWin';    Size: True;  Place: False),
+    (Key: 'TagCheckWin';      Size: True;  Place: False),
+    (Key: 'VirtualFolderWin'; Size: True;  Place: False),
+    (Key: 'FolderPickerWin';  Size: True;  Place: False));
 
 { Puts a window wholly on one monitor. AAreas are the work areas of the
   monitors (the screen without the taskbar). The window goes to the one it
@@ -26,25 +52,28 @@ type
   not touched. Without areas nothing happens. }
 procedure FitWindowToWorkAreas(const AAreas: array of TRect; var ALeft, ATop, AWidth, AHeight: Integer);
 { the work areas of the monitors as they are now }
-function MonitorWorkAreas: TWorkAreas;
+{ The stored place of a window (AWidth x AHeight pixels now), moved wholly onto
+  its screen. False when none is stored or its screen is gone (PlaceStillThere):
+  the window then opens at its standard place. }
+function UsePlace(const AAreas: array of TRect; AWidth, AHeight: Integer; var ALeft, ATop: Integer): Boolean;
 
 function SettingsAdjust(aNum, aMin, aMax : integer) : integer;
-{ The size (96-DPI units) a tool window opens with: the
-  remembered one (0 = ADefW / ADefH), at most 92 % of the work area at the
-  current scaling }
-procedure ToolWindowSize(ARememberedW, ARememberedH, ADefW, ADefH: Integer; out W, H: Integer);
+{ The size (96-DPI units) a tool window opens with as long as it has none of
+  its own (RememberToolWindow): ADefW x ADefH, at most 92 % of the work area
+  at the current scaling }
+procedure ToolWindowSize(ADefW, ADefH: Integer; out W, H: Integer);
+{ The window opens with the size and at the place it had, and keeps both in
+  the settings (TAuForm.RememberIn, called in its place at the end of the
+  window's own set-up). }
+procedure RememberToolWindow(AForm: TAuForm; AWindow: TToolWindow);
 { the same for a work area of AAreaW x AAreaH pixels at the scaling AScale }
-procedure ToolWindowSizeFor(AAreaW, AAreaH: Integer; AScale: Double;
-  ARememberedW, ARememberedH, ADefW, ADefH: Integer; out W, H: Integer);
+procedure ToolWindowSizeFor(AAreaW, AAreaH: Integer; AScale: Double; ADefW, ADefH: Integer; out W, H: Integer);
 { The main window's remembered rectangle (pixels) for a start at another
   scaling than the one it was stored at: its size follows the scaling, is at
   least AMinW x AMinH, and the whole is put onto a monitor again. Nothing
   changes when the two scalings are the same or one of them is not known. }
 procedure RescaleRememberedWindow(const AAreas: array of TRect; AStoredDpi, ANowDpi, AMinW, AMinH: Integer;
   var ALeft, ATop, AWidth, AHeight: Integer);
-{ A window's left or top edge as it is stored: the one value that means "no
-  place remembered" is stored as the pixel beside it. }
-function PlaceToStore(AValue: Integer): Integer;
 // Tone settings written with three bands - the Mid
 // setting goes to the band that has its frequency among the five (below
 // 800 Hz: low mid, from 3 kHz: high mid), and the Mid band is flat at 1 kHz
@@ -90,11 +119,10 @@ type
     MiniLeft            : integer;   // where the mini player was
     MiniTop             : integer;
     FullScreenView      : boolean;   // closed in the full screen view: it starts in it
-    // The sizes of the cover viewer and Artist Info, in 96-DPI
-    // units (their client area below the title bar; 0 = the default)
-    CoverWinW, CoverWinH   : integer;
-    ArtistWinW, ArtistWinH : integer;
-    PropsWinW, PropsWinH   : integer;   // Properties
+    ToolWindows         : array[TToolWindow] of TAuWindowMemory;   // sizes and places (TOOL_WINDOWS)
+    ArtistPicW : integer;             // the picture's pane in Artist Info, unscaled (0 = standard)
+    ArtistTextSize      : integer;    // the biography's text in Artist Info (READ_TEXT_MIN .. READ_TEXT_MAX)
+    HelpTextSize        : integer;    // the text of the help
 
     LibrarySelection    : string;    // the library tree's selected node (see TLibraryPane.SaveView)
     LibraryExpanded     : string;    // its opened nodes
@@ -274,7 +302,7 @@ var
 
 implementation
 
-uses Windows, StrUtils, uAppStrings, uAppConsts, ALAudioTypes, uOSUtils, Math, AuTheme, uPlaylistFormat, uUpdateCheck,
+uses Windows, StrUtils, uAppStrings, uAppConsts, ALAudioTypes, uOSUtils, Math, uPlaylistFormat, uUpdateCheck,
   uVersionHelper, AuLog;
 
 const
@@ -423,12 +451,12 @@ const
   KEY_MINI_LEFT           = 'MiniPlayerLeft';
   KEY_MINI_TOP            = 'MiniPlayerTop';
   KEY_FULL_SCREEN_VIEW    = 'FullScreenView';
-  KEY_COVER_WIN_W         = 'CoverWinWidth';
-  KEY_COVER_WIN_H         = 'CoverWinHeight';
-  KEY_ARTIST_WIN_W        = 'ArtistWinWidth';
-  KEY_ARTIST_WIN_H        = 'ArtistWinHeight';
-  KEY_PROPS_WIN_W         = 'PropertiesWinWidth';
-  KEY_PROPS_WIN_H         = 'PropertiesWinHeight';
+  { of each window of TOOL_WINDOWS, behind its own beginning }
+  KEY_TOOL_WIDTH          = 'Width';
+  KEY_TOOL_HEIGHT         = 'Height';
+  KEY_TOOL_LEFT           = 'Left';
+  KEY_TOOL_TOP            = 'Top';
+  KEY_ARTIST_PIC_W        = 'ArtistPictureWidth';
 
   KEY_THEME_MODE         = 'ThemeMode';
   KEY_ACCENT              = 'Accent';
@@ -441,6 +469,8 @@ const
   KEY_UI_FONT             = 'Font';
   UI_FONT_LAST            = 3;     // AuGfx.UIFONT_COUNT - 1
   KEY_UI_FONT_SIZE        = 'UIFontSize';
+  KEY_ARTIST_TEXT_SIZE    = 'ArtistTextSize';
+  KEY_HELP_TEXT_SIZE      = 'HelpTextSize';
   KEY_ANIMATIONS          = 'Animations';
   KEY_GPU_PAINT           = 'GpuPaint';
   KEY_MUTED               = 'Muted';
@@ -524,13 +554,11 @@ begin
   if Int64(ATop) + AHeight > A.Bottom then ATop := A.Bottom - AHeight;
 end;
 
-function MonitorWorkAreas: TWorkAreas;
-var
-  I: Integer;
+function UsePlace(const AAreas: array of TRect; AWidth, AHeight: Integer; var ALeft, ATop: Integer): Boolean;
 begin
-  Result := nil;
-  SetLength(Result, Screen.MonitorCount);
-  for I := 0 to Screen.MonitorCount - 1 do Result[I] := WorkAreaOf(Screen.Monitors[I]);
+  Result := (ALeft <> VAL_UNINITIALIZED_POS) and (ATop <> VAL_UNINITIALIZED_POS) and
+    PlaceStillThere(AAreas, Bounds(ALeft, ATop, AWidth, AHeight));
+  if Result then FitWindowToWorkAreas(AAreas, ALeft, ATop, AWidth, AHeight);
 end;
 
 function SettingsAdjust(aNum, aMin, aMax : integer) : integer;
@@ -620,41 +648,34 @@ begin
   FitWindowToWorkAreas(AAreas, ALeft, ATop, AWidth, AHeight);
 end;
 
-function PlaceToStore(AValue: Integer): Integer;
-begin
-  Result := AValue;
-  if Result = VAL_UNINITIALIZED_POS then Dec(Result);
-end;
-
-procedure ToolWindowSize(ARememberedW, ARememberedH, ADefW, ADefH: Integer; out W, H: Integer);
+procedure ToolWindowSize(ADefW, ADefH: Integer; out W, H: Integer);
 var
   AreaW, AreaH: Integer;
   Scale: Single;
 begin
   OpeningWorkArea(AreaW, AreaH, Scale);
-  ToolWindowSizeFor(AreaW, AreaH, Scale, ARememberedW, ARememberedH, ADefW, ADefH, W, H);
+  ToolWindowSizeFor(AreaW, AreaH, Scale, ADefW, ADefH, W, H);
 end;
 
-procedure ToolWindowSizeFor(AAreaW, AAreaH: Integer; AScale: Double;
-  ARememberedW, ARememberedH, ADefW, ADefH: Integer; out W, H: Integer);
+procedure RememberToolWindow(AForm: TAuForm; AWindow: TToolWindow);
+var
+  Keeps: TAuKeeps;
+begin
+  Keeps := [];
+  if TOOL_WINDOWS[AWindow].Size then Include(Keeps, akSize);
+  if TOOL_WINDOWS[AWindow].Place then Include(Keeps, akPlace);
+  AForm.RememberIn(@AppSettings.Data.ToolWindows[AWindow], Keeps);
+end;
+
+procedure ToolWindowSizeFor(AAreaW, AAreaH: Integer; AScale: Double; ADefW, ADefH: Integer; out W, H: Integer);
 var
   K: Double;
 begin
-  if (ARememberedW >= 200) and (ARememberedH >= 200) then
-  begin
-    W := ARememberedW;
-    H := ARememberedH;
-  end
-  else
-  begin
-    W := ADefW;
-    H := ADefH;
-  end;
   K := AScale;
   if K <= 0 then K := 1;
   { (the title bar of about 40 px is outside H) }
-  W := Min(W, Round(AAreaW * 0.92 / K));
-  H := Min(H, Round(AAreaH * 0.92 / K) - 40);
+  W := Min(ADefW, Round(AAreaW * 0.92 / K));
+  H := Min(ADefH, Round(AAreaH * 0.92 / K) - 40);
 end;
 
 // True when the file exists and holds settings to its end: at least one
@@ -963,6 +984,7 @@ var
   LPanelW : integer;
   WorkW   : integer;
   I       : Integer;
+  TW      : TToolWindow;
   S       : string;
 begin
   { The panel widths are logical pixels (S() scales them),
@@ -976,10 +998,18 @@ begin
   Data.WinLeft  := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_LEFT, VAL_UNINITIALIZED_POS);
   Data.WinTop   := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_TOP,  VAL_UNINITIALIZED_POS);
 
-  Data.WinWidth := SettingsAdjust(FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_WIDTH,
-                DEFAULT_FORM_WIDTH), MIN_FORM_WIDTH, MAX_STORED_PIXELS);
-  Data.WinHeight := SettingsAdjust(FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_HEIGHT,
-                DEFAULT_FORM_HEIGHT), MIN_FORM_HEIGHT, MAX_STORED_PIXELS);
+  Data.WinWidth := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_WIDTH, 0);
+  Data.WinHeight := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_HEIGHT, 0);
+  { a size that cannot be right: the place beside it is not believed either,
+    and the window opens as at a first start }
+  if (Data.WinWidth < MIN_FORM_WIDTH) or (Data.WinHeight < MIN_FORM_HEIGHT) or
+     (Data.WinWidth > MAX_STORED_PIXELS) or (Data.WinHeight > MAX_STORED_PIXELS) then
+  begin
+    Data.WinLeft := VAL_UNINITIALIZED_POS;
+    Data.WinTop := VAL_UNINITIALIZED_POS;
+  end;
+  Data.WinWidth := SettingsAdjust(Data.WinWidth, MIN_FORM_WIDTH, MAX_STORED_PIXELS);
+  Data.WinHeight := SettingsAdjust(Data.WinHeight, MIN_FORM_HEIGHT, MAX_STORED_PIXELS);
   Data.WinDpi := FIniFile.ReadInteger(SEC_WINDOW, KEY_WIN_DPI, 0);
 
   if Data.WinState = wsMaximized then
@@ -1000,12 +1030,15 @@ begin
   Data.MiniLeft          := FIniFile.ReadInteger(SEC_WINDOW, KEY_MINI_LEFT, VAL_UNINITIALIZED_POS);
   Data.MiniTop           := FIniFile.ReadInteger(SEC_WINDOW, KEY_MINI_TOP,  VAL_UNINITIALIZED_POS);
   Data.FullScreenView    := FIniFile.ReadBool(SEC_WINDOW, KEY_FULL_SCREEN_VIEW, False);
-  Data.CoverWinW         := FIniFile.ReadInteger(SEC_WINDOW, KEY_COVER_WIN_W, 0);
-  Data.CoverWinH         := FIniFile.ReadInteger(SEC_WINDOW, KEY_COVER_WIN_H, 0);
-  Data.ArtistWinW        := FIniFile.ReadInteger(SEC_WINDOW, KEY_ARTIST_WIN_W, 0);
-  Data.ArtistWinH        := FIniFile.ReadInteger(SEC_WINDOW, KEY_ARTIST_WIN_H, 0);
-  Data.PropsWinW         := FIniFile.ReadInteger(SEC_WINDOW, KEY_PROPS_WIN_W, 0);
-  Data.PropsWinH         := FIniFile.ReadInteger(SEC_WINDOW, KEY_PROPS_WIN_H, 0);
+  for TW := Low(TToolWindow) to High(TToolWindow) do
+    with Data.ToolWindows[TW] do
+    begin
+      W    := FIniFile.ReadInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_WIDTH, 0);
+      H    := FIniFile.ReadInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_HEIGHT, 0);
+      Left := FIniFile.ReadInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_LEFT, WINDOW_NO_PLACE);
+      Top  := FIniFile.ReadInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_TOP, WINDOW_NO_PLACE);
+    end;
+  Data.ArtistPicW        := FIniFile.ReadInteger(SEC_WINDOW, KEY_ARTIST_PIC_W, 0);
   Data.LibrarySelection  := FIniFile.ReadString(SEC_WINDOW, KEY_LIB_SELECTION, '');
   Data.LibraryExpanded   := FIniFile.ReadString(SEC_WINDOW, KEY_LIB_EXPANDED, '');
   Data.LibraryTopRow     := FIniFile.ReadInteger(SEC_WINDOW, KEY_LIB_TOP_ROW, 0);
@@ -1163,6 +1196,8 @@ begin
   Data.ColourProfile := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_COLOUR_PROFILE, 0), 0, COLOUR_PROFILE_LAST);
   Data.UIFont := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_UI_FONT, 0), 0, UI_FONT_LAST);
   Data.UIFontSize   := SettingsAdjust(FIniFile.ReadInteger(SEC_UI, KEY_UI_FONT_SIZE, 100), 80, 130);
+  Data.ArtistTextSize := FIniFile.ReadInteger(SEC_UI, KEY_ARTIST_TEXT_SIZE, READ_TEXT_SIZE);
+  Data.HelpTextSize   := FIniFile.ReadInteger(SEC_UI, KEY_HELP_TEXT_SIZE, READ_TEXT_SIZE);
   Data.Animations   := FIniFile.ReadBool(SEC_UI, KEY_ANIMATIONS, True);
   Data.GpuPaint     := FIniFile.ReadBool(SEC_UI, KEY_GPU_PAINT, True);
   Data.Muted        := FIniFile.ReadBool(SEC_AUDIO, KEY_MUTED, False);
@@ -1278,17 +1313,27 @@ const
   end;
 
 var
-  ToneW, ToneH, I: Integer;
+  WinW, WinH, Dpi, I: Integer;
+  TW: TToolWindow;
   SkipV: TVersionNumbers;
 
-  procedure SaneToolSize(var W, H: Integer);
+  { one damaged number, and nothing of the window is believed: it opens with
+    its standard size at its standard place }
+  procedure SaneToolWindow(var M: TAuWindowMemory);
+  var
+    L, T: Integer;
+    Bad: Boolean;
   begin
-    if (W = 0) and (H = 0) then Exit;
-    if (W < MIN_TOOL_SIZE) or (H < MIN_TOOL_SIZE) or (W > MAX_STORED_PIXELS) or (H > MAX_STORED_PIXELS) then
-    begin
-      W := 0;
-      H := 0;
-    end;
+    Bad := ((M.W <> 0) or (M.H <> 0)) and
+      ((M.W < MIN_TOOL_SIZE) or (M.H < MIN_TOOL_SIZE) or (M.W > MAX_STORED_PIXELS) or (M.H > MAX_STORED_PIXELS));
+    L := M.Left;
+    T := M.Top;
+    SanePlace(L, T);
+    if not (Bad or (L <> M.Left) or (T <> M.Top)) then Exit;
+    M.W := 0;
+    M.H := 0;
+    M.Left := WINDOW_NO_PLACE;
+    M.Top := WINDOW_NO_PLACE;
   end;
 
 begin
@@ -1310,37 +1355,42 @@ begin
   SanePlace(Data.ToneWinLeft, Data.ToneWinTop);
   SanePlace(Data.MiniLeft, Data.MiniTop);
   if (Data.WinDpi < 48) or (Data.WinDpi > 960) then Data.WinDpi := 0;
-  if (Data.WinLeft <> VAL_UNINITIALIZED_POS) and (Data.WinTop <> VAL_UNINITIALIZED_POS) then
-    FitWindowToWorkAreas(MonitorWorkAreas, Data.WinLeft, Data.WinTop, Data.WinWidth, Data.WinHeight)
-  else
+  // Without its screen, or too large for it, the window opens at its standard
+  // place and size on the main screen. The size is stored in pixels: it is
+  // judged at the scaling its screen has now, and one of another scaling is
+  // fitted when the window takes it (RescaleRememberedWindow).
+  if Data.WinLeft <> VAL_UNINITIALIZED_POS then
   begin
-    Data.WinLeft := VAL_UNINITIALIZED_POS;
-    Data.WinTop := VAL_UNINITIALIZED_POS;
+    WinW := Data.WinWidth;
+    WinH := Data.WinHeight;
+    Dpi := MonitorDpiAt(Data.WinLeft + WinW div 2, Data.WinTop + WinH div 2);
+    if (Data.WinDpi > 0) and (Dpi <> Data.WinDpi) then
+    begin
+      WinW := MulDiv(WinW, Dpi, Data.WinDpi);
+      WinH := MulDiv(WinH, Dpi, Data.WinDpi);
+    end;
+    if not PlaceStillThere(MonitorWorkAreas, Bounds(Data.WinLeft, Data.WinTop, WinW, WinH)) then
+    begin
+      Data.WinLeft := VAL_UNINITIALIZED_POS;
+      Data.WinTop := VAL_UNINITIALIZED_POS;
+    end
+    else if (WinW = Data.WinWidth) and (WinH = Data.WinHeight) then
+      FitWindowToWorkAreas(MonitorWorkAreas, Data.WinLeft, Data.WinTop, Data.WinWidth, Data.WinHeight);
   end;
 
-  // The Tone Control window: onto a monitor with its nominal size; the main
-  // window fits it again with its real size when it is shown
-  if (Data.ToneWinLeft = VAL_UNINITIALIZED_POS) or (Data.ToneWinTop = VAL_UNINITIALIZED_POS) then
-  begin
-    Data.ToneWinLeft := VAL_UNINITIALIZED_POS;
-    Data.ToneWinTop := VAL_UNINITIALIZED_POS;
-  end
-  else
-  begin
-    ToneW := FORM_TONE_POPUP_WIDTH;
-    ToneH := FORM_TONE_POPUP_HEIGHT;
-    FitWindowToWorkAreas(MonitorWorkAreas, Data.ToneWinLeft, Data.ToneWinTop, ToneW, ToneH);
-  end;
-
-  // (The mini player is fitted onto a monitor by the main window, with its
-  // real size, when it is shown.)
+  // (The EQ window and the mini player are placed by the main window, with
+  // their real size, when they are shown: UsePlace.)
 
 
-  // The remembered sizes of the tool windows (96-DPI units; 0 = none): a
-  // size that cannot be right is forgotten, the window opens at its default
-  SaneToolSize(Data.CoverWinW, Data.CoverWinH);
-  SaneToolSize(Data.ArtistWinW, Data.ArtistWinH);
-  SaneToolSize(Data.PropsWinW, Data.PropsWinH);
+  // The tool windows: one with a size (96-DPI units; 0 = none) or a place that
+  // cannot be right is forgotten - it then opens at its standard size, in the
+  // middle of the main window. One that is only off the screens of this PC
+  // opens that way too (TAuForm.RememberIn) and is kept: its screen may be
+  // there again the next time.
+  for TW := Low(TToolWindow) to High(TToolWindow) do SaneToolWindow(Data.ToolWindows[TW]);
+  Data.ArtistPicW := SettingsAdjust(Data.ArtistPicW, 0, MAX_STORED_PIXELS);
+  Data.ArtistTextSize := SettingsAdjust(Data.ArtistTextSize, READ_TEXT_MIN, READ_TEXT_MAX);
+  Data.HelpTextSize := SettingsAdjust(Data.HelpTextSize, READ_TEXT_MIN, READ_TEXT_MAX);
 
   // The panes (unscaled; the main window fits them to its own size)
   Data.TopPanelHeight := SettingsAdjust(Data.TopPanelHeight, 0, MAX_STORED_PIXELS);
@@ -1506,6 +1556,7 @@ end;
 procedure TAppSettings.WriteValues(AIni: TMemIniFile);
 var
   I: Integer;
+  TW: TToolWindow;
   Devs: TStringList;
 begin
   AIni.WriteInteger(SEC_MAIN, KEY_MOD_VERSION, Data.ModificationVersion);
@@ -1534,12 +1585,21 @@ begin
   AIni.WriteInteger(SEC_WINDOW, KEY_MINI_LEFT,     Data.MiniLeft);
   AIni.WriteInteger(SEC_WINDOW, KEY_MINI_TOP,      Data.MiniTop);
   AIni.WriteBool(SEC_WINDOW, KEY_FULL_SCREEN_VIEW, Data.FullScreenView);
-  AIni.WriteInteger(SEC_WINDOW, KEY_COVER_WIN_W,   Data.CoverWinW);
-  AIni.WriteInteger(SEC_WINDOW, KEY_COVER_WIN_H,   Data.CoverWinH);
-  AIni.WriteInteger(SEC_WINDOW, KEY_ARTIST_WIN_W,  Data.ArtistWinW);
-  AIni.WriteInteger(SEC_WINDOW, KEY_ARTIST_WIN_H,  Data.ArtistWinH);
-  AIni.WriteInteger(SEC_WINDOW, KEY_PROPS_WIN_W,   Data.PropsWinW);
-  AIni.WriteInteger(SEC_WINDOW, KEY_PROPS_WIN_H,   Data.PropsWinH);
+  for TW := Low(TToolWindow) to High(TToolWindow) do
+    with Data.ToolWindows[TW] do
+    begin
+      if TOOL_WINDOWS[TW].Size then
+      begin
+        AIni.WriteInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_WIDTH,  W);
+        AIni.WriteInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_HEIGHT, H);
+      end;
+      if TOOL_WINDOWS[TW].Place then
+      begin
+        AIni.WriteInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_LEFT, Left);
+        AIni.WriteInteger(SEC_WINDOW, TOOL_WINDOWS[TW].Key + KEY_TOOL_TOP,  Top);
+      end;
+    end;
+  AIni.WriteInteger(SEC_WINDOW, KEY_ARTIST_PIC_W,  Data.ArtistPicW);
 
   Data.LibraryFontSize  := SettingsAdjust(Data.LibraryFontSize,  FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
   Data.PlayListFontSize := SettingsAdjust(Data.PlayListFontSize, FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
@@ -1662,6 +1722,8 @@ begin
   AIni.WriteInteger(SEC_UI, KEY_COLOUR_PROFILE, Data.ColourProfile);
   AIni.WriteInteger(SEC_UI, KEY_UI_FONT,        Data.UIFont);
   AIni.WriteInteger(SEC_UI, KEY_UI_FONT_SIZE,   Data.UIFontSize);
+  AIni.WriteInteger(SEC_UI, KEY_ARTIST_TEXT_SIZE, Data.ArtistTextSize);
+  AIni.WriteInteger(SEC_UI, KEY_HELP_TEXT_SIZE, Data.HelpTextSize);
   AIni.WriteBool(SEC_UI, KEY_ANIMATIONS,        Data.Animations);
   AIni.WriteBool(SEC_UI, KEY_GPU_PAINT,         Data.GpuPaint);
   AIni.WriteBool(SEC_AUDIO, KEY_MUTED,          Data.Muted);

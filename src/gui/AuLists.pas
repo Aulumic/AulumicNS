@@ -980,6 +980,9 @@ begin
   inherited MouseUp(Button, Shift, X, Y);
   if FResizeCol >= 0 then
   begin
+    { the edge ends where the button was let go: the last movement in front
+      of that may be missing }
+    if Button = mbLeft then MouseMove(Shift + [ssLeft], X, Y);
     FResizeCol := -1;
     Invalidate;
     if FResizeWide and not FResizeMoved then

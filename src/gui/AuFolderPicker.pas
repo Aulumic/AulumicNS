@@ -34,10 +34,14 @@ var
     drive there, behind its wait window. False (stopped, not reachable): the
     folder is shown without sub folders. nil: folders are read at once }
   FolderPickerWake: function(const APath: string): Boolean = nil;
+  { where the size of the dialog is kept; nil: it is not }
+  FolderPickerMemory: PAuWindowMemory = nil;
 
 { the picker, not shown, in a made-up folder with made-up sub folders (the
   screenshots: no drive or folder of this PC) }
 function CreateFolderPickerDemo(const ATitle: string): TAuForm;
+{ for tests: the picker as the program makes it, not shown }
+function CreateFolderPicker(const ATitle, AStart: string): TAuForm;
 
 implementation
 
@@ -132,7 +136,8 @@ begin
   BorderIcons := [biSystemMenu];      // the LCL gives a sizeable window all buttons
   Constraints.MinWidth := S(420);
   Constraints.MinHeight := S(320);
-  FitToWorkArea;          // a small screen at a large scaling
+  if ADemo then FitToWorkArea      // a small screen at a large scaling
+  else RememberIn(FolderPickerMemory, [akSize]);
 
   FBtnUp := TAuIconButton.Create(Self);
   FBtnUp.Parent := Body;
@@ -525,6 +530,11 @@ begin
   F.FList.Changed;
   Result := F;
 end;
+function CreateFolderPicker(const ATitle, AStart: string): TAuForm;
+begin
+  Result := TFolderPickForm.CreatePicker(ATitle, AStart);
+end;
+
 function AuPickFolder(const Title: string; var Path: string): Boolean;
 var
   F: TFolderPickForm;

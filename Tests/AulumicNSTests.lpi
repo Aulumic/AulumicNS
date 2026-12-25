@@ -270,6 +270,16 @@
         <UnitName Value="TestFileCheckForm"/>
       </Unit>
       <Unit>
+        <Filename Value="TestDragEdges.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestDragEdges"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestSpectrogram.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestSpectrogram"/>
+      </Unit>
+      <Unit>
         <Filename Value="TestHelpTree.pas"/>
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestHelpTree"/>
@@ -481,6 +491,14 @@
       </Unit>
       <Unit>
         <Filename Value="TestLayouts.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestArtistWindow.pas"/>
+        <IsPartOfProject Value="True"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestWindowMemory.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit>
       <Unit>

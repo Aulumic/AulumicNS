@@ -43,6 +43,9 @@ function WriteDemoBookletPdf(const AFile: string; const AJpeg: TBytes; AJpegW, A
 { the cover of an album of the demo library (AIndex 0 ..) as a JPEG file of
   ASize x ASize, with the album's artist and name }
 function DemoAlbumCover(AIndex, ASize: Integer; out AArtist, AAlbum: string): TBytes;
+{ a made-up picture of the demo library's quartet on a stage; the caller
+  disposes of it }
+function DemoArtistPicture(AWidth: Integer): TGfxBitmap;
 
 const
   DEMO_FLAC_BLOCK = 4096;
@@ -565,6 +568,43 @@ begin
     Result := BitmapToBytes(B, True);
   finally
     DisposeBitmap(B);
+  end;
+end;
+
+function DemoArtistPicture(AWidth: Integer): TGfxBitmap;
+const
+  HEIGHTS: array[0..3] of Integer = (38, 42, 40, 36);
+var
+  G: TGfx;
+  K, X, Top_: Single;
+  I, H: Integer;
+begin
+  H := AWidth * 3 div 4;
+  G := TGfx.CreateBitmap(AWidth, H);
+  try
+    K := AWidth / 100;
+    G.FillRoundGrad(0, 0, AWidth, H, 0, Argb($2B3A55), Argb($B4654A), False);
+    { a light above each player }
+    for I := 0 to 3 do
+    begin
+      X := (17 + I * 22) * K;
+      G.FillPoly([GPt(X - 2 * K, 0), GPt(X + 2 * K, 0), GPt(X + 11 * K, 66 * K), GPt(X - 11 * K, 66 * K)],
+        Argb($FFE9C0, 34));
+      G.FillCircle(X, 2 * K, 1.6 * K, Argb($FFF3DC, 235));
+    end;
+    G.FillRect(0, 64 * K, AWidth, 11 * K, Argb($181C26));
+    for I := 0 to 3 do
+    begin
+      X := (17 + I * 22) * K;
+      Top_ := (66 - HEIGHTS[I]) * K;
+      G.FillCircle(X, Top_ + 4.4 * K, 4.4 * K, Argb($12151D));
+      G.FillRound(X - 6.5 * K, Top_ + 10 * K, 13 * K, 20 * K, 5 * K, Argb($12151D));
+      G.FillRound(X - 5 * K, Top_ + 24 * K, 4.4 * K, 66 * K - Top_ - 24 * K, 1.6 * K, Argb($12151D));
+      G.FillRound(X + 0.6 * K, Top_ + 24 * K, 4.4 * K, 66 * K - Top_ - 24 * K, 1.6 * K, Argb($12151D));
+    end;
+    Result := G.ToBitmap;
+  finally
+    G.Free;
   end;
 end;
 

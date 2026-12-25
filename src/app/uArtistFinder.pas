@@ -4,11 +4,13 @@ unit uArtistFinder;
   Copyright (C) 2026 Andy
   Licensed under the GNU General Public License, version 3 (see LICENSE).
 
-  Finds the Wikipedia article of a music artist without guessing its title:
-  MusicBrainz knows the artist by name (and, among artists of one name, by
-  the albums), Wikidata knows the artist by its MusicBrainz id (and the
-  MusicBrainz entry names the Wikidata item where Wikidata does not), and the
-  item names the article in each language.
+  Finds the Wikipedia article of a music artist without guessing its title.
+  Who the artist is, is asked in this order: the MusicBrainz id in the tags
+  of a file, Wikidata by name (when it knows exactly one artist of it), and
+  MusicBrainz by name (and, among artists of one name, by the albums).
+  Wikidata knows the artist by its MusicBrainz id (and the MusicBrainz entry
+  names the Wikidata item where Wikidata does not), and the item names the
+  article in each language.
 
   The unit asks nothing itself: FindArtistArticle gets a routine that fetches
   an address and hands back the answer, so the whole path runs in a test with
@@ -74,6 +76,20 @@ function MbAlbumSearchUrl(const AName: string; const AAlbums: array of string): 
 function MbArtistUrl(const AMbId: string): string;
 // the Wikidata items that carry this MusicBrainz artist id
 function WikidataByMbIdUrl(const AMbId: string): string;
+// the items with a MusicBrainz artist id whose name or other name holds AName
+function WikidataByNameUrl(const AName: string): string;
+// the items of an answer to it. False when there are more than it names:
+// whether the name is there once cannot be said then.
+function ParseWikidataByName(const AJson: string; out AItems: TStringArray): Boolean;
+// the names of these items in English, for all languages and in ALangs
+function WikidataNamesUrl(const AItems, ALangs: array of string): string;
+// the one item whose name is AName, '' for none and for several; an item
+// with it as another name does not count
+function ChooseWikidataName(const AJson, AName: string): string;
+// WikidataSiteUrl with all names of the item
+function WikidataSiteAndNamesUrl(const AItem, ASite: string): string;
+// True when the one item of that answer has AName as a name or other name
+function WikidataNameFits(const AJson, AName: string): Boolean;
 // ASite: the wiki's name at Wikidata, enwiki for the English Wikipedia;
 // several are joined by '|'
 function WikidataSiteUrl(const AItem, ASite: string): string;
@@ -93,6 +109,16 @@ function ChooseByAlbums(const ACands: TMbCandidates; const AAlbumArtists: TStrin
 function ParseWikidataSearchItem(const AJson: string): string;
 // the Wikidata item an artist's entry names, or ''
 function ParseMbWikidataItem(const AJson: string): string;
+// The id an artist's entry has (another one than was asked for when two
+// entries were joined), '' for an answer that is no entry; AFits: AName is
+// its name or one of its other names
+function ParseMbEntry(const AJson, AName: string; out AFits: Boolean): string;
+// The MusicBrainz id of the artist AName by the tags of a file, '' when they
+// do not say it. AArtist, AAlbumArtist and AArtistNames are names joined by
+// ';', the ids belong to them in the same order; names and ids that are not
+// as many say nothing.
+function ArtistIdOfTags(const AName, AArtist, AAlbumArtist, AArtistNames,
+  AArtistIds, AAlbumArtistIds: string): string;
 // the title of the item's article on ASite, or ''
 function ParseWikidataSiteTitle(const AJson, ASite: string): string;
 
@@ -153,10 +179,13 @@ function FindArtistArticleIn(const AName: string; const AAlbums: array of string
   out ASite: string): string;
 
 // The same, with the item's one-line English description ('' when it has
-// none): what can be said of an artist without an article.
+// none): what can be said of an artist without an article. ATagId: the
+// MusicBrainz id the tags of a file name for the artist ('' = none); it
+// counts for more than what is known already, unless its artist has another
+// name - tags are edited, and their ids are left behind.
 function FindArtistArticleEx(const AName: string; const AAlbums: array of string;
   var AIds: TArtistIds; AFetch: TFinderFetch; const ASites: array of string;
-  out ASite, ADescription: string): string;
+  out ASite, ADescription: string; const ATagId: string = ''): string;
 // the English description in an answer to WikidataSiteUrl, as one plain line
 function ParseWikidataDescription(const AJson: string): string;
 // the address of an item's page, '' for what is no item
@@ -190,6 +219,8 @@ const
   WIKIDATA_API = 'https://www.wikidata.org/w/api.php';
   ITEM_PREFIX  = 'wikidata.org/wiki/';
   MAX_CANDS    = 25;
+  // the most items Wikidata names in one answer, and tells the names of
+  MAX_NAMED    = 50;
 
 function IsMbId(const S: string): Boolean;
 var
@@ -273,7 +304,7 @@ end;
 
 function MbArtistUrl(const AMbId: string): string;
 begin
-  Result := MB_API + 'artist/' + LowerCase(AMbId) + '?inc=url-rels&fmt=json';
+  Result := MB_API + 'artist/' + LowerCase(AMbId) + '?inc=aliases+url-rels&fmt=json';
 end;
 
 function WikidataByMbIdUrl(const AMbId: string): string;
@@ -287,6 +318,39 @@ function WikidataSiteUrl(const AItem, ASite: string): string;
 begin
   Result := WIKIDATA_API + '?action=wbgetentities&ids=' + AItem +
             '&props=' + UrlEncode('sitelinks|descriptions') + '&languages=en&sitefilter=' +
+            UrlEncode(ASite) + '&format=json';
+end;
+
+function WikidataByNameUrl(const AName: string): string;
+begin
+  Result := WIKIDATA_API + '?action=query&list=search&srsearch=' +
+            UrlEncode('haswbstatement:P434 inlabel:' + Phrase(Trim(AName))) +
+            '&srlimit=' + IntToStr(MAX_NAMED) + '&srprop=&format=json';
+end;
+
+function WikidataNamesUrl(const AItems, ALangs: array of string): string;
+var
+  I: Integer;
+  Ids, Langs: string;
+begin
+  Ids := '';
+  for I := 0 to High(AItems) do
+  begin
+    if I > 0 then Ids := Ids + '|';
+    Ids := Ids + AItems[I];
+  end;
+  // "mul" is the name for all languages: an item with one may have no other
+  Langs := 'en|mul';
+  for I := 0 to High(ALangs) do
+    if (ALangs[I] <> '') and (ALangs[I] <> 'en') then Langs := Langs + '|' + ALangs[I];
+  Result := WIKIDATA_API + '?action=wbgetentities&ids=' + UrlEncode(Ids) +
+            '&props=labels&languages=' + UrlEncode(Langs) + '&format=json';
+end;
+
+function WikidataSiteAndNamesUrl(const AItem, ASite: string): string;
+begin
+  Result := WIKIDATA_API + '?action=wbgetentities&ids=' + AItem +
+            '&props=' + UrlEncode('sitelinks|descriptions|labels|aliases') + '&sitefilter=' +
             UrlEncode(ASite) + '&format=json';
 end;
 
@@ -482,6 +546,202 @@ begin
   finally
     Root.Free;
   end;
+end;
+
+function ParseWikidataByName(const AJson: string; out AItems: TStringArray): Boolean;
+var
+  Root, Query, Info, Total: TJSONData;
+  Hits: TJSONArray;
+  Item: string;
+  I: Integer;
+begin
+  Result := False;
+  AItems := nil;
+  Root := ReadJson(AJson);
+  if Root = nil then Exit;
+  try
+    if Root.JSONType <> jtObject then Exit;
+    Query := TJSONObject(Root).Find('query');
+    Hits := ArrayOf(Query, 'search');
+    if (Hits = nil) or (Hits.Count > MAX_NAMED) then Exit;
+    Info := TJSONObject(Query).Find('searchinfo');
+    if (Info = nil) or (Info.JSONType <> jtObject) then Exit;
+    Total := TJSONObject(Info).Find('totalhits');
+    if (Total = nil) or (Total.JSONType <> jtNumber) or (Total.AsFloat > Hits.Count) then Exit;
+    SetLength(AItems, Hits.Count);
+    for I := 0 to Hits.Count - 1 do
+    begin
+      Item := TextOf(Hits[I], 'title');
+      if not IsWikidataItem(Item) then
+      begin
+        AItems := nil;
+        Exit;
+      end;
+      AItems[I] := Item;
+    end;
+    Result := True;
+  finally
+    Root.Free;
+  end;
+end;
+
+// one of the names of an item (by language) is AWant
+function LabelIs(AEntity: TJSONData; const AWant: string): Boolean;
+var
+  Names: TJSONData;
+  I: Integer;
+begin
+  Result := False;
+  if (AEntity = nil) or (AEntity.JSONType <> jtObject) or (AWant = '') then Exit;
+  // (an empty list of names comes as an array)
+  Names := TJSONObject(AEntity).Find('labels');
+  if (Names = nil) or (Names.JSONType <> jtObject) then Exit;
+  for I := 0 to Names.Count - 1 do
+    if NameForm(TextOf(Names.Items[I], 'value')) = AWant then Exit(True);
+end;
+
+function ChooseWikidataName(const AJson, AName: string): string;
+var
+  Root, Entities: TJSONData;
+  I: Integer;
+  Item, Want: string;
+begin
+  Result := '';
+  Want := NameForm(AName);
+  Root := ReadJson(AJson);
+  if Root = nil then Exit;
+  try
+    if Root.JSONType <> jtObject then Exit;
+    Entities := TJSONObject(Root).Find('entities');
+    if (Entities = nil) or (Entities.JSONType <> jtObject) then Exit;
+    for I := 0 to Entities.Count - 1 do
+    begin
+      if not LabelIs(Entities.Items[I], Want) then Continue;
+      if Result <> '' then Exit('');
+      Item := TextOf(Entities.Items[I], 'id');
+      if not IsWikidataItem(Item) then Exit('');
+      Result := Item;
+    end;
+  finally
+    Root.Free;
+  end;
+end;
+
+function WikidataNameFits(const AJson, AName: string): Boolean;
+var
+  Root, Entities, Entity, Others: TJSONData;
+  I, K: Integer;
+  Want: string;
+begin
+  Result := False;
+  Want := NameForm(AName);
+  Root := ReadJson(AJson);
+  if (Root = nil) or (Want = '') then
+  begin
+    Root.Free;
+    Exit;
+  end;
+  try
+    if Root.JSONType <> jtObject then Exit;
+    Entities := TJSONObject(Root).Find('entities');
+    if (Entities = nil) or (Entities.JSONType <> jtObject) or (Entities.Count <> 1) then Exit;
+    Entity := Entities.Items[0];
+    if LabelIs(Entity, Want) then Exit(True);
+    if (Entity = nil) or (Entity.JSONType <> jtObject) then Exit;
+    Others := TJSONObject(Entity).Find('aliases');
+    if (Others = nil) or (Others.JSONType <> jtObject) then Exit;
+    for I := 0 to Others.Count - 1 do
+      if Others.Items[I].JSONType = jtArray then
+        for K := 0 to Others.Items[I].Count - 1 do
+          if NameForm(TextOf(Others.Items[I].Items[K], 'value')) = Want then Exit(True);
+  finally
+    Root.Free;
+  end;
+end;
+
+function ParseMbEntry(const AJson, AName: string; out AFits: Boolean): string;
+var
+  Root: TJSONData;
+  Aliases: TJSONArray;
+  I: Integer;
+  Want: string;
+begin
+  Result := '';
+  AFits := False;
+  Root := ReadJson(AJson);
+  if Root = nil then Exit;
+  try
+    Result := LowerCase(TextOf(Root, 'id'));
+    if not IsMbId(Result) then Exit('');
+    Want := NameForm(AName);
+    if Want = '' then Exit;
+    AFits := NameForm(TextOf(Root, 'name')) = Want;
+    Aliases := ArrayOf(Root, 'aliases');
+    if Aliases <> nil then
+      for I := 0 to Aliases.Count - 1 do
+        if NameForm(TextOf(Aliases[I], 'name')) = Want then AFits := True;
+  finally
+    Root.Free;
+  end;
+end;
+
+function ArtistIdOfTags(const AName, AArtist, AAlbumArtist, AArtistNames,
+  AArtistIds, AAlbumArtistIds: string): string;
+var
+  Want, Found: string;
+  Several: Boolean;
+
+  // the parts of S between the characters ASeps, without blanks and empty ones
+  function PartsOf(const S: string; ASeps: TSysCharSet): TStringArray;
+  var
+    I, From, N: Integer;
+    T: string;
+  begin
+    Result := nil;
+    N := 0;
+    From := 1;
+    for I := 1 to Length(S) + 1 do
+      if (I > Length(S)) or (S[I] in ASeps) then
+      begin
+        T := Trim(Copy(S, From, I - From));
+        From := I + 1;
+        if T = '' then Continue;
+        SetLength(Result, N + 1);
+        Result[N] := T;
+        Inc(N);
+      end;
+  end;
+
+  procedure Look(const ANames, AIdText: string);
+  var
+    Names, Ids: TStringArray;
+    I: Integer;
+  begin
+    // the ids of an older ID3 tag are joined by '/'
+    Ids := PartsOf(AIdText, [';', '/', ',', ' ']);
+    if Length(Ids) = 0 then Exit;
+    for I := 0 to High(Ids) do
+      if not IsMbId(Ids[I]) then Exit;
+    Names := PartsOf(ANames, [';']);
+    if Length(Names) <> Length(Ids) then Exit;
+    for I := 0 to High(Names) do
+      if NameForm(Names[I]) = Want then
+      begin
+        if (Found <> '') and (Found <> LowerCase(Ids[I])) then Several := True;
+        Found := LowerCase(Ids[I]);
+      end;
+  end;
+
+begin
+  Result := '';
+  Want := NameForm(AName);
+  if Want = '' then Exit;
+  Found := '';
+  Several := False;
+  Look(AArtistNames, AArtistIds);
+  Look(AArtist, AArtistIds);
+  Look(AAlbumArtist, AAlbumArtistIds);
+  if not Several then Result := Found;
 end;
 
 function ParseMbWikidataItem(const AJson: string): string;
@@ -1041,27 +1301,98 @@ end;
 
 function FindArtistArticleEx(const AName: string; const AAlbums: array of string;
   var AIds: TArtistIds; AFetch: TFinderFetch; const ASites: array of string;
-  out ASite, ADescription: string): string;
+  out ASite, ADescription: string; const ATagId: string): string;
 var
-  Answer, Url, Sites: string;
+  Answer, Url, Sites, Tag: string;
   I: Integer;
   Cands: TMbCandidates;
   Chosen: Integer;
-  Ambiguous: Boolean;
+  Ambiguous, Fits: Boolean;
+  Named: TStringArray;
+  Langs: array of string;
+  Ids: TArtistIds;
+
+  // one answer for all the wikis; the first in the order wanted that has an
+  // article
+  procedure TakeArticle(const AAnswer: string);
+  var
+    K: Integer;
+  begin
+    ADescription := ParseWikidataDescription(AAnswer);
+    for K := 0 to High(ASites) do
+    begin
+      if ASites[K] = '' then Continue;
+      Result := ParseWikidataSiteTitle(AAnswer, ASites[K]);
+      if Result <> '' then
+      begin
+        ASite := ASites[K];
+        Exit;
+      end;
+    end;
+  end;
+
 begin
   Result := '';
   ASite := '';
   ADescription := '';
   Sites := '';
+  Named := nil;
+  Langs := nil;
   for I := 0 to High(ASites) do
     if ASites[I] <> '' then
     begin
       if Sites <> '' then Sites := Sites + '|';
       Sites := Sites + ASites[I];
+      SetLength(Langs, Length(Langs) + 1);
+      Langs[High(Langs)] := LanguageOfWikiSite(ASites[I]);
     end;
   if (AFetch = nil) or (Sites = '') then Exit;
   if not IsMbId(AIds.MbId) then AIds.MbId := '';
   if not IsWikidataItem(AIds.Item) then AIds.Item := '';
+
+  Tag := LowerCase(Trim(ATagId));
+  if IsMbId(Tag) and (Tag <> AIds.MbId) then
+  begin
+    Ids.MbId := Tag;
+    Ids.Item := '';
+    Answer := AFetch(WikidataByMbIdUrl(Tag));
+    if Answer <> '' then Ids.Item := ParseWikidataSearchItem(Answer);
+    if Ids.Item <> '' then
+    begin
+      Answer := AFetch(WikidataSiteAndNamesUrl(Ids.Item, Sites));
+      if Answer = '' then Exit;
+      if WikidataNameFits(Answer, AName) then
+      begin
+        AIds := Ids;
+        TakeArticle(Answer);
+        Exit;
+      end;
+    end
+    else
+    begin
+      Answer := AFetch(MbArtistUrl(Tag));
+      Ids.MbId := ParseMbEntry(Answer, AName, Fits);
+      // who the artist is stays open: a search by name would find another
+      // artist of the name, as Wikidata does not know this one
+      if Ids.MbId = '' then Exit;
+      if Fits then
+      begin
+        Ids.Item := ParseMbWikidataItem(Answer);
+        AIds := Ids;
+        if AIds.Item = '' then Exit;
+      end;
+    end;
+  end;
+
+  if (AIds.MbId = '') and (AIds.Item = '') and (Trim(AName) <> '') then
+  begin
+    Answer := AFetch(WikidataByNameUrl(AName));
+    if (Answer <> '') and ParseWikidataByName(Answer, Named) and (Length(Named) > 0) then
+    begin
+      Answer := AFetch(WikidataNamesUrl(Named, Langs));
+      if Answer <> '' then AIds.Item := ChooseWikidataName(Answer, AName);
+    end;
+  end;
 
   if (AIds.MbId = '') and (AIds.Item = '') then
   begin
@@ -1095,21 +1426,9 @@ begin
     end;
   end;
 
-  // one request for all the wikis; the first in the order wanted that has
-  // an article
   Answer := AFetch(WikidataSiteUrl(AIds.Item, Sites));
   if Answer = '' then Exit;
-  ADescription := ParseWikidataDescription(Answer);
-  for I := 0 to High(ASites) do
-  begin
-    if ASites[I] = '' then Continue;
-    Result := ParseWikidataSiteTitle(Answer, ASites[I]);
-    if Result <> '' then
-    begin
-      ASite := ASites[I];
-      Exit;
-    end;
-  end;
+  TakeArticle(Answer);
 end;
 
 end.

@@ -14,7 +14,7 @@ unit TestLibraryScanner;
   changes, the full rebuild reads unchanged files again and keeps their
   "date added", and progress is reported. The scan runs on its own thread; the
   test waits for it with CheckSynchronize (progress and the end of the scan
-  are delivered to the main thread with TThread.Queue / Synchronize).
+  are delivered to the main thread with TThread.Queue).
   =============================================================================}
 
 interface
@@ -65,6 +65,7 @@ type
     procedure ARefreshScanClearsThumbnailsNoAlbumHas;
     procedure AWatchedFolderThatGoesLeavesTheOthersWatched;
     procedure ClosingDuringAScanOnASilentDriveDoesNotWait;
+    procedure ClosingJustAfterAScanEndedDoesNotWait;
     procedure AFileLeftAsideByATagSaveComesBack;
     procedure ALeftoverBesideItsFileIsLeftAlone;
     procedure AFileOfASaveAtWorkIsNotTouched;
@@ -200,6 +201,25 @@ begin
     Sleep(10);
   AssertFalse('The scanner has ended', FLib.ScannerLeftBehind);
   AssertFalse('Nothing is left running', SetAsideThreadsRunning);
+end;
+
+// The program is closed when the scan has just ended and the main thread has
+// not heard of it yet: neither of the two threads waits for the other
+procedure TTestLibraryScanner.ClosingJustAfterAScanEndedDoesNotWait;
+var
+  T0: QWord;
+begin
+  FLib.StartScan(False);
+  Sleep(1000);   // the scan ends; its message is not taken
+  AssertTrue('The library has not heard of the end', FLib.IsScanning);
+  T0 := GetTickCount64;
+  FLib.StopScan;
+  T0 := GetTickCount64 - T0;
+  AssertFalse('No scanner is left behind', FLib.ScannerLeftBehind);
+  AssertTrue('StopScan took ' + IntToStr(T0) + ' ms', T0 < 1500);
+  AssertFalse('No scan is running for the library', FLib.IsScanning);
+  CheckSynchronize(20);
+  AssertEquals('A stopped scan is not reported', 0, FDoneCount);
 end;
 
 function SizeOfFile(const AFile: string): Int64;

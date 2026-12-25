@@ -276,6 +276,9 @@ function CloneBitmap(B: TGfxBitmap): TGfxBitmap;
 procedure DisposeBitmap(B: TGfxBitmap);
 function SaveBitmapJpeg(B: TGfxBitmap; const FileName: string): Boolean;
 function SaveBitmapPng(B: TGfxBitmap; const FileName: string): Boolean;
+{ the picture onto the clipboard, as a bitmap (CF_DIB) that other programs
+  take; AWnd: the window that puts it there }
+function CopyBitmapToClipboard(B: TGfxBitmap; AWnd: HWND): Boolean;
 { the picture as a JPEG / PNG file in memory; nil when it failed }
 function BitmapToBytes(B: TGfxBitmap; AJpeg: Boolean): TBytes;
 { a pixel of the bitmap as plain (not alpha-multiplied) ARGB }
@@ -2104,6 +2107,74 @@ end;
 function SaveBitmapPng(B: TGfxBitmap; const FileName: string): Boolean;
 begin
   Result := SaveBytes(BitmapToBytes(B, False), FileName);
+end;
+
+function CopyBitmapToClipboard(B: TGfxBitmap; AWnd: HWND): Boolean;
+var
+  H: HGLOBAL;
+  P, Dst: PByte;
+  Hdr: PBitmapInfoHeader;
+  Src: PARGB;
+  X, Y, A: Integer;
+  C: TARGB;
+begin
+  Result := False;
+  if (B = nil) or (B.Width <= 0) or (B.Height <= 0) or (B.Bits = nil) then Exit;
+  H := GlobalAlloc(GMEM_MOVEABLE, SizeOf(TBitmapInfoHeader) + PtrUInt(B.Width) * PtrUInt(B.Height) * 4);
+  if H = 0 then Exit;
+  P := GlobalLock(H);
+  if P = nil then
+  begin
+    GlobalFree(H);
+    Exit;
+  end;
+  try
+    Hdr := PBitmapInfoHeader(P);
+    FillChar(Hdr^, SizeOf(TBitmapInfoHeader), 0);
+    Hdr^.biSize := SizeOf(TBitmapInfoHeader);
+    Hdr^.biWidth := B.Width;
+    Hdr^.biHeight := B.Height;          // positive: the bottom row first
+    Hdr^.biPlanes := 1;
+    Hdr^.biBitCount := 32;
+    Hdr^.biCompression := BI_RGB;
+    Dst := P + SizeOf(TBitmapInfoHeader);
+    { the colours are stored without the alpha multiplied in }
+    for Y := B.Height - 1 downto 0 do
+    begin
+      Src := B.Row(Y);
+      for X := 0 to B.Width - 1 do
+      begin
+        C := Src[X];
+        A := C shr 24;
+        if A = 0 then
+        begin
+          Dst[0] := 255; Dst[1] := 255; Dst[2] := 255;
+        end
+        else
+        begin
+          Dst[0] := Math.Min(255, Integer(C and $FF) * 255 div A);
+          Dst[1] := Math.Min(255, Integer((C shr 8) and $FF) * 255 div A);
+          Dst[2] := Math.Min(255, Integer((C shr 16) and $FF) * 255 div A);
+        end;
+        Dst[3] := 0;
+        Inc(Dst, 4);
+      end;
+    end;
+  finally
+    GlobalUnlock(H);
+  end;
+  if not OpenClipboard(AWnd) then
+  begin
+    GlobalFree(H);
+    Exit;
+  end;
+  try
+    EmptyClipboard;
+    Result := SetClipboardData(CF_DIB, H) <> 0;
+    if not Result then GlobalFree(H);
+  finally
+    CloseClipboard;
+  end;
 end;
 
 function BitmapToIcon(B: TGfxBitmap): HICON;

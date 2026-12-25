@@ -134,7 +134,7 @@ var
   W, H: Integer;
 begin
   { 900 x 940 at first, then the size it had }
-  ToolWindowSize(AppSettings.Data.CoverWinW, AppSettings.Data.CoverWinH, 900, 940, W, H);
+  ToolWindowSize(900, 940, W, H);
   CreateAu(AOwner, 'Cover Art', W, H);
   DropIn := VIEWER_DROP_PX;                // comes down from above as it opens
   HelpKeyword := 'Cover Art Viewer';
@@ -142,7 +142,7 @@ begin
   BorderIcons := [biSystemMenu, biMinimize, biMaximize];
   Constraints.MinWidth := S(360);
   Constraints.MinHeight := S(400);
-  FitToWorkArea;
+  RememberToolWindow(Self, twCoverViewer);
   FPaths := TStringList.Create;
   FAlbum := AddLabel(Self, '', 20, 10, 600, False);
   FAlbum.FontSize := 16;
@@ -210,9 +210,6 @@ procedure TCoverViewerForm.Resize;
 begin
   inherited Resize;
   Layout;
-  { the size for the next time (not a maximized one) }
-  if Showing and (WindowState = wsNormal) then
-    SizeToRemember(AppSettings.Data.CoverWinW, AppSettings.Data.CoverWinH);
 end;
 
 procedure TCoverViewerForm.LoadAlbum(const AMeta: TAudioMetadata; const AFilePath: string);

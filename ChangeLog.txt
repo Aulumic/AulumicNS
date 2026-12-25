@@ -6,6 +6,89 @@ Coming in the next version
 -------------------------------------------------------------------------------
 
 
+Version 1.1.0.37 (25 December 2026)
+-------------------------------------------------------------------------------
+
+Artist Info
+  - Artists are now found faster and more reliably. Files tagged with
+    MusicBrainz Picard lead straight to the right artist, also when
+    several artists share a name.
+  - The picture is now beside the text. Drag the space between them to
+    make it larger or smaller. In a narrow window it's above the text, as
+    before.
+  - When no biography is found, there are now links that search for the
+    artist on the web, Wikipedia, Discogs, Bandcamp and AllMusic.
+  - The text can now be made larger or smaller: Ctrl+Plus, Ctrl+Minus,
+    Ctrl and the mouse wheel, or Text size in its right-click menu.
+
+Spectrogram
+  - Aulumic can now show the spectrogram of a track: one picture of the
+    whole track, with the frequencies in it and how loud they are. It can
+    show, for example, that a hi-res file holds no more than a CD, or that
+    a FLAC file was once an MP3. Right-click a track and choose
+    Tools > Spectrogram.
+  - It also shows DSD files, up to 44.1 or 48 kHz.
+  - A dashed line marks the highest frequency a CD can hold, for files
+    with a higher sample rate and for DSD files.
+  - The picture can be copied or saved: right-click on it.
+
+Appearance
+  - The setting Floating cards is now called Rounded panes.
+
+Aulumic Converter
+  - An album that gets another sample rate is now converted on all
+    processor cores instead of one, so it's ready much sooner. The
+    tracks still follow each other without a gap.
+  - Songs of different albums in one folder no longer count as an album:
+    Prevent clipping now lowers only the song that clips.
+  - The files of a folder now stand together in the list, whenever they
+    were added, and track 2 comes before track 10.
+  - The converter can now make Apple Lossless files (ALAC, .m4a), for
+    iPhones, iPads and other Apple devices.
+  - Files that already have the wanted format are no longer converted.
+    They stay as they are, or are copied unchanged to the new folder.
+  - The covers and booklets of an album can now be copied along.
+  - Where the new files go now has a tab of its own, with an example of
+    the new folder and file name.
+  - The converter now warns when the drive may not have enough room for
+    the new files.
+  - The converter now says when an original is damaged or cut off, and
+    what is missing in the new file.
+  - Fixed: the converter's window could jump to the top of the screen
+    while files were being read.
+  - Start now converts only the files that aren't done yet. Files added
+    to a finished list replace it.
+  - The sample rate can now be limited: "At most 96 kHz" lowers higher
+    rates and leaves the other files as they are.
+  - The list now shows what each file becomes.
+  - An album now always keeps its own folder when the new files go to
+    another folder.
+  - MP3, AAC, Ogg Vorbis and Opus files now become 16 bit, unless another
+    bit depth is chosen.
+  - The list now shows the folder on the album's row, which leaves more
+    room for the names.
+  - A file that can't be converted now has a warning sign, and the line
+    under the list says why.
+  - The report now starts with the files that failed or were skipped, and
+    can be opened again.
+  - The list now follows the files being converted, and the taskbar button
+    shows the progress.
+  - The converter now has rounded panes, as set in Aulumic.
+
+General
+  - Windows now open at the size and place they had the last time.
+  - The help now keeps its text size.
+  - Fixed: Aulumic could stay in the Task Manager after closing when a
+    drive answered late.
+  - Fixed: closing Aulumic just as a scan ended could take a few seconds
+    longer or show an error.
+  - Fixed: Preferences had to be scrolled on a 1920 x 1080 screen at
+    150 %.
+  - Fixed: an edge dragged with a finger could stop a little short.
+  - Fixed: lines in the banner could touch each other at a larger text
+    size.
+
+
 Version 1.1.0.36 (22 December 2026)
 -------------------------------------------------------------------------------
 

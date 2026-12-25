@@ -49,7 +49,7 @@ function LibraryCheckSelection(AForm: TAuForm): string;
 implementation
 
 uses
-  AuTagLoader;
+  AuTagLoader, uSettingsManager;
 
 const
   DLG_W = 980;
@@ -218,7 +218,7 @@ begin
   BorderIcons := [biSystemMenu];
   Constraints.MinWidth := S(640);
   Constraints.MinHeight := S(360);
-  FitToWorkArea;
+  RememberToolWindow(Self, twTagCheck);
   FScope := AScope;
 
   FHead := AddLabel(Self, '', 24, 16, DLG_W - 48, False);

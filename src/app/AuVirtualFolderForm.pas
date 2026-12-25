@@ -38,7 +38,7 @@ function CreateVirtualFolderForm(AOwner: TComponent; const ABaseDir, AName: stri
 implementation
 
 uses
-  uAppConsts, uAppStrings, uOSUtils, uMetaUtils, uAudioUtils, AuTagLoader, AuMenus;
+  uAppConsts, uAppStrings, uOSUtils, uMetaUtils, uAudioUtils, AuTagLoader, AuMenus, uSettingsManager;
 
 type
   { TVirtualFolderForm }
@@ -162,7 +162,7 @@ begin
   BorderIcons := [biSystemMenu];
   Constraints.MinWidth := S(FORM_ALIAS_MINWIDTH);
   Constraints.MinHeight := S(FORM_ALIAS_MINHEIGHT);
-  FitToWorkArea;          // a small screen at a large scaling
+  RememberToolWindow(Self, twVirtualFolder);
   FOriginal := AName;
   FIsEdit := AIsEdit;
   FLibrary := ALibrary;

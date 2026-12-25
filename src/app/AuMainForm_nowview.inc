@@ -156,15 +156,14 @@ begin
   H := FMini.Height;
   L := AppSettings.Data.MiniLeft;
   T := AppSettings.Data.MiniTop;
-  if (L = VAL_UNINITIALIZED_POS) or (T = VAL_UNINITIALIZED_POS) then
+  if not UsePlace(MonitorWorkAreas, W, H, L, T) then
   begin
-    { the first time: the lower right corner of the main window's monitor }
-    WA := Monitor.WorkareaRect;
+    { the first time, or its screen is gone: the lower right corner of the
+      main window's monitor }
+    WA := WorkAreaOf(Monitor);
     L := WA.Right - W - S(24);
     T := WA.Bottom - H - S(24);
-  end
-  else
-    FitWindowToWorkAreas(MonitorWorkAreas, L, T, W, H);
+  end;
   FMini.SetBounds(L, T, FMini.Width, FMini.Height);
   UpdateNowViews;
   PushNowPosition;

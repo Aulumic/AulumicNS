@@ -207,7 +207,7 @@ begin
     AssertTrue('In no group: ' + FView.Topics[I].Title, FView.Topics[I].Group >= 0);
     if FView.Topics[I].Level = 1 then Inc(Topics);
   end;
-  AssertEquals('The topics', 28, Topics);
+  AssertEquals('The topics', 29, Topics);
   AssertEquals('The first topic', 'Aulumic overview', FView.Topics[0].Title);
   { the three tools of the Tools menus that work on many files: a group of their own }
   AssertEquals('Check files is with the tools', 4, FView.Topics[IndexOf('Check files')].Group);

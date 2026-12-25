@@ -19,6 +19,10 @@ uses
   AuGfx, AuAnim, AuTheme, AuIcons, AuControls, AuTitleBar;
 
 type
+  { what a window remembers: its size (one that can be resized), its place }
+  TAuKeep = (akSize, akPlace);
+  TAuKeeps = set of TAuKeep;
+
   { TAuForm }
 
   TAuForm = class(TForm)
@@ -36,11 +40,28 @@ type
     FCreateExtra96: Integer;    // the height Windows added at CreateWnd (96 DPI)
     FCreateExtraKnown: Boolean;
     FHelpButton: Boolean;       // the "?" button is in the title bar
+    FMemory: PAuWindowMemory;   // RememberIn (nil: nothing is remembered)
+    FKeeps: TAuKeeps;
+    { the size and place the program gave the window, and whether the user
+      changed them since: only then they are remembered }
+    FPutKnown, FSized, FMoved: Boolean;
+    { what is remembered cannot be used on the screens that are there now: the
+      window has its standard size and place. The first thing the user does to
+      it is remembered whole }
+    FAstray: Boolean;
+    FStandardW, FStandardH: Integer;   // the size without anything remembered (96 DPI; 0 = not known)
+    FPutL, FPutT, FPutW, FPutH: Integer;
     procedure HelpButtonClick(Sender: TObject);
     procedure ThemeFade(Data: PtrInt);
     function GetBody: TWinControl;
     function DialogArea(out AArea: TRect): Boolean;
+    function OpensAtItsPlace: Boolean;
+    function PlaceMonitor: TMonitor;
+    procedure MarkPut;
+    procedure NoteWindow;
     procedure FitFixedWindow;
+    function MemoryIsUsable: Boolean;
+    procedure OpenAtStandardPlace;
     procedure StayOnScreen;
     function ParentFor(AParent: TWinControl): TWinControl;
     procedure ThemeChanged(Sender: TObject);
@@ -64,6 +85,22 @@ type
     function HelpHint: string; virtual;
     procedure ThemeUpdated; virtual;
     procedure DpiUpdated; virtual;
+    procedure VisibleChanging; override;
+    { For a window that changes its size by itself (a small page, then a list):
+      what is done between the two is the program's doing, not the user's, so
+      it is not remembered; EndPut also brings the window back onto its
+      screen. }
+    procedure BeginPut;
+    procedure EndPut;
+    { the top left corner to remember: of the size the window opens with }
+    function PlaceToNote: TPoint; virtual;
+    { the size it has now is one to remember }
+    function NotesSize: Boolean; virtual;
+    { gives the window a size that SizeToRemember gave }
+    procedure SetRememberedSize(AW, AH: Integer);
+    { whether such a size is one for the screen the window opens on: not larger
+      than it by more than a tenth }
+    function RememberedSizeFits(AW, AH: Integer): Boolean;
   public
     constructor CreateNew(AOwner: TComponent; Num: Integer = 0); override;
     constructor CreateAu(AOwner: TComponent; const ACaption: string; AW, AH: Integer);
@@ -96,6 +133,16 @@ type
       follows its size (a sizable one, scrolling pages): a small screen at a
       large scaling (1920 x 1080 at 150 % leaves 1280 x 688). }
     procedure FitToWorkArea;
+    { Called by a constructor in place of FitToWorkArea, once the border and
+      the smallest size are set. The window opens with the size and at the
+      place it had the last time, wholly on its screen, and writes both into
+      AMemory when the user moves or resizes it. A window that was never moved
+      opens where Position puts it. One whose screen is gone, or that is too
+      large for its screen, opens as if nothing were remembered: with its
+      standard size, where Position puts it; AMemory stays as it is until the
+      user moves or resizes the window. A maximized or minimized window keeps
+      what it had before. AMemory = nil: nothing is remembered. }
+    procedure RememberIn(AMemory: PAuWindowMemory; AKeeps: TAuKeeps);
     { the box a window of a fixed size scrolls in on a screen that is lower than
       the window (nil: it fits, or can be resized) }
     property BodyScroll: TAuScrollBox read FBodyScroll;
@@ -339,6 +386,20 @@ var
   M, MO: TMonitor;
 begin
   Result := False;
+  { a window that opens where it was: the screen of that place, in the pixels
+    of the scaling the window has now }
+  if OpensAtItsPlace then
+  begin
+    M := PlaceMonitor;
+    if M <> nil then
+    begin
+      AArea := WorkAreaOf(M);
+      if (ForcedDpi = 0) and (M.PixelsPerInch >= 48) and (PixelsPerInch >= 48) and (M.PixelsPerInch <> PixelsPerInch) then
+        AArea := Bounds(AArea.Left, AArea.Top, MulDiv(AArea.Right - AArea.Left, PixelsPerInch, M.PixelsPerInch),
+          MulDiv(AArea.Bottom - AArea.Top, PixelsPerInch, M.PixelsPerInch));
+      Exit(True);
+    end;
+  end;
   M := nil;
   if (Application.MainForm <> nil) and Application.MainForm.HandleAllocated then
     M := Screen.MonitorFromWindow(Application.MainForm.Handle);
@@ -388,8 +449,21 @@ begin
   FBodyScroll.Relayout;
 end;
 
+{ with its standard size in the middle of the screen of the main window }
+procedure TAuForm.OpenAtStandardPlace;
+var
+  A: TRect;
+begin
+  FAstray := True;
+  if not DialogArea(A) then Exit;
+  if (FStandardW > 0) and (akSize in FKeeps) and NotesSize then SetRememberedSize(FStandardW, FStandardH);
+  FitToWorkArea;
+  SetBounds(A.Left + (A.Right - A.Left - Width) div 2, A.Top + (A.Bottom - A.Top - Height) div 2, Width, Height);
+end;
+
 { The window as it is on its screen now: not higher than it (FitFixedWindow)
-  and wholly inside its work area. Asked when the window is about to be seen
+  and wholly inside its work area; at its standard place when its screen is
+  gone (one that was hidden there). Asked when the window is about to be seen
   and when the resolution, the scaling or the taskbar changed while it is
   open. The main window and a maximized one are the business of Windows. }
 procedure TAuForm.StayOnScreen;
@@ -397,16 +471,181 @@ var
   M: TMonitor;
 begin
   if (FTitleBar = nil) or not HandleAllocated or (WindowState <> wsNormal) or (Self = Application.MainForm) then Exit;
+  { (what is done here is not the user's doing: see NoteWindow) }
+  FPutKnown := False;
   FitFixedWindow;
+  if not PlaceStillThere(MonitorWorkAreas, Bounds(Left, Top, Width, Height)) then OpenAtStandardPlace;
   M := Screen.MonitorFromWindow(Handle);
   if M <> nil then KeepInArea(WorkAreaOf(M));
+  MarkPut;
 end;
 
-procedure TAuForm.FitToWorkArea;var
+{ ---- the size and the place of the last time ---- }
+
+function TAuForm.OpensAtItsPlace: Boolean;
+begin
+  Result := (FMemory <> nil) and not FAstray and (akPlace in FKeeps) and
+    (FMemory^.Left <> WINDOW_NO_PLACE) and (FMemory^.Top <> WINDOW_NO_PLACE);
+end;
+
+{ the monitor of the place the window had, the nearest one when that place is
+  on none; once the window is made: the monitor it is on }
+function TAuForm.PlaceMonitor: TMonitor;
+begin
+  if HandleAllocated then Result := Screen.MonitorFromWindow(Handle)
+  else Result := Screen.MonitorFromRect(Bounds(FMemory^.Left, FMemory^.Top, Width, Height));
+end;
+
+procedure TAuForm.SetRememberedSize(AW, AH: Integer);
+begin
+  if HandleAllocated and FCreateExtraKnown then Inc(AH, FCreateExtra96);
+  ClientWidth := MulDiv(AW, PixelsPerInch, 96);
+  ClientHeight := MulDiv(AH, PixelsPerInch, 96) + FTitleBar.Height;
+end;
+
+function TAuForm.RememberedSizeFits(AW, AH: Integer): Boolean;
+var
+  A: TRect;
+begin
+  if not DialogArea(A) then Exit(True);
+  Result := (Int64(MulDiv(AW, PixelsPerInch, 96)) * 10 <= Int64(A.Right - A.Left) * 11) and
+    (Int64(MulDiv(AH, PixelsPerInch, 96) + FTitleBar.Height) * 10 <= Int64(A.Bottom - A.Top) * 11);
+end;
+
+{ whether the window can open with what is remembered of it }
+function TAuForm.MemoryIsUsable: Boolean;
+var
+  W, H: Integer;
+  M: TMonitor;
+  Sized: Boolean;
+begin
+  Sized := (akSize in FKeeps) and NotesSize and (FMemory^.W > 0) and (FMemory^.H > 0);
+  if not OpensAtItsPlace then Exit(not Sized or RememberedSizeFits(FMemory^.W, FMemory^.H));
+  W := ClientWidth;
+  H := ClientHeight;
+  if Sized then
+  begin
+    W := MulDiv(FMemory^.W, PixelsPerInch, 96);
+    H := MulDiv(FMemory^.H, PixelsPerInch, 96) + FTitleBar.Height;
+  end;
+  { in the pixels of the screen it was on }
+  M := PlaceMonitor;
+  if (M <> nil) and (ForcedDpi = 0) and (M.PixelsPerInch >= 48) and (PixelsPerInch >= 48) then
+  begin
+    W := MulDiv(W, M.PixelsPerInch, PixelsPerInch);
+    H := MulDiv(H, M.PixelsPerInch, PixelsPerInch);
+  end;
+  Result := PlaceStillThere(MonitorWorkAreas, Bounds(FMemory^.Left, FMemory^.Top, W, H));
+end;
+
+procedure TAuForm.RememberIn(AMemory: PAuWindowMemory; AKeeps: TAuKeeps);
+const
+  { the frame around a window that can be resized is not seen: a window at the
+    edge of the screen reaches this far over it }
+  FRAME_REACH = 12;
+var
+  M: TMonitor;
+  R, A: TRect;
+begin
+  FMemory := AMemory;
+  FKeeps := AKeeps;
+  FStandardW := MulDiv(ClientWidth, 96, PixelsPerInch);
+  FStandardH := MulDiv(ClientHeight - FTitleBar.Height, 96, PixelsPerInch);
+  FAstray := (FMemory <> nil) and not MemoryIsUsable;
+  if (FMemory <> nil) and not FAstray and (akSize in FKeeps) and NotesSize and (FMemory^.W > 0) and (FMemory^.H > 0) then
+    SetRememberedSize(FMemory^.W, FMemory^.H);
+  FitToWorkArea;
+  { (pictures of the screenshot mode show no place) }
+  if not OpensAtItsPlace then Exit;
+  M := PlaceMonitor;
+  if M = nil then Exit;
+  A := WorkAreaOf(M);
+  InflateRect(A, S(FRAME_REACH), S(FRAME_REACH));
+  R := Bounds(FMemory^.Left, FMemory^.Top, Width, Height);
+  MoveRectIntoArea(A, R);
+  Position := poDesigned;
+  SetBounds(R.Left, R.Top, Width, Height);
+end;
+
+procedure TAuForm.MarkPut;
+begin
+  FPutL := Left;
+  FPutT := Top;
+  FPutW := ClientWidth;
+  FPutH := ClientHeight;
+  FSized := False;
+  FMoved := False;
+  FPutKnown := True;
+end;
+
+{ the window was moved or got another size: what the user did is remembered }
+procedure TAuForm.NoteWindow;
+var
+  P: TPoint;
+begin
+  if (FMemory = nil) or not FPutKnown or FCloakPending or not HandleAllocated or not IsWindowVisible(Handle) or
+    IsZoomed(Handle) or IsIconic(Handle) then Exit;
+  if (FFade <> nil) and FFade.Moving then Exit;
+  if (ClientWidth <> FPutW) or (ClientHeight <> FPutH) then FSized := True;
+  if (Left <> FPutL) or (Top <> FPutT) then FMoved := True;
+  { a new size at a place that is gone, or a new place with a size that is too
+    large, would bring the standard ones back at the next opening }
+  if FAstray and (FSized or FMoved) then
+  begin
+    FAstray := False;
+    FSized := True;
+    FMoved := True;
+  end;
+  if FSized and (akSize in FKeeps) and NotesSize then SizeToRemember(FMemory^.W, FMemory^.H);
+  if FMoved and (akPlace in FKeeps) then
+  begin
+    P := PlaceToNote;
+    FMemory^.Left := PlaceToStore(P.X);
+    FMemory^.Top := PlaceToStore(P.Y);
+  end;
+end;
+
+function TAuForm.PlaceToNote: TPoint;
+begin
+  Result := Point(Left, Top);
+end;
+
+function TAuForm.NotesSize: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TAuForm.BeginPut;
+begin
+  FPutKnown := False;
+end;
+
+procedure TAuForm.EndPut;
+begin
+  { a window that is not shown is brought onto its screen when it is }
+  if Visible then StayOnScreen;
+end;
+
+{ A window that was only hidden is centred again by the LCL when it is shown
+  (Position); one that was moved stays where it was left }
+procedure TAuForm.VisibleChanging;
+begin
+  if not Visible and OpensAtItsPlace and (Position <> poDesigned) then Position := poDesigned;
+  inherited VisibleChanging;
+end;
+
+procedure TAuForm.FitToWorkArea;
+var
   WA: TRect;
   Margin, MaxW, MaxH: Integer;
+  Fixed: Boolean;
 begin
-  if not DialogArea(WA) then Exit;  Margin := S(16);
+  if not DialogArea(WA) then Exit;
+  { a window of a fixed size cannot be made larger by hand: it gets all of the
+    screen when it needs it }
+  Fixed := not (BorderStyle in [bsSizeable, bsSizeToolWin]);
+  if Fixed or ((FMemory <> nil) and not FAstray and (akSize in FKeeps) and (FMemory^.W > 0)) then Margin := 0
+  else Margin := S(16);
   MaxW := WA.Right - WA.Left - Margin;
   MaxH := WA.Bottom - WA.Top - Margin;
   if (MaxW < S(200)) or (MaxH < S(200)) then Exit;
@@ -415,8 +654,8 @@ begin
   if Constraints.MinHeight > MaxH then Constraints.MinHeight := MaxH;
   { the client area: with the own title bar it is the whole visible window
     (before the handle exists the LCL still counts a standard frame into
-    Width / Height) }
-  if not HandleAllocated then Dec(MaxH, NewWindowCaptionExtra(BorderStyle in [bsSizeable, bsSizeToolWin]));
+    Width / Height; a window of a fixed size loses that again: CreateWnd) }
+  if not (HandleAllocated or Fixed) then Dec(MaxH, NewWindowCaptionExtra(True));
   if ClientWidth > MaxW then ClientWidth := MaxW;
   if ClientHeight > MaxH then ClientHeight := MaxH;
 end;
@@ -573,6 +812,7 @@ begin
     PostMessage(Handle, AUM_UNCLOAK, 0, 0);
   end;
   inherited WndProc(TheMessage);
+  if (TheMessage.Msg = LM_MOVE) or (TheMessage.Msg = LM_SIZE) then NoteWindow;
 end;
 
 procedure TAuForm.NowOnScreen;
@@ -618,6 +858,7 @@ procedure TAuForm.WMDpiChangedAu(var Msg: TLMessage);
 var
   R: PRect;
   NewDpi, W, H: Integer;
+  WasMoved: Boolean;
 begin
   Msg.Result := 0;
   if ForcedDpi > 0 then Exit;          // screenshot mode keeps its scaling
@@ -634,7 +875,14 @@ begin
     SetBounds(R^.Left, R^.Top, Width, Height);
     ClientWidth := W;
     ClientHeight := H;
+    { moved here by the user: still a place to remember }
+    WasMoved := FMoved;
     StayOnScreen;
+    if WasMoved and FPutKnown then
+    begin
+      FMoved := True;
+      NoteWindow;
+    end;
   end
   else if R <> nil then
     SetBounds(R^.Left, R^.Top, R^.Right - R^.Left, R^.Bottom - R^.Top);

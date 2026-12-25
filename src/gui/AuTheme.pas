@@ -78,7 +78,19 @@ var
     drawn then (like :focus-visible in a browser) }
   KeyboardCues: Boolean = False;
 
+type
+  { What is kept of a window from one opening to the next (TAuForm.RememberIn).
+    W, H: its size in 96-DPI units, as TAuForm.SizeToRemember gives it (0 =
+    none kept); Left, Top: its top left corner in pixels (WINDOW_NO_PLACE =
+    none kept). }
+  TAuWindowMemory = record
+    W, H, Left, Top: Integer;
+  end;
+  PAuWindowMemory = ^TAuWindowMemory;
+  TWorkAreas = array of TRect;
+
 const
+  WINDOW_NO_PLACE = -1;
   { a floating card (unscaled): its corners, how far its contents stay from
     its edges - at least 0.3 of the radius, or a square corner of a list
     sticks out of the round one -, and the space between two cards }
@@ -147,6 +159,18 @@ function WindowDpi(H: HWND): Integer;
 procedure OpeningWorkArea(out AWidth, AHeight: Integer; out AScale: Single);
 { the work area of a monitor (ForcedWorkW x ForcedWorkH when that is set) }
 function WorkAreaOf(M: TMonitor): TRect;
+{ the work areas of the screens that are there now }
+function MonitorWorkAreas: TWorkAreas;
+{ Whether a window that was at R opens there again. It does not when its screen
+  is gone (less than a quarter of the window would be seen) or when it is too
+  large for the screen it is on (by more than a tenth) - the window then opens
+  with its standard size at its standard place. One that lies across two
+  screens and is seen whole is not too large. Without areas (nothing known of
+  the screens) the answer is yes. }
+function PlaceStillThere(const AAreas: array of TRect; const R: TRect): Boolean;
+{ A window's left or top edge as it is stored: the one value that means "no
+  place kept" (WINDOW_NO_PLACE) is stored as the pixel beside it. }
+function PlaceToStore(AValue: Integer): Integer;
 { the choice OpeningWorkArea makes, from the numbers handed in }
 procedure ChooseOpeningArea(APrimaryW, APrimaryH, APrimaryDpi, AMainW, AMainH, AMainDpi: Integer;
   ACurScale: Single; out AWidth, AHeight: Integer; out AScale: Single);
@@ -731,6 +755,53 @@ begin
   MI.cbSize := SizeOf(MI);
   if MultiMon.GetMonitorInfo(M.Handle, @MI) then Result := MI.rcWork;
   if (ForcedWorkW > 0) and (ForcedWorkH > 0) then Result := Bounds(Result.Left, Result.Top, ForcedWorkW, ForcedWorkH);
+end;
+
+function MonitorWorkAreas: TWorkAreas;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Screen.MonitorCount);
+  for I := 0 to Screen.MonitorCount - 1 do Result[I] := WorkAreaOf(Screen.Monitors[I]);
+end;
+
+function PlaceStillThere(const AAreas: array of TRect; const R: TRect): Boolean;
+var
+  I, Best: Integer;
+  W, H, SeenW, SeenH, Seen, Most, All: Int64;
+begin
+  if Length(AAreas) = 0 then Exit(True);
+  Result := False;
+  W := Int64(R.Right) - R.Left;
+  H := Int64(R.Bottom) - R.Top;
+  if (W <= 0) or (H <= 0) then Exit;
+  Best := -1;
+  Most := 0;
+  All := 0;
+  for I := 0 to High(AAreas) do
+  begin
+    SeenW := Int64(Min(R.Right, AAreas[I].Right)) - Max(R.Left, AAreas[I].Left);
+    SeenH := Int64(Min(R.Bottom, AAreas[I].Bottom)) - Max(R.Top, AAreas[I].Top);
+    if (SeenW <= 0) or (SeenH <= 0) then Continue;
+    Seen := SeenW * SeenH;
+    All := All + Seen;
+    if Seen > Most then
+    begin
+      Most := Seen;
+      Best := I;
+    end;
+  end;
+  if (Best < 0) or (All * 4 < W * H) then Exit;
+  if All * 50 >= W * H * 49 then Exit(True);
+  Result := (W * 10 <= Int64(AAreas[Best].Right - AAreas[Best].Left) * 11) and
+    (H * 10 <= Int64(AAreas[Best].Bottom - AAreas[Best].Top) * 11);
+end;
+
+function PlaceToStore(AValue: Integer): Integer;
+begin
+  Result := AValue;
+  if Result = WINDOW_NO_PLACE then Dec(Result);
 end;
 
 procedure OpeningWorkArea(out AWidth, AHeight: Integer; out AScale: Single);

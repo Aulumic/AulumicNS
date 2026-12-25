@@ -98,6 +98,7 @@ type
     { the left end of the badge, booklet and heart row (the right end of the
       source column while none is shown) }
     function BadgeRowLeftOf: Integer;
+    function LineGap: Integer;
     function TextFoot(ATopY: Integer; R: Single; AAlbum, AGenre, APeople: Boolean): Integer;
     function HotAt(X, Y: Integer; out ArtistIdx: Integer): TBannerHot;
     procedure SetShowMeter(V: Boolean);
@@ -504,7 +505,7 @@ end;
 procedure TNowPlayingBanner.Layout;
 var
   R: Single;
-  Step, H, TopY, BotY, CoverSz, InfoL, InfoR, TextL, TextR, X, Y, RowH, W, MoreW, DotW: Integer;
+  Step, H, Gap, TopY, BotY, CoverSz, InfoL, InfoR, TextL, TextR, X, Y, RowH, W, MoreW, DotW: Integer;
   N, LineH: Integer;
   F, FR: TGfxFont;
   MeterOn, SpecWanted, SpecOn, SpecRoomOk: Boolean;
@@ -545,6 +546,7 @@ begin
     Exit;
   end;
   R := Ratio;
+  Gap := LineGap;
   Step := (MaxH - MinH) div 4;
   TopY := S(20);
   BotY := H - S(10);
@@ -618,7 +620,7 @@ begin
   { text column: title, album, genre, artists, meta }
   Y := TopY;
   F := UITitleFont(FontPx(16 - (1 - R) * 6));
-  Inc(Y, Ceil(F.LineHeight) + S(10));
+  Inc(Y, Ceil(F.LineHeight) + Gap);
   if FAlbum <> '' then
   begin
     F := UIFont(FontPx(14 - (1 - R) * 4), True);
@@ -626,12 +628,12 @@ begin
     begin
       W := Math.Min(Ceil(TextWidth(FAlbum, F)), TextR - TextL);
       FRects[bhAlbum] := Rect(TextL, Y, TextL + W, Y + Ceil(F.LineHeight));
-      Inc(Y, Ceil(F.LineHeight) + S(10));
+      Inc(Y, Ceil(F.LineHeight) + Gap);
     end;
   end
-  else if H >= MinH + Step then Inc(Y, Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight) + S(10));
+  else if H >= MinH + Step then Inc(Y, Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight) + Gap);
   if FGenreOn then
-    Inc(Y, Ceil(UIFont(FontPx(12 - (1 - R) * 3)).LineHeight) + S(10));
+    Inc(Y, Ceil(UIFont(FontPx(12 - (1 - R) * 3)).LineHeight) + Gap);
   { the people line: everyone with their roles when that fits; otherwise the
     names alone, as many as fit, then "+n more" }
   N := Length(FPeople);
@@ -659,7 +661,7 @@ begin
   { the foot of the last text line shown (Y is the top of the people line,
     the lines above it have their gap behind them) }
   if FShownArtists > 0 then TextBot := Y + Ceil(UIFont(FontPx(12)).LineHeight)
-  else TextBot := Y - S(10);
+  else TextBot := Y - Gap;
   FTextL := TextL;
   FTextR := TextR;
   FTextBottom := TextBot;
@@ -878,11 +880,40 @@ function TNowPlayingBanner.TextFoot(ATopY: Integer; R: Single; AAlbum, AGenre, A
 begin
   Result := ATopY + Ceil(UITitleFont(FontPx(16 - (1 - R) * 6)).LineHeight);
   if AAlbum then
-    Result := Result + S(10) + Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight);
+    Result := Result + LineGap + Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight);
   if AGenre then
-    Result := Result + S(10) + Ceil(UIFont(FontPx(12 - (1 - R) * 3)).LineHeight);
+    Result := Result + LineGap + Ceil(UIFont(FontPx(12 - (1 - R) * 3)).LineHeight);
   if APeople then
-    Result := Result + S(10) + Ceil(UIFont(FontPx(12)).LineHeight);
+    Result := Result + LineGap + Ceil(UIFont(FontPx(12)).LineHeight);
+end;
+
+{ The space between two text lines: 10. With a larger text size than the
+  normal one the lines this height shows would touch the bottom row (the track
+  line, the badge): the space is then shared out evenly, 3 at the least. }
+function TNowPlayingBanner.LineGap: Integer;
+var
+  R: Single;
+  Step, N, Used, Foot: Integer;
+begin
+  Result := S(10);
+  if FontScale <= 1 then Exit;
+  R := Ratio;
+  Step := (MaxH - MinH) div 4;
+  if Height < MinH + Step then Exit;
+  N := 2;
+  Used := Ceil(UITitleFont(FontPx(16 - (1 - R) * 6)).LineHeight) + Ceil(UIFont(FontPx(14 - (1 - R) * 4), True).LineHeight);
+  if Height >= MinH + Step * 2 then
+  begin
+    Inc(N);
+    Inc(Used, Ceil(UIFont(FontPx(12 - (1 - R) * 3)).LineHeight));
+  end;
+  if Height >= MinH + Step * 3 then
+  begin
+    Inc(N);
+    Inc(Used, Ceil(UIFont(FontPx(12)).LineHeight));
+  end;
+  Foot := Math.Min(Height - S(10) - Ceil(MetaFont.LineHeight) - S(2), Height - S(10) - S(24));
+  Result := EnsureRange((Foot - S(20) - Used) div N, S(3), Result);
 end;
 
 function TNowPlayingBanner.BadgeRowLeftOf: Integer;
@@ -914,7 +945,7 @@ begin
   Fs[3] := UIFont(FontPx(12));
   I := EnsureRange(I, 0, 3);
   Y := S(20);
-  for K := 0 to I - 1 do Inc(Y, Ceil(Fs[K].LineHeight) + S(10));
+  for K := 0 to I - 1 do Inc(Y, Ceil(Fs[K].LineHeight) + LineGap);
   Result := Y + Round(Fs[I].Baseline) - Round(AF.Baseline);
 end;
 
@@ -954,7 +985,7 @@ end;
 procedure TNowPlayingBanner.DoPaint(G: TGfx);
 var
   R: Single;
-  Step, H, TopY, BotY, TextL, TextR, InfoL, InfoR, Y, I, RowH: Integer;
+  Step, H, Gap, TopY, BotY, TextL, TextR, InfoL, InfoR, Y, I, RowH: Integer;
   NameW, RoleDY: Integer;
   IsHot: Boolean;
   F, FR, BF: TGfxFont;
@@ -973,6 +1004,7 @@ begin
     PaintBackground(G, 0, 0, Width, Height);
   H := Height;
   R := Ratio;
+  Gap := LineGap;
   Step := (MaxH - MinH) div 4;
   TopY := S(20);
   BotY := H - S(10);
@@ -1003,7 +1035,7 @@ begin
   Y := TopY;
   F := UITitleFont(FontPx(16 - (1 - R) * 6));
   G.Text(FTitle, TextL, Y, TextR - TextL, Ceil(F.LineHeight) + S(2), F, clText, 0, 0);
-  Inc(Y, Ceil(F.LineHeight) + S(10));
+  Inc(Y, Ceil(F.LineHeight) + Gap);
   { album }
   if H >= MinH + Step then
   begin
@@ -1015,14 +1047,14 @@ begin
       if FHot = bhAlbum then
         G.FillRect(FRects[bhAlbum].Left, FRects[bhAlbum].Bottom - S(1), FRects[bhAlbum].Right - FRects[bhAlbum].Left, SF(1.2), Fg);
     end;
-    Inc(Y, Ceil(F.LineHeight) + S(10));
+    Inc(Y, Ceil(F.LineHeight) + Gap);
   end;
   { genre }
   if FGenreOn then
   begin
     F := UIFont(FontPx(12 - (1 - R) * 3));
     G.Text(FGenre, TextL, Y, TextR - TextL, Ceil(F.LineHeight) + S(2), F, clTextDim, 0, 0);
-    Inc(Y, Ceil(F.LineHeight) + S(10));
+    Inc(Y, Ceil(F.LineHeight) + Gap);
   end;
   { artists }
   if Length(FArtistRects) > 0 then

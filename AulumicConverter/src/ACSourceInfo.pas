@@ -11,7 +11,7 @@ unit ACSourceInfo;
   window; the window asks the store what is known so far (Get) and sees by
   Version when more has come in. Once every file's information is read, the
   same thread opens each file as a conversion does (ACConvert.ReadStreamFacts):
-  what the list needs to say which files will be converted as one stream.
+  what the list needs to say what each new file will be.
   =============================================================================}
 
 {$mode objfpc}{$H+}
@@ -76,10 +76,17 @@ type
 
 { what a file is, read now (the thread's work; also for tests) }
 function ReadSourceInfo(const APath: string): TSourceInfo;
+{ the name of the format; of an .m4a file 'ALAC' or 'AAC' once it was looked at }
+function KindText(const AFormat: string; const AInfo: TSourceInfo): string;
 { '24 bit', '1 bit'; for a format without a bit depth its bit rate or '' }
 function BitsText(const AInfo: TSourceInfo): string;
 { '44.1 kHz', '96 kHz', 'DSD64' }
 function RateText(const AInfo: TSourceInfo): string;
+{ What a file is, in a word or two: 'FLAC 24 / 96', 'DSF DSD64', 'MP3 320 kbps';
+  the format alone when the rest is not known }
+function OriginalText(const AFormat: string; const AInfo: TSourceInfo): string;
+{ the same for the new file of a source ('': it cannot be converted) }
+function NewFileText(const AFacts: TStreamFacts; const AOptions: ACConvert.TConvertOptions): string;
 { 'Mono', 'Stereo', '5.1', '6 channels' }
 function ChannelsText(AChannels: Integer): string;
 { '28.4 MB' }
@@ -155,6 +162,49 @@ begin
   else Result := FormatFloat('0.0##', AInfo.Rate / 1000, DefaultFormatSettings) + ' kHz';
 end;
 
+{ '24 / 96', 'DSD64' }
+function DepthAndRate(ABits, ARate: Integer): string;
+begin
+  if ARate <= 0 then Exit('');
+  if (ABits = 1) or (ARate >= DSD_LOWEST) then Exit(Format('DSD%d', [ARate div DSD_BASE]));
+  if ARate mod 1000 = 0 then Result := IntToStr(ARate div 1000)
+  else Result := FormatFloat('0.0##', ARate / 1000, DefaultFormatSettings);
+  Result := Format('%d / %s', [ABits, Result]);
+end;
+
+{ An .m4a file holds one of two formats: only the lossless one has a bit depth }
+function KindText(const AFormat: string; const AInfo: TSourceInfo): string;
+begin
+  Result := AFormat;
+  if AInfo.Readable and (AFormat = 'M4A') then
+    if AInfo.Bits > 0 then Result := 'ALAC' else Result := 'AAC';
+end;
+
+function OriginalText(const AFormat: string; const AInfo: TSourceInfo): string;
+var
+  S: string;
+begin
+  if not AInfo.Readable then Exit(AFormat);
+  if AInfo.Bits > 0 then S := DepthAndRate(AInfo.Bits, AInfo.Rate)
+  else
+  begin
+    { a file without a bit depth }
+    S := BitsText(AInfo);
+    if S = '' then S := RateText(AInfo);
+  end;
+  Result := Trim(KindText(AFormat, AInfo) + ' ' + S);
+end;
+
+function NewFileText(const AFacts: TStreamFacts; const AOptions: ACConvert.TConvertOptions): string;
+var
+  N: TNewFormat;
+begin
+  Result := '';
+  N := NewFormatOf(AFacts, AOptions);
+  if N.Possible then
+    Result := TargetName(AOptions.Target) + ' ' + DepthAndRate(N.Bits, N.Rate);
+end;
+
 function LengthText(ASeconds: Integer): string;
 begin
   if ASeconds <= 0 then Exit('');
@@ -217,7 +267,7 @@ var
 begin
   Result := '';
   if not AInfo.Readable then Exit(AFormat + ': the file could not be read');
-  Add(AFormat);
+  Add(KindText(AFormat, AInfo));
   Add(BitsText(AInfo));
   Add(RateText(AInfo));
   Add(ChannelsText(AInfo.Channels));

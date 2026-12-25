@@ -37,13 +37,14 @@ uses
   Classes, SysUtils;
 
 type
-  TTagTarget = (ttVorbis, ttId3, ttApe);
+  TTagTarget = (ttVorbis, ttId3, ttApe, ttMp4);
 
   TNewTags = record
     { there is something to write }
     Present: Boolean;
     { ttVorbis: the content of a comment block. ttId3: a whole ID3v2 tag.
-      ttApe: a whole APE tag. }
+      ttApe: a whole APE tag. ttMp4: the entries of the tag list of an MP4
+      file, one after the other. }
     Comment: TBytes;
     { ttVorbis: the contents of picture blocks }
     Pictures: array of TBytes;
@@ -84,14 +85,19 @@ function TagsAsExpected(const ANewFile: string; const ATags: TNewTags; out AWhat
 { A file name without ending for the new file of ASource: the name of the
   source, or for a track of a cue sheet its number and title }
 function SuggestedName(const ASource: string): string;
+{ The same for a track of a cue sheet whose title is known }
+function CueTrackName(const ASource, ATitle: string): string;
 
 { Width, height and bits per pixel of a JPEG or PNG picture (0: not known) }
 procedure PictureSize(const AData: TBytes; out AWidth, AHeight, ADepth: Integer);
+{ The full path of a name, without asking a drive when it is one already:
+  ExpandFileName changes to the drive of every path and back, which takes a
+  third of a millisecond on a share and waits for a drive that sleeps }
+function FullPath(const AName: string): string;
 
 implementation
-
 uses
-  LazUTF8, AuAudioTypes, AudioTag, basetag, tag_id3v2, tag_vorbis, file_ape, ALMetadata;
+  LazUTF8, AuAudioTypes, AudioTag, basetag, tag_id3v2, tag_vorbis, file_ape, file_m4a, ALMp4, ALMetadata;
 
 const
   ID3_VERSION = 3;
@@ -103,6 +109,12 @@ const
   { an APE tag: head and foot, the most the whole tag may take, the flags }
   APE_HEAD_BYTES = 32;
   APE_TAG_MAX = 32 * 1024 * 1024;
+  MP4_LIST_MAX = 32 * 1024 * 1024;
+  { Aulumic's reader: a larger cover is not shown, and a field is read up to
+    this many bytes }
+  COVER_READ_MAX = 15728640;
+  FIELD_READ_MAX = 512;
+  PICTURE_FRONT = 3;               // the kind of a front cover
   APE_KEY_MAX = 255;
   { more items than this and a reader takes the tag for a damaged one }
   APE_ITEMS_MAX = 65536;
@@ -165,6 +177,7 @@ type
   public
     Fields: array of TField;
     Pictures: array of TPicture;
+    Entries: array of TBytes;   // of an MP4 file, for another one: as they are
     Left: Boolean;      // something was left out
     procedure Add(const AName, AValue: string);
     procedure Take(const AName: string);
@@ -199,6 +212,15 @@ end;
 
 { TFieldSet }
 
+{ A text that is not UTF-8 although its tag says so: a program wrote it in the
+  code page of Windows. A long one may only be cut off inside a letter. }
+function ValidText(const AText: string): string;
+begin
+  Result := AText;
+  if (Length(AText) < FIELD_READ_MAX - 4) and (FindInvalidUTF8Codepoint(PChar(AText), Length(AText)) >= 0) then
+    Result := WinCPToUTF8(AText);
+end;
+
 procedure TFieldSet.Add(const AName, AValue: string);
 var
   N: Integer;
@@ -207,7 +229,7 @@ begin
   N := Length(Fields);
   SetLength(Fields, N + 1);
   Fields[N].Name := AName;
-  Fields[N].Value := AValue;
+  Fields[N].Value := ValidText(AValue);
 end;
 
 procedure TFieldSet.Take(const AName: string);
@@ -420,6 +442,38 @@ begin
       Continue;
     end;
     ASet.Add(Name, Value);
+  end;
+end;
+
+{ What an MP4 file says that has no name as a field: the sign for an album of
+  several artists becomes the field other formats have for it; the names to
+  sort by, the tempo and the like go into another MP4 file as they are. What
+  a shop wrote about the purchase stays behind. }
+procedure TakeMp4Entries(const AFile: string; AKeep: Boolean; ASet: TFieldSet);
+const
+  SHOP: array[0..10] of string = ('apID', 'akID', 'atID', 'cnID', 'geID', 'plID', 'sfID', 'cmID', 'purd', 'ownr', 'xid ');
+var
+  M: TMp4File;
+  I, K: Integer;
+  Name: string;
+begin
+  M := TMp4File.Create(AFile, True, False);
+  try
+    for I := 0 to High(M.Tags) do
+      if (M.Tags[I].Name = 'cpil') and (Length(M.Tags[I].Data) > 0) and (M.Tags[I].Data[High(M.Tags[I].Data)] = 1) and
+        not ASet.Has('COMPILATION') then ASet.Add('COMPILATION', '1');
+    if not AKeep then Exit;
+    for K := 0 to M.TagBoxCount - 1 do
+    begin
+      Name := M.TagBoxName(K);
+      if (Length(Name) <> 4) or (Name = '----') or (Name = 'covr') or (Name = 'cpil') or (Name = 'free') or
+        (M4aFieldName(Name) <> '') or InList(Name, SHOP) then Continue;
+      if (Length(M.TagBox(K)) < 8) or not CompareMem(@M.TagBox(K)[4], @Name[1], 4) then Continue;
+      SetLength(ASet.Entries, Length(ASet.Entries) + 1);
+      ASet.Entries[High(ASet.Entries)] := M.TagBox(K);
+    end;
+  finally
+    M.Free;
   end;
 end;
 
@@ -702,6 +756,170 @@ begin
   end;
 end;
 
+{ The kind of a picture in the tag list of an MP4 file, from its first bytes
+  (0: none an MP4 file can hold) }
+function Mp4PictureKind(const AData: TBytes): Integer;
+begin
+  Result := 0;
+  if Length(AData) < 8 then Exit;
+  if (AData[0] = $FF) and (AData[1] = $D8) then Result := 13
+  else if (AData[0] = $89) and (AData[1] = Ord('P')) and (AData[2] = Ord('N')) and (AData[3] = Ord('G')) then
+    Result := 14
+  else if (AData[0] = Ord('B')) and (AData[1] = Ord('M')) then Result := 27;
+end;
+
+{ The tag list of an MP4 file. The usual fields have an entry of their own
+  with ONE text, several values as "A; B": players on Apple devices show the
+  first text only. Every other field is a free-form entry under its name, each
+  value a text of its own. Pictures have no kind in this list: the cover comes
+  first. }
+procedure MakeMp4(ASet: TFieldSet; var ATags: TNewTags);
+var
+  List, Pics: TMemoryStream;
+  Done: array of Boolean;
+  I, M, First: Integer;
+  Head: Cardinal;
+  Name, Entry, Value: string;
+  Values: array of string;
+
+  function AddEntry(const AEntry: TBytes): Boolean;
+  begin
+    Result := List.Size + Length(AEntry) <= MP4_LIST_MAX;
+    if Result then List.WriteBuffer(AEntry[0], Length(AEntry))
+    else ASet.Left := True;
+  end;
+
+  { "3" or "3/12" and a total from its own field, as the bytes of an entry }
+  procedure AddNumber(const AEntry, AValue, ATotal: string; ALength: Integer);
+  var
+    P, N, Total: Integer;
+    B: TBytes;
+  begin
+    P := Pos('/', AValue);
+    Total := StrToIntDef(Trim(ATotal), 0);
+    if P > 0 then
+    begin
+      N := StrToIntDef(Trim(Copy(AValue, 1, P - 1)), 0);
+      if Total <= 0 then Total := StrToIntDef(Trim(Copy(AValue, P + 1, MaxInt)), 0);
+    end
+    else
+      N := StrToIntDef(Trim(AValue), 0);
+    if (Total < 0) or (Total > High(Word)) then Total := 0;
+    if (Total = 0) and (Trim(ATotal) <> '') then ASet.Left := True;
+    { a date as the number of a podcast does not fit: 65,535 at most }
+    if (N <= 0) or (N > High(Word)) then
+    begin
+      ASet.Left := True;
+      if AEntry = 'trkn' then ATags.TrackNumber := 0 else ATags.DiscNumber := 0;
+      Exit;
+    end;
+    B := nil;
+    SetLength(B, ALength);
+    FillChar(B[0], ALength, 0);
+    B[2] := N shr 8;
+    B[3] := N and $FF;
+    B[4] := Total shr 8;
+    B[5] := Total and $FF;
+    AddEntry(Mp4DataEntry(AEntry, 0, B));
+  end;
+
+  procedure AddPicture(AIndex: Integer);
+  var
+    Kind: Integer;
+    Box: TBytes;
+  begin
+    Kind := Mp4PictureKind(ASet.Pictures[AIndex].Data);
+    if (Kind = 0) or (List.Size + Pics.Size + Length(ASet.Pictures[AIndex].Data) + 64 > MP4_LIST_MAX) then
+    begin
+      ASet.Left := True;
+      if AIndex = First then ATags.CheckCover := False;
+      Exit;
+    end;
+    { one entry holds all pictures: only the part behind its head is taken }
+    Box := Mp4DataEntry('covr', Kind, ASet.Pictures[AIndex].Data);
+    Pics.WriteBuffer(Box[8], Length(Box) - 8);
+  end;
+
+
+begin
+  Done := nil;
+  SetLength(Done, Length(ASet.Fields));
+  List := TMemoryStream.Create;
+  Pics := TMemoryStream.Create;
+  try
+    for I := 0 to High(ASet.Fields) do
+    begin
+      if Done[I] then Continue;
+      Name := ASet.Fields[I].Name;
+      { a total is written with its number }
+      if ((Name = 'TRACKTOTAL') and ASet.Has('TRACKNUMBER')) or ((Name = 'DISCTOTAL') and ASet.Has('DISCNUMBER')) then
+        Continue;
+      Entry := M4aEntryName(Name);
+      if Entry = 'trkn' then
+        AddNumber(Entry, ASet.Fields[I].Value, ASet.ValueOf('TRACKTOTAL'), 8)
+      else if Entry = 'disk' then
+        AddNumber(Entry, ASet.Fields[I].Value, ASet.ValueOf('DISCTOTAL'), 6)
+      else
+      begin
+        { every value of the field, over all the fields of its name }
+        Values := nil;
+        Value := '';
+        for M := I to High(ASet.Fields) do
+        begin
+          if Done[M] or (ASet.Fields[M].Name <> Name) then Continue;
+          Done[M] := True;
+          if Length(ASet.Fields[M].Value) > VORBIS_FIELD_MAX then
+          begin
+            ASet.Left := True;
+            Continue;
+          end;
+          SetLength(Values, Length(Values) + 1);
+          Values[High(Values)] := ASet.Fields[M].Value;
+          if Value <> '' then Value := Value + '; ';
+          Value := Value + ASet.Fields[M].Value;
+        end;
+        if Length(Values) = 0 then Continue;
+        if Entry <> '' then AddEntry(Mp4TextEntry(Entry, [Value]))
+        else
+        begin
+          { ReplayGain names in small letters, as other programs write them }
+          if IsLevelName(Name) then Name := LowerCase(Name);
+          AddEntry(Mp4FreeFormEntry(Name, Values));
+          { what a player on an Apple device looks at for such an album }
+          if (Name = 'COMPILATION') and (Trim(Values[0]) = '1') then
+            AddEntry(Mp4DataEntry('cpil', 21, TBytes.Create(1)));
+        end;
+      end;
+      Done[I] := True;
+    end;
+
+    { the front cover, wherever it stands in the source }
+    First := 0;
+    for I := High(ASet.Pictures) downto 0 do
+      if ASet.Pictures[I].Kind = PICTURE_FRONT then First := I;
+    if Length(ASet.Pictures) > 0 then
+    begin
+      ATags.Cover := ASet.Pictures[First].Data;
+      if Length(ATags.Cover) > COVER_READ_MAX then ATags.CheckCover := False;
+      AddPicture(First);
+    end;
+    for I := 0 to High(ASet.Pictures) do
+      if I <> First then AddPicture(I);
+    for I := 0 to High(ASet.Entries) do AddEntry(ASet.Entries[I]);
+    if Pics.Size > 0 then
+    begin
+      Head := NtoBE(Cardinal(Pics.Size + 8));
+      List.WriteBuffer(Head, 4);
+      PutText(List, 'covr');
+      List.WriteBuffer(Pics.Memory^, Pics.Size);
+    end;
+    ATags.Comment := StreamBytes(List);
+  finally
+    Pics.Free;
+    List.Free;
+  end;
+end;
+
 function CutChars(const AText: string; AChars: Integer): string;
 begin
   if UTF8Length(AText) <= AChars then Result := AText
@@ -946,6 +1164,17 @@ begin
 
     Meta := ReadTrackMetadata(ASource, True, False, True);
     if not HasTitle and not IsCue then Meta.Title := '';
+    if not (Src is TID3Tags) then
+    begin
+      Meta.Title := ValidText(Meta.Title);
+      Meta.Artist := ValidText(Meta.Artist);
+      Meta.AlbumArtist := ValidText(Meta.AlbumArtist);
+      Meta.Album := ValidText(Meta.Album);
+      Meta.Genre := ValidText(Meta.Genre);
+      Meta.Composer := ValidText(Meta.Composer);
+      Meta.Performer := ValidText(Meta.Performer);
+      Meta.Work := ValidText(Meta.Work);
+    end;
     ATags.Title := Meta.Title;
     ATags.Artist := Meta.Artist;
     ATags.AlbumArtist := Meta.AlbumArtist;
@@ -978,6 +1207,7 @@ begin
       Fields.Add('DATE', Meta.DateStr);
       Fields.Add('COMMENT', Meta.Comment);
       TakeOtherFields(Src, Fields);
+      if Reader is TM4aTagReader then TakeMp4Entries(Real, ATarget = ttMp4, Fields);
       TakePictures(Src, Fields);
       { the values of the whole file are not those of one of its tracks }
       if (not ALevelKept) or IsCue then
@@ -1000,6 +1230,7 @@ begin
       case ATarget of
         ttVorbis: MakeVorbis(Fields, AVendor, ATags);
         ttApe: MakeApe(Fields, ATags);
+        ttMp4: MakeMp4(Fields, ATags);
       else
         MakeId3(Fields, ATags);
       end;
@@ -1029,6 +1260,7 @@ begin
     case ATarget of
       ttVorbis: MakeVorbis(Fields, AVendor, ATags);
       ttApe: MakeApe(Fields, ATags);
+      ttMp4: MakeMp4(Fields, ATags);
     else
       MakeId3(Fields, ATags);
     end;
@@ -1050,9 +1282,17 @@ var
     Result := StringReplace(Trim(S), '; ', ';', [rfReplaceAll]);
   end;
 
+  { Many fields of one name are read each by itself, and as one text only up
+    to the length a field is read to: then its beginning must be the same }
+  function CutOff(const AWant, AGot: string): Boolean;
+  begin
+    Result := (Length(AWant) > FIELD_READ_MAX) and (Length(AGot) < Length(AWant)) and
+      (Length(AGot) >= FIELD_READ_MAX div 2) and (Copy(AWant, 1, Length(AGot)) = AGot);
+  end;
+
   function Same(const AName, AWant, AGot: string): Boolean;
   begin
-    Result := (AWant = '') or (Plain(AWant) = Plain(AGot));
+    Result := (AWant = '') or (Plain(AWant) = Plain(AGot)) or CutOff(Plain(AWant), Plain(AGot));
     if not Result and (AWhat = '') then AWhat := AName;
   end;
 
@@ -1090,26 +1330,40 @@ begin
   end;
 end;
 
-function SuggestedName(const ASource: string): string;
+function CleanFileName(const AName: string): string;
 const
   BAD = ['\', '/', ':', '*', '?', '"', '<', '>', '|'];
 var
-  Meta: TAudioMetadata;
   I: Integer;
 begin
-  if IsCuePath(ASource) then
-  begin
-    Meta := ReadTrackTextTags(ASource);
-    Result := Format('%.2d %s', [CueTrackNumber(ASource), Meta.Title]);
-  end
-  else
-    Result := ChangeFileExt(ExtractFileName(ASource), '');
+  Result := AName;
   for I := 1 to Length(Result) do
     if (Result[I] in BAD) or (Result[I] < ' ') then Result[I] := '_';
   Result := CutChars(Trim(Result), NAME_MAX);
   { Windows takes no name that ends with a full stop or a space }
   while (Result <> '') and (Result[Length(Result)] in ['.', ' ']) do SetLength(Result, Length(Result) - 1);
   if Result = '' then Result := 'Track';
+end;
+
+function CueTrackName(const ASource, ATitle: string): string;
+begin
+  Result := CleanFileName(Format('%.2d %s', [CueTrackNumber(ASource), ATitle]));
+end;
+
+function FullPath(const AName: string): string;
+var
+  Whole: Boolean;
+begin
+  Whole := (Length(AName) >= 3) and (((AName[2] = ':') and (AName[3] = '\')) or ((AName[1] = '\') and (AName[2] = '\')));
+  { nothing in it that would have to be worked out }
+  if Whole and (Pos('/', AName) = 0) and (Pos('\.', AName) = 0) and (Pos('\\', AName, 3) = 0) then Result := AName
+  else Result := ExpandFileName(AName);
+end;
+
+function SuggestedName(const ASource: string): string;
+begin
+  if IsCuePath(ASource) then Result := CueTrackName(ASource, ReadTrackTextTags(ASource).Title)
+  else Result := CleanFileName(ChangeFileExt(ExtractFileName(ASource), ''));
 end;
 
 end.

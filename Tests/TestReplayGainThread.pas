@@ -16,6 +16,7 @@ unit TestReplayGainThread;
     * an album with a missing file: file missing, the rest "album incomplete"
     * the album name falls back to the folder name (no library, no tags)
     * progress events arrive; Detach stops the events
+    * the end is told once, and not to a window that has closed
     * a folder and a file with non-ASCII names (TestHelpers.
       NonAsciiName) are measured, the album name comes back intact
     * the album gain gates the blocks of all tracks together
@@ -42,6 +43,11 @@ type
     FScanThread   : TReplayGainThread;
     FLooseTracks  : Boolean;   // Group leaves the files without an album tag
     FNoDeemph     : Boolean;   // RunScan switches the de-emphasis of marked files off
+    FEnded        : Integer;   // calls of ScanEnded
+    procedure ScanEnded(Sender: TObject);
+    // Runs a scan of one file until its thread has done its work; the
+    // message of its end is not taken yet
+    function  ScanJustEnded: TReplayGainThread;
     procedure ScanProgress(Sender: TObject; const AProgress: TRGProgress);
     procedure ScanResults(Sender: TObject; AResults: TList);
     // Runs a scan of AGroups (the thread owns them) and waits for its end
@@ -60,6 +66,8 @@ type
     procedure BrokenFileMakesTheAlbumIncomplete;
     procedure MissingFileMakesTheAlbumIncomplete;
     procedure DetachStopsTheEvents;
+    procedure TheEndOfAScanIsToldOnce;
+    procedure ClosingJustAfterAScanEndedIsNoFault;
     procedure NonAsciiNamesAreScanned;
     procedure AlbumGainGatesAllTracksTogether;
     procedure SeveralThreadsGiveTheSameResults;
@@ -116,6 +124,7 @@ begin
   FScanThread    := nil;
   FLooseTracks   := False;
   FNoDeemph      := False;
+  FEnded         := 0;
 end;
 
 procedure TTestReplayGainThread.TearDown;
@@ -143,6 +152,66 @@ var
 begin
   for I := 0 to AResults.Count - 1 do
     FResults.Add(AResults[I]);
+end;
+
+procedure TTestReplayGainThread.ScanEnded(Sender: TObject);
+begin
+  Inc(FEnded);
+end;
+
+function TTestReplayGainThread.ScanJustEnded: TReplayGainThread;
+var
+  Groups: TRGAlbumGroups;
+  Start : QWord;
+begin
+  WriteTestWav(FDir + 'A\01.wav');
+  Groups := TRGAlbumGroups.Create;
+  Groups.Add(Group(['A\01.wav']));
+  Result := TReplayGainThread.Create(Groups, True, nil);
+  Result.OnProgress  := @ScanProgress;
+  Result.OnResults   := @ScanResults;
+  Result.OnTerminate := @ScanEnded;
+  Result.Start;
+  Start := GetTickCount64;
+  repeat
+    CheckSynchronize;
+    Sleep(20);
+  until Result.Finished or (GetTickCount64 - Start > 30000);
+  AssertTrue('The scan has ended', Result.Finished);
+  Sleep(50);
+end;
+
+procedure TTestReplayGainThread.TheEndOfAScanIsToldOnce;
+var
+  T: TReplayGainThread;
+begin
+  T := ScanJustEnded;
+  try
+    AssertEquals('Not told before the main thread takes messages', 0, FEnded);
+    CheckSynchronize(20);
+    CheckSynchronize(20);
+    AssertEquals('Told once', 1, FEnded);
+    T.WaitFor;
+  finally
+    T.Free;
+  end;
+end;
+
+// The window closes when the scan has just ended and it has not heard of it
+// yet (the calls of TReplayGainForm.StopThread)
+procedure TTestReplayGainThread.ClosingJustAfterAScanEndedIsNoFault;
+var
+  T: TReplayGainThread;
+begin
+  T := ScanJustEnded;
+  T.OnTerminate := nil;
+  T.Detach;
+  T.Terminate;
+  T.WaitFor;
+  TThread.RemoveQueuedEvents(T);
+  T.Free;
+  CheckSynchronize(20);
+  AssertEquals('A closed window is not told', 0, FEnded);
 end;
 
 function TTestReplayGainThread.RunScan(AGroups: TRGAlbumGroups; ADetach: Boolean): Integer;

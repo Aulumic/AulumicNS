@@ -34,10 +34,21 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure TheTracksOfAnAlbumAreWrittenOneAfterTheOther;
+    procedure ADsdAlbumIsWrittenOneTrackAfterTheOther;
+    procedure AnAlbumUsesEveryCore;
+    procedure AnAlbumWhoseFilesAreThereIsNotConverted;
+    procedure ATrackThatFailsDoesNotFailItsAlbum;
+    procedure CancelInAnAlbumLeavesNoHalfFile;
     procedure AnAlbumMadeAgainIsShown;
     procedure TheNewFilesGoBesideTheirSources;
     procedure OneFolderKeepsTheSubFolders;
+    procedure AnAlbumNeverLosesItsFolder;
+    procedure FoldersOfOneNameStayApart;
+    procedure ADiscFolderIsKnownByItsName;
+    procedure AFileThatIsKeptIsNotWritten;
+    procedure ATrackMadeLaterJoinsItsAlbum;
+    procedure ATrackThatIsListenedToMovesTheBar;
+    procedure TheKeyOfAJobIsWhatShapesItsFiles;
     procedure SourcesThatShareNothingKeepTheirPaths;
     procedure TheSameNameTwiceIsNumbered;
     procedure ASubFolderBesideEachFile;
@@ -200,7 +211,7 @@ var
 begin
   Result := '';
   for I := 0 to AJob.Count - 1 do
-    if AJob.FileAt(I).State = jsFailed then Result := Result + ' [' + AJob.FileLine(I) + ']';
+    if AJob.FileAt(I).State = jsFailed then Result := Result + ' [' + AJob.FileAt(I).Source + ': ' + JobFileNote(AJob.FileAt(I)) + ']';
 end;
 
 procedure TTestJobs.TheNewFilesGoBesideTheirSources;
@@ -225,17 +236,327 @@ begin
   FSet.Folder := 'D:\New';
   PlanTargets(['C:\Music\Artist\Album 1\01.wav', 'C:\Music\Artist\Album 1\02.wav',
     'C:\Music\Artist\Album 2\CD1\01.wav', 'c:\music\artist\Single.wav'], FSet, T);
+  { a folder that holds a file is the file's own: it stays }
+  AssertEquals('D:\New\Artist\Album 1\01.flac', T[0]);
+  AssertEquals('D:\New\Artist\Album 1\02.flac', T[1]);
+  AssertEquals('D:\New\Artist\Album 2\CD1\01.flac', T[2]);
+  AssertEquals('one folder has one spelling', 'D:\New\Artist\Single.flac', T[3]);
+  { without that file: the folder they share is not repeated }
+  PlanTargets(['C:\Music\Artist\Album 1\01.wav', 'C:\Music\Artist\Album 2\CD1\01.wav'], FSet, T);
   AssertEquals('D:\New\Album 1\01.flac', T[0]);
-  AssertEquals('D:\New\Album 1\02.flac', T[1]);
-  AssertEquals('D:\New\Album 2\CD1\01.flac', T[2]);
-  AssertEquals('D:\New\Single.flac', T[3]);
-  { one folder alone: its files lie in the new folder itself }
-  PlanTargets(['C:\Music\Artist\Album 1\01.wav', 'C:\Music\Artist\Album 1\02.wav'], FSet, T);
-  AssertEquals('D:\New\01.flac', T[0]);
+  AssertEquals('D:\New\Album 2\CD1\01.flac', T[1]);
   { a folder whose name begins as another's is not inside it }
   PlanTargets(['C:\Music\Album\01.wav', 'C:\Music\Album 2\01.wav'], FSet, T);
   AssertEquals('D:\New\Album\01.flac', T[0]);
   AssertEquals('D:\New\Album 2\01.flac', T[1]);
+end;
+
+procedure TTestJobs.AnAlbumNeverLosesItsFolder;
+var
+  T: TStringArray;
+begin
+  FSet.Folder := 'D:\New';
+  PlanTargets(['C:\Music\Artist\Album\01.wav', 'C:\Music\Artist\Album\02.wav'], FSet, T);
+  AssertEquals('an album alone', 'D:\New\Album\01.flac', T[0]);
+  AssertEquals('D:\New\Album\02.flac', T[1]);
+  PlanTargets(['C:\Music\Artist\Album\CD1\01.wav', 'C:\Music\Artist\Album\CD2\01.wav'], FSet, T);
+  AssertEquals('of two discs', 'D:\New\Album\CD1\01.flac', T[0]);
+  AssertEquals('D:\New\Album\CD2\01.flac', T[1]);
+  PlanTargets(['C:\Music\Artist\Album\Disc 2\01.wav'], FSet, T);
+  AssertEquals('one disc of it', 'D:\New\Album\Disc 2\01.flac', T[0]);
+  PlanTargets(['C:\Music\Artist\Album\01.wav', 'C:\Music\Artist\Album\Bonus\01.wav'], FSet, T);
+  AssertEquals('with a folder in it', 'D:\New\Album\01.flac', T[0]);
+  AssertEquals('D:\New\Album\Bonus\01.flac', T[1]);
+  PlanTargets(['C:\Song.wav'], FSet, T);
+  AssertEquals('no folder to keep', 'D:\New\Song.flac', T[0]);
+  PlanTargets(['C:\Album\Song.wav'], FSet, T);
+  AssertEquals('D:\New\Album\Song.flac', T[0]);
+  PlanTargets(['\\nas\music\Album\Song.wav'], FSet, T);
+  AssertEquals('on a share', 'D:\New\Album\Song.flac', T[0]);
+end;
+
+{ two albums called Live, added one after the other }
+procedure TTestJobs.FoldersOfOneNameStayApart;
+var
+  Items: TJobItems;
+  T: TStringArray;
+  I: Integer;
+const
+  PATHS: array[0..5] of string = ('C:\Music\One\Live\01.wav', 'C:\Music\Two\Live\01.wav', 'C:\Music\Two\Live\CD2\01.wav',
+    'C:\Music\One\Live\02.wav', 'C:\Music\Three\LIVE\01.wav', 'C:\Music\Two\Studio\01.wav');
+begin
+  FSet.Folder := 'D:\New\';
+  Items := nil;
+  SetLength(Items, 6);
+  for I := 0 to 5 do
+  begin
+    Items[I] := Default(TJobItem);
+    Items[I].Source := PATHS[I];
+    Items[I].Root := Copy(PATHS[I], 1, Pos('LIVE', UpperCase(PATHS[I]) + 'LIVE') - 1);
+  end;
+  Items[5].Root := 'C:\Music\Two\';
+  PlanItems(Items, FSet, T);
+  AssertEquals('D:\New\Live\01.flac', T[0]);
+  AssertEquals('D:\New\Live (2)\01.flac', T[1]);
+  AssertEquals('its sub folder goes along', 'D:\New\Live (2)\CD2\01.flac', T[2]);
+  AssertEquals('the first again', 'D:\New\Live\02.flac', T[3]);
+  AssertEquals('D:\New\LIVE (3)\01.flac', T[4]);
+  AssertEquals('D:\New\Studio\01.flac', T[5]);
+
+  { the first Live is done and has left the list: the second one's next track
+    goes where its others are, not into the folder of the first }
+  Items[1].Kept := True;
+  Items[1].Before.Target := T[1];
+  Items[0] := Items[2];
+  Items[2] := Items[1];
+  Items[1] := Items[4];
+  SetLength(Items, 3);
+  PlanItems(Items, FSet, T);
+  AssertEquals('beside the track that stays', 'D:\New\Live (2)\CD2\01.flac', T[0]);
+  AssertEquals('the first name is free again', 'D:\New\LIVE\01.flac', T[1]);
+  AssertEquals('and that track stays', 'D:\New\Live (2)\01.flac', T[2]);
+  { made with another new folder: that says nothing about this one }
+  FSet.Folder := 'E:\Other';
+  PlanItems(Items, FSet, T);
+  AssertEquals('E:\Other\Live\CD2\01.flac', T[0]);
+end;
+
+procedure TTestJobs.ADiscFolderIsKnownByItsName;
+const
+  YES: array[0..9] of string = ('CD1', 'cd 01', 'Disc 2', 'DISK-3', 'disc_4', 'CD #5', 'Disc 1 - Live', 'CD 2 (bonus)',
+    'dvd1', ' cd.12 ');
+  NO: array[0..9] of string = ('CD', 'Disc', 'Discovery', 'CD 1984', 'CDs 1', 'Album CD1', '1', 'Discipline 2', 'cd2nd', '');
+var
+  I: Integer;
+begin
+  for I := 0 to High(YES) do AssertTrue(YES[I], IsDiscFolderName(YES[I]));
+  for I := 0 to High(NO) do AssertFalse(NO[I], IsDiscFolderName(NO[I]));
+end;
+
+{ three files, the second kept from an earlier job, with "Replace" chosen }
+procedure TTestJobs.AFileThatIsKeptIsNotWritten;
+var
+  S: TStringArray;
+  Items: TJobItems;
+  Job: TConvertJob;
+  Before: TJobFile;
+  Bytes, Now_: TBytes;
+  L: TStringList;
+  I: Integer;
+begin
+  S := nil;
+  MakeFolder('in\A', 3, 6000, S);
+  Job := RunJob(S);
+  Before := Job.FileAt(1);
+  Job.Free;
+  FSet.Options.IfExists := ieReplace;
+  { the new file changed since: whoever writes it again is seen }
+  DeleteFile(Before.Target);
+  WriteWav('out\A\mark.wav', 0, 100);
+  RenameFile(FDir + 'out\A\mark.wav', Before.Target);
+  Bytes := FileBytes(Before.Target);
+  Items := nil;
+  SetLength(Items, 3);
+  for I := 0 to 2 do
+  begin
+    Items[I] := Default(TJobItem);
+    Items[I].Source := S[I];
+    Items[I].Root := FDir + 'in\';
+  end;
+  Items[1].Kept := True;
+  Items[1].Before := Before;
+  L := TStringList.Create;
+  Job := TConvertJob.CreateItems(Items, FSet);
+  try
+    AssertEquals('nothing is done at the start', 0.0, Job.Progress);
+    AssertEquals('two to make', 2, Job.Counts.Total);
+    Job.Start;
+    Job.WaitFor;
+    AssertEquals('two made' + Failures(Job), 2, Job.Counts.Done);
+    AssertEquals(1.0, Job.Progress);
+    AssertTrue('it is shown as done', Job.FileAt(1).State = jsDone);
+    AssertTrue(Job.FileAt(1).Kept);
+    AssertFalse(Job.FileAt(0).Kept);
+    AssertEquals(Before.Target, Job.FileAt(1).Target);
+    Now_ := FileBytes(Before.Target);
+    AssertEquals('not written', Length(Bytes), Length(Now_));
+    AssertTrue(CompareMem(@Bytes[0], @Now_[0], Length(Bytes)));
+    Job.Report(L);
+    AssertEquals('a heading, two files of two lines', 5, L.Count);
+    AssertEquals('CONVERTED (2)', L[0]);
+    AssertTrue(L.Text, Pos('02 track', L.Text) = 0);
+    AssertTrue(Job.Summary, Pos('2 files converted and checked in ', Job.Summary) = 1);
+  finally
+    Job.Free;
+    L.Free;
+  end;
+  { all of them kept: a job that has nothing to do }
+  for I := 0 to 2 do
+  begin
+    Items[I].Kept := True;
+    Items[I].Before := Before;
+    Items[I].Before.Target := FDir + Format('out\A\%.2d track.flac', [I + 1]);
+  end;
+  Job := TConvertJob.CreateItems(Items, FSet);
+  try
+    Job.Start;
+    Job.WaitFor;
+    AssertEquals(0, Job.Counts.Total);
+    AssertEquals(1.0, Job.Progress);
+  finally
+    Job.Free;
+  end;
+end;
+
+{ An album that is resampled is one stream. A track of it that is made by a
+  later job has the samples it would have had with the others: the kept tracks
+  run through the stream, before it and behind it. }
+{ three tracks stay as they are, but take as long as the one that is made }
+procedure TTestJobs.ATrackThatIsListenedToMovesTheBar;
+var
+  S: TStringArray;
+  Items: TJobItems;
+  Job: TConvertJob;
+  I: Integer;
+  P, Before: Double;
+  Between: Boolean;
+begin
+  S := nil;
+  MakeFolder('in\A', 4, 44100 * 4, S);
+  FSet.Options.SampleRate := 96000;
+  FSet.Threads := 1;
+  Items := nil;
+  SetLength(Items, 4);
+  for I := 0 to 3 do
+  begin
+    Items[I] := Default(TJobItem);
+    Items[I].Source := S[I];
+    Items[I].Root := FDir + 'in\';
+    Items[I].Kept := I < 3;
+    Items[I].Before.State := jsDone;
+    Items[I].Before.Target := FDir + Format('out\A\%d.flac', [I]);
+  end;
+  Before := 0;
+  Between := False;
+  Job := TConvertJob.CreateItems(Items, FSet);
+  try
+    Job.Start;
+    while not Job.Finished do
+    begin
+      Sleep(1);
+      P := Job.Progress;
+      if (Job.FileAt(3).State = jsWaiting) and (P > Before) then Before := P;
+      if (Job.FileAt(3).State = jsWaiting) and (Frac(P * 4) > 0.1) and (Frac(P * 4) < 0.9) then Between := True;
+    end;
+    Job.WaitFor;
+    AssertEquals('one made' + Failures(Job), 1, Job.Counts.Done);
+    AssertTrue(Format('the bar moved while the others were heard (%.2f)', [Before]), (Before > 0.3) and (Before <= 0.75));
+    AssertTrue('also within a track', Between);
+    AssertEquals('and is full at the end', 1.0, Job.Progress);
+  finally
+    Job.Free;
+  end;
+end;
+
+procedure TTestJobs.ATrackMadeLaterJoinsItsAlbum;
+var
+  S: TStringArray;
+  Items: TJobItems;
+  Job: TConvertJob;
+  Whole, Again, Mark: TBytes;
+  First: array[0..3] of TJobFile;
+  I: Integer;
+begin
+  S := nil;
+  MakeFolder('in\A', 4, 9001, S);
+  FSet.Options.SampleRate := 96000;
+  FSet.Options.IfExists := ieReplace;
+  Job := RunJob(S);
+  AssertEquals('done' + Failures(Job), 4, Job.Counts.Done);
+  for I := 0 to 3 do First[I] := Job.FileAt(I);
+  Job.Free;
+  Whole := FileBytes(First[2].Target);
+  DeleteFile(First[2].Target);
+  { two of the kept ones changed since: whoever writes them again is seen }
+  WriteWav('mark.wav', 0, 100);
+  Mark := FileBytes(FDir + 'mark.wav');
+  for I := 0 to 1 do
+  begin
+    DeleteFile(First[I * 3].Target);
+    WriteWav('mark.wav', 0, 100);
+    AssertTrue(RenameFile(FDir + 'mark.wav', First[I * 3].Target));
+  end;
+  Items := nil;
+  SetLength(Items, 4);
+  for I := 0 to 3 do
+  begin
+    Items[I] := Default(TJobItem);
+    Items[I].Source := S[I];
+    Items[I].Root := FDir + 'in\';
+    Items[I].Kept := I <> 2;
+    Items[I].Before := First[I];
+  end;
+  Job := TConvertJob.CreateItems(Items, FSet);
+  try
+    Job.Start;
+    Job.WaitFor;
+    AssertEquals('one made' + Failures(Job), 1, Job.Counts.Done);
+    AssertTrue('with the others', Job.FileAt(2).Res.Joined);
+  finally
+    Job.Free;
+  end;
+  Again := FileBytes(First[2].Target);
+  AssertEquals('as long as with the others', Length(Whole), Length(Again));
+  AssertTrue('the same bytes', CompareMem(@Whole[0], @Again[0], Length(Whole)));
+  AssertEquals('four files and nothing else', 4, FilesBelow(FDir + 'out', ''));
+  AssertEquals('the first is as it was', Length(Mark), Length(FileBytes(First[0].Target)));
+  AssertEquals('the last too', Length(Mark), Length(FileBytes(First[3].Target)));
+end;
+
+procedure TTestJobs.TheKeyOfAJobIsWhatShapesItsFiles;
+var
+  Base: TJobSettings;
+  Key: string;
+
+  procedure Differs(const AWhat: string);
+  begin
+    AssertTrue(AWhat + ' makes another file', JobKeyOf(FSet) <> Key);
+    FSet := Base;
+  end;
+
+  procedure Same(const AWhat: string);
+  begin
+    AssertEquals(AWhat + ' makes the same file', Key, JobKeyOf(FSet));
+    FSet := Base;
+  end;
+
+begin
+  Base := FSet;
+  Key := JobKeyOf(Base);
+  FSet.Options.Target := ctWav; Differs('the format');
+  FSet.Options.SampleRate := 96000; Differs('the rate');
+  FSet.Options.Bits := 16; Differs('the bit depth');
+  FSet.Options.FlacLevel := 8; Differs('the compression');
+  FSet.Options.Stereo := True; Differs('the mix');
+  FSet.Options.CopyTags := False; Differs('the tags');
+  FSet.Options.PreventClipping := False; Differs('clipping');
+  FSet.Options.DsdGainDB := 0; Differs('the level of DSD files');
+  FSet.Options.Resampler.Quality := 3; Differs('the resampler');
+  FSet.Folder := FDir + 'other'; Differs('the folder');
+  FSet.Place := opBeside; Differs('the place');
+  FSet.KeepSame := not FSet.KeepSame; Differs('files that have the format');
+  FSet.CopyExtras := not FSet.CopyExtras; Same('covers beside it');
+  FSet.Options.IfExists := ieNumber; Same('an existing file');
+  FSet.Threads := 1; Same('the number of threads');
+  FSet.Options.DsdRate := 128; Same('the DSD rate of a FLAC file');
+  FSet.Options.ApeLevel := 4000; Same('the APE level of a FLAC file');
+  FSet.SubFolder := 'x'; Same('a sub folder that is not used');
+  FSet.Folder := FSet.Folder + PathDelim; Same('the same folder');
+  { a limit is not the rate itself }
+  FSet.Options.SampleRate := 96000;
+  Key := JobKeyOf(FSet);
+  FSet.Options.RateAtMost := True;
+  Differs('a limit');
 end;
 
 procedure TTestJobs.SourcesThatShareNothingKeepTheirPaths;
@@ -476,6 +797,7 @@ end;
 
 procedure TTestJobs.AFileThatFailsDoesNotStopTheOthers;
 var
+  L: TStringList;
   S: TStringArray;
   Job: TConvertJob;
   C: TJobCounts;
@@ -493,11 +815,28 @@ begin
     AssertEquals('done' + Failures(Job), 4, C.Done);
     AssertEquals('failed', 2, C.Failed);
     AssertTrue('the file that is not there', Job.FileAt(3).State = jsFailed);
-    AssertTrue('it says why', Job.FileAt(3).Res.Message <> '');
+    AssertEquals('it says why', 'The file isn''t there any more.', JobFileNote(Job.FileAt(3)));
+    AssertEquals('nor is a folder', 'The file isn''t there any more.', JobFileNote(Job.FileAt(4)));
     AssertTrue('the one after it', Job.FileAt(5).State = jsDone);
     AssertEquals('four new files', 4, FilesBelow(FDir + 'out', ''));
-    AssertTrue(Job.Summary, Pos('4 files converted', Job.Summary) = 1);
-    AssertTrue(Job.Summary, Pos('2 failed', Job.Summary) > 0);
+    AssertTrue(Job.Summary, Pos('4 files converted and checked in ', Job.Summary) = 1);
+    AssertTrue(Job.Summary, Pos(', 2 failed.', Job.Summary) > 0);
+    { the problems come first in the report }
+    L := TStringList.Create;
+    try
+      Job.Report(L);
+      AssertEquals('FAILED (2)', L[0]);
+      AssertEquals(S[3], L[1]);
+      AssertEquals('    The file isn''t there any more.', L[2]);
+      AssertEquals(S[4], L[3]);
+      AssertEquals('', L[5]);
+      AssertEquals('CONVERTED (4)', L[6]);
+      AssertEquals(S[0], L[7]);
+      AssertEquals('    -> ' + Job.FileAt(0).Target, L[8]);
+      AssertEquals('nothing after the last file', 15, L.Count);
+    finally
+      L.Free;
+    end;
   finally
     Job.Free;
   end;
@@ -505,6 +844,7 @@ end;
 
 procedure TTestJobs.AFileThatIsThereIsLeft;
 var
+  L: TStringList;
   S: TStringArray;
   Job: TConvertJob;
   Before: TBytes;
@@ -513,17 +853,28 @@ begin
   MakeFolder('in\A', 3, 6000, S);
   Job := RunJob(S);
   Job.Free;
-  Before := FileBytes(FDir + 'out\02 track.flac');
-  DeleteFile(FDir + 'out\03 track.flac');
+  Before := FileBytes(FDir + 'out\A\02 track.flac');
+  DeleteFile(FDir + 'out\A\03 track.flac');
   Job := RunJob(S);
   try
     AssertEquals('one new file', 1, Job.Counts.Done);
     AssertEquals('two left', 2, Job.Counts.Left);
     AssertTrue('left', Job.FileAt(1).State = jsLeft);
     AssertTrue('made', Job.FileAt(2).State = jsDone);
-    AssertEquals('as it was', Length(Before), Length(FileBytes(FDir + 'out\02 track.flac')));
-    AssertTrue(Job.Summary, Pos('2 left', Job.Summary) > 0);
-    AssertTrue(Job.FileLine(1), Pos('Left: ', Job.FileLine(1)) = 1);
+    AssertEquals('as it was', Length(Before), Length(FileBytes(FDir + 'out\A\02 track.flac')));
+    AssertTrue(Job.Summary, Pos(', 2 skipped.', Job.Summary) > 0);
+    AssertEquals('A file with the new name exists already.', JobFileNote(Job.FileAt(1)));
+    L := TStringList.Create;
+    try
+      Job.Report(L);
+      AssertEquals('SKIPPED (2)', L[0]);
+      AssertEquals(S[0], L[1]);
+      AssertEquals('    -> ' + Job.FileAt(0).Target, L[2]);
+      AssertEquals('    A file with the new name exists already.', L[3]);
+      AssertEquals('CONVERTED (1)', L[8]);
+    finally
+      L.Free;
+    end;
   finally
     Job.Free;
   end;
@@ -648,14 +999,18 @@ begin
   L := TStringList.Create;
   try
     Job.Report(L);
-    AssertEquals('a line a file, an empty one, the summary', 5, L.Count);
-    AssertEquals('Done: ' + S[0] + ' -> ' + FDir + 'out\A\01 track.flac', L[0]);
-    AssertTrue(L[2], Pos('Done: ' + Loud + ' -> ', L[2]) = 1);
-    AssertTrue(L[2], Pos('(lowered by 3.', PointNotation(L[2])) > 0);
-    AssertTrue(L[2], Pos(' dB to prevent clipping)', L[2]) > 0);
-    AssertEquals('', L[3]);
-    AssertTrue(L[4], Pos('3 files converted in ', L[4]) = 1);
-    AssertEquals('.', L[4][Length(L[4])]);
+    AssertEquals('two headings, a blank line, the files', 10, L.Count);
+    AssertEquals('CONVERTED, WITH A NOTE (1)', L[0]);
+    AssertEquals(Loud, L[1]);
+    AssertTrue(L[2], Pos('    -> ', L[2]) = 1);
+    AssertTrue(L[3], Pos('    lowered by 3.', PointNotation(L[3])) = 1);
+    AssertTrue(L[3], Pos(' dB to prevent clipping', L[3]) > 0);
+    AssertEquals('', L[4]);
+    AssertEquals('CONVERTED (2)', L[5]);
+    AssertEquals(S[0], L[6]);
+    AssertEquals('    -> ' + FDir + 'out\A\01 track.flac', L[7]);
+    AssertTrue(Job.Summary, Pos('3 files converted and checked in ', Job.Summary) = 1);
+    AssertEquals('.', Job.Summary[Length(Job.Summary)]);
   finally
     L.Free;
     Job.Free;
@@ -665,8 +1020,8 @@ begin
   FSet.Folder := FDir + 'out2';
   Job := RunJob([Loud]);
   try
-    AssertTrue(Job.FileLine(0), Pos(' samples clipped)', Job.FileLine(0)) > 0);
-    AssertTrue(Job.Summary, Pos('1 file converted in ', Job.Summary) = 1);
+    AssertTrue(JobFileNote(Job.FileAt(0)), Pos(' samples clipped', JobFileNote(Job.FileAt(0))) > 0);
+    AssertTrue(Job.Summary, Pos('1 file converted and checked in ', Job.Summary) = 1);
   finally
     Job.Free;
   end;
@@ -687,49 +1042,46 @@ begin
   Job.Free;
 end;
 
-{ The tracks of an album that is one stream are shown one after the other:
-  one written while a later one waits, and the job says that an album runs
-  (all of it on one worker, whatever the number of threads) }
-procedure TTestJobs.TheTracksOfAnAlbumAreWrittenOneAfterTheOther;
+{ An album that becomes DSD is one stream on one worker, whatever the number of
+  threads: its tracks are shown one after the other, one written while a later
+  one waits }
+procedure TTestJobs.ADsdAlbumIsWrittenOneTrackAfterTheOther;
 var
   List: TStringArray;
   Job: TConvertJob;
   F0, F2: TJobFile;
-  SeenOrder, SeenAlbum, SeenBar: Boolean;
+  SeenOrder, SeenBar: Boolean;
   I, MostBusy: Integer;
   Row: TAlbumRow;
   St: TAlbumJobState;
 begin
   List := nil;
-  MakeFolder('album', 3, 44100 * 3, List);
+  MakeFolder('album', 3, 44100, List);
   MostBusy := 0;
   SeenBar := False;
   Row := Default(TAlbumRow);
   Row.IsAlbum := True;
   Row.First := 0;
   Row.Count := 3;
-  FSet.Options.SampleRate := 96000;
+  FSet.Options.Target := ctDsf;
   FSet.Threads := 8;
   SeenOrder := False;
-  SeenAlbum := False;
   Job := TConvertJob.Create(List, FSet);
   try
     Job.Start;
     while not Job.Finished do
     begin
+      Sleep(1);
       F0 := Job.FileAt(0);
       F2 := Job.FileAt(2);
       if (F0.State = jsRunning) and (F0.Progress >= CONVERT_SHARE) and (F2.State = jsWaiting) then
         SeenOrder := True;
-      if Job.AlbumsRunning = 1 then SeenAlbum := True;
       if Job.BusyWorkers > MostBusy then MostBusy := Job.BusyWorkers;
       St := AlbumJobState(Job, Row);
       if St.Bar and (St.Fraction > 0) and (St.Fraction < 1) then SeenBar := True;
     end;
     Job.WaitFor;
     AssertTrue('the first track written while the last one waited', SeenOrder);
-    AssertTrue('the job said that an album runs', SeenAlbum);
-    AssertEquals('no album after the end', 0, Job.AlbumsRunning);
     AssertEquals('one core held the album, of eight', 1, MostBusy);
     AssertEquals('no core after the end', 0, Job.BusyWorkers);
     AssertTrue('the album row showed its bar on the way', SeenBar);
@@ -741,6 +1093,155 @@ begin
       AssertTrue(Format('track %d done', [I + 1]), Job.FileAt(I).State = jsDone);
   finally
     Job.Free;
+  end;
+end;
+
+{ Every worker takes a track of an album, and the new files are those of the
+  album as one stream }
+procedure TTestJobs.AnAlbumUsesEveryCore;
+var
+  List, T: TStringArray;
+  Job: TConvertJob;
+  Res: TConvertResults;
+  I, N, MostRunning, MostBusy: Integer;
+  A, B: TBytes;
+begin
+  List := nil;
+  Res := nil;
+  MakeFolder('in\album', 9, 44100 * 2, List);
+  FSet.Options.SampleRate := 96000;
+  FSet.Threads := 4;
+  MostRunning := 0;
+  MostBusy := 0;
+  Job := TConvertJob.Create(List, FSet);
+  try
+    Job.Start;
+    while not Job.Finished do
+    begin
+      { without the pause this loop keeps the lock of the job from its workers }
+      Sleep(1);
+      N := 0;
+      for I := 0 to 8 do
+        with Job.FileAt(I) do
+          if (State = jsRunning) and (Progress > 0) and (Progress < CONVERT_SHARE) then Inc(N);
+      if N > MostRunning then MostRunning := N;
+      if Job.BusyWorkers > MostBusy then MostBusy := Job.BusyWorkers;
+    end;
+    Job.WaitFor;
+    AssertEquals('done' + Failures(Job), 9, Job.Counts.Done);
+    AssertTrue(Format('several tracks at the same time (%d)', [MostRunning]), (MostRunning >= 3) and (MostRunning <= 4));
+    AssertEquals('all four cores', 4, MostBusy);
+    AssertEquals('none after the end', 0, Job.BusyWorkers);
+    T := nil;
+    SetLength(T, 9);
+    for I := 0 to 8 do T[I] := FDir + Format('one\%d.flac', [I]);
+    AssertEquals('as one stream', 9, ConvertAlbum(List, T, FSet.Options, nil, Res));
+    for I := 0 to 8 do
+    begin
+      AssertTrue('part of an album', Job.FileAt(I).Res.Joined);
+      AssertEquals('its progress at the end', 1.0, Job.FileAt(I).Progress);
+      A := FileBytes(T[I]);
+      B := FileBytes(Job.FileAt(I).Target);
+      AssertTrue(Format('track %d is that of the one stream', [I + 1]),
+        (Length(A) = Length(B)) and CompareMem(@A[0], @B[0], Length(A)));
+    end;
+    AssertEquals('nine files and nothing else', 9, FilesBelow(FDir + 'out', ''));
+  finally
+    Job.Free;
+  end;
+end;
+
+procedure TTestJobs.AnAlbumWhoseFilesAreThereIsNotConverted;
+var
+  List: TStringArray;
+  Job: TConvertJob;
+  I: Integer;
+  Worked: Boolean;
+begin
+  List := nil;
+  MakeFolder('in\album', 4, 20000, List);
+  FSet.Options.SampleRate := 96000;
+  Job := RunJob(List);
+  AssertEquals('done' + Failures(Job), 4, Job.Counts.Done);
+  Job.Free;
+  FSet.Options.IfExists := ieLeave;
+  Worked := False;
+  Job := TConvertJob.Create(List, FSet);
+  try
+    Job.Start;
+    while not Job.Finished do
+    begin
+      Sleep(1);
+      for I := 0 to 3 do
+        if Job.FileAt(I).State = jsRunning then Worked := True;
+    end;
+    Job.WaitFor;
+    AssertEquals('all were there', 4, Job.Counts.Left);
+    AssertFalse('and none was worked on', Worked);
+  finally
+    Job.Free;
+  end;
+end;
+
+procedure TTestJobs.ATrackThatFailsDoesNotFailItsAlbum;
+var
+  List: TStringArray;
+  Job: TConvertJob;
+  Held: TFileStream;
+  I: Integer;
+begin
+  List := nil;
+  MakeFolder('in\album', 5, 20000, List);
+  FSet.Options.SampleRate := 96000;
+  FSet.Options.IfExists := ieReplace;
+  Job := RunJob(List);
+  AssertEquals('done' + Failures(Job), 5, Job.Counts.Done);
+  { another program has the new file of the third track open }
+  Held := TFileStream.Create(Job.FileAt(2).Target, fmOpenRead or fmShareExclusive);
+  Job.Free;
+  try
+    Job := RunJob(List);
+    try
+      AssertEquals('four are made', 4, Job.Counts.Done);
+      AssertTrue('the third failed', Job.FileAt(2).State = jsFailed);
+      AssertTrue('and says why', JobFileNote(Job.FileAt(2)) <> '');
+      for I := 0 to 4 do
+        if I <> 2 then AssertTrue(Format('track %d', [I + 1]), Job.FileAt(I).State = jsDone);
+    finally
+      Job.Free;
+    end;
+  finally
+    Held.Free;
+  end;
+  AssertEquals('five files and nothing else', 5, FilesBelow(FDir + 'out', ''));
+end;
+
+procedure TTestJobs.CancelInAnAlbumLeavesNoHalfFile;
+var
+  List: TStringArray;
+  Job: TConvertJob;
+  Way: Integer;
+begin
+  List := nil;
+  MakeFolder('in\album', 12, 60000, List);
+  FSet.Options.SampleRate := 192000;
+  FSet.Threads := 4;
+  { stopped early, in the middle and close to the end }
+  for Way := 0 to 2 do
+  begin
+    Job := TConvertJob.Create(List, FSet);
+    try
+      Job.Start;
+      while (Job.Progress < 0.02 + 0.4 * Way) and not Job.Finished do Sleep(0);
+      Job.Cancel;
+      Job.WaitFor;
+      AssertEquals('none waits or runs', 0, Job.Counts.Waiting + Job.Counts.Running);
+      AssertEquals('all are cancelled' + Failures(Job), 12, Job.Counts.Cancelled);
+      AssertEquals('no worker is busy', 0, Job.BusyWorkers);
+    finally
+      Job.Free;
+    end;
+    AssertEquals('no file is left', 0, FilesBelow(FDir + 'out', ''));
   end;
 end;
 
@@ -776,6 +1277,7 @@ begin
     Job.Start;
     while not Job.Finished do
     begin
+      Sleep(1);
       Job.AgainRunning(Albums, Files, DB);
       if Albums > MostAlbums then MostAlbums := Albums;
       AssertEquals('no single file is made again', 0, Files);

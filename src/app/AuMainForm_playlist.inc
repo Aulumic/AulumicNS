@@ -883,12 +883,19 @@ end;
 { ---- the playlist context menu ---- }
 
 procedure TMainForm.PlContext(Sender: TObject; Row: Integer; ScreenPt: TPoint);
+begin
+  BuildPlMenu(Row);
+  FCtxMenu.Popup(ScreenPt.X, ScreenPt.Y);
+end;
+
+procedure TMainForm.BuildPlMenu(Row: Integer);
 var
   Sub: TAuMenu;
   I: Integer;
   It: TAuMenuItem;
   HasSel, RO: Boolean;
   WorkLast: Integer;
+  Sel: TIntArray;
 begin
   HasSel := Length(FPl.SelectedEntries) > 0;
   RO := FPl.ReadOnly;
@@ -932,6 +939,10 @@ begin
   It.Enabled := HasSel;
   It := Sub.Add('Check files...', @MnPlCheckFiles, icSearch);
   It.Enabled := HasSel;
+  { one track }
+  Sel := FPl.SelectedEntries;
+  It := Sub.Add('Spectrogram...', @MnPlSpectrogram, icImage);
+  It.Enabled := Length(Sel) = 1;
   if ConverterAvailable then
   begin
     It := Sub.Add('Convert to another format...', @MnPlConvert, icExport);
@@ -957,7 +968,6 @@ begin
   FCtxMenu.Add('Playlist Manager...', @MnPlaylistManager, icEdit, 'Alt+P');
   It := FCtxMenu.Add('Properties...', @MnPlProperties, icTag, 'Alt+Enter');
   It.Enabled := HasSel;
-  FCtxMenu.Popup(ScreenPt.X, ScreenPt.Y);
 end;
 
 { the selected tracks all have five stars (none selected: no) }

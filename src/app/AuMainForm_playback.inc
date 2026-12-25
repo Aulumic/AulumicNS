@@ -1272,7 +1272,7 @@ var
   T: TToneState;
   C: TSoundChoice;
   Si: TSignalInfo;
-  TL, TT, TW, TH: Integer;
+  TL, TT: Integer;
 begin
   if FTone = nil then
   begin
@@ -1283,15 +1283,12 @@ begin
     FTone.OnProfileRenamed := @ToneProfileRenamed;
     FTone.Store := FEqStore;
     FTone.SetPresets(AppSettings.Data.TonePresets);
-    if AppSettings.Data.ToneWinLeft <> VAL_UNINITIALIZED_POS then
+    { where it was; in the middle of the main window without a place, or when
+      the screen of that place is gone }
+    TL := AppSettings.Data.ToneWinLeft;
+    TT := AppSettings.Data.ToneWinTop;
+    if UsePlace(MonitorWorkAreas, FTone.Width, FTone.Height, TL, TT) then
     begin
-      { where it was, but wholly on a monitor that is there now (with the
-        size the window has at this scaling) }
-      TL := AppSettings.Data.ToneWinLeft;
-      TT := AppSettings.Data.ToneWinTop;
-      TW := FTone.Width;
-      TH := FTone.Height;
-      FitWindowToWorkAreas(MonitorWorkAreas, TL, TT, TW, TH);
       FTone.Position := poDesigned;
       FTone.Left := TL;
       FTone.Top := TT;

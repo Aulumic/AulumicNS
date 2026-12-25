@@ -80,16 +80,16 @@ type
 
     FScannerThread    : TLibraryScannerThread;
     // Holds the completed scanner thread for deferred destruction
-    // outside its own OnTerminate (Synchronize) handler
+    // outside its own OnTerminate handler
     FFinishedScanner  : TLibraryScannerThread;
     // A scanner that had not ended when StopScan's wait was over (blocked by
     // a drive that does not answer). It still uses the lock and the records,
     // so they stay until it has ended; see ScannerLeftBehind and Destroy.
     FAsideScanner     : TLibraryScannerThread;
     FScanStopWaitMs   : Cardinal;
-    // Against a deadlock: the scanner whose OnTerminate (Synchronize) is
-    // currently executing. CleanupFinishedScanner must never WaitFor this thread,
-    // because it cannot exit until HandleScannerFinished returns.
+    // The scanner whose OnTerminate is currently executing.
+    // CleanupFinishedScanner must not free it before HandleScannerFinished
+    // has returned.
     FTerminatingScanner : TLibraryScannerThread;
     FIsScanning       : boolean;
 
@@ -714,6 +714,8 @@ begin
     and Windows takes them back) }
   if ScannerLeftBehind then
   begin
+    LeaveThreadBehind(FAsideScanner);
+    FAsideScanner := nil;
     inherited Destroy;
     Exit;
   end;
@@ -734,7 +736,7 @@ end;
 // Deferred scanner destruction outside OnTerminate
 procedure TLibraryManager.CleanupFinishedScanner(Data: PtrInt);
 begin
-  // Against a deadlock: skip the scanner that is still inside its own
+  // Skip the scanner that is still inside its own
   // OnTerminate handler (e.g. HandleScannerFinished -> TryDispatchPendingQueue ->
   // StartScan, or a modal dialog pumping async calls). HandleScannerFinished
   // re-queues this cleanup once it has returned.
@@ -2259,7 +2261,7 @@ begin
       end;
 
       // DeadScanner is freed later via QueueAsyncCall: the thread instance is
-      // never destroyed inside its own OnTerminate (Synchronize) call
+      // never destroyed inside its own OnTerminate call
       CleanupFinishedScanner(0);
       FFinishedScanner := DeadScanner;
       if Assigned(Application) then

@@ -39,7 +39,7 @@ unit AuWaveform;
 interface
 
 uses
-  Classes, SysUtils;
+  Classes, SysUtils, ALReaders;
 
 const
   WAVE_COLS       = 400;
@@ -158,10 +158,15 @@ procedure ReadWaveform(W: TWaveform; AStop: TWaveStopFunc);
 // look for faults); the state is still set
 procedure ReadWaveformRaising(W: TWaveform; AStop: TWaveStopFunc);
 
+// The samples of a PCM track for a reader beside playback: the file's own
+// decoder, with the window of a cue track. nil for a kind of file that is not
+// played; raises what the decoder raises.
+function OpenTrackPcm(const APath: string): TAudioSource;
+
 implementation
 
 uses
-  Windows, AuAudioTypes, ALReaders, ALReaderDSF, ALSourceFactory, ALCueSheet, uAudioUtils;
+  Windows, AuAudioTypes, ALReaderDSF, ALSourceFactory, ALCueSheet, uAudioUtils;
 
 const
   PCM_CHUNK_FRAMES = 16384;
@@ -212,8 +217,12 @@ begin
 end;
 
 function Busy(const ARealFile: string): Boolean;
+var
+  F: TWaveBusyFunc;
 begin
-  Result := Assigned(WaveformFileBusy) and WaveformFileBusy(ARealFile);
+  // read once: the main thread may take the function away in between
+  F := WaveformFileBusy;
+  Result := Assigned(F) and F(ARealFile);
 end;
 
 function StopAsked(AStop: TWaveStopFunc): Boolean;
@@ -261,9 +270,7 @@ begin
   Inc(F.Count, ASamples);
 end;
 
-// The file's own decoder, with the window of a cue track; nil for a kind of
-// file that is not played
-function OpenPcm(const APath: string): TAudioSource;
+function OpenTrackPcm(const APath: string): TAudioSource;
 var
   Sheet: TCueSheet;
   FileIdx, TrackIdx: Integer;
@@ -302,7 +309,7 @@ var
   Total, Pos, Edge: Int64;
   Ch, Bits, FrameBytes, N, Frames, Take, Off, Col: Integer;
 begin
-  Src := OpenPcm(W.FFileName);
+  Src := OpenTrackPcm(W.FFileName);
   if Src = nil then Exit(wsFailed);
   try
     Ch := Src.GetChannels;
@@ -561,7 +568,7 @@ begin
     T := TWaveformThread(FRetired[I]);
     while (not T.Finished) and (GetTickCount64 < Until_) do
       Sleep(5);
-    if T.Finished then T.Free;
+    if T.Finished then T.Free else LeaveThreadBehind(T);
   end;
   FRetired.Free;
   FJobs.Free;

@@ -48,8 +48,8 @@ uses
   ALAudioTypes, ALMetadata, uAppConsts, uAppStrings, uSettingsManager, uPlaybackManager,
   uAudioUtils, uMetaUtils, uOSUtils, uLibraryTypes, uLibraryManager, uUserStatsManager,
   uLibraryWatcher, uEngineStateManager, uPlaylistStore, uPlaylistFile, uPlaylistRows,
-  uPlaylistImport, uAutoPlaylist, uMetadataCustodian, AuTagLoader, AuPropertiesForm, AuReplayGainForm, AuFileCheckForm, AuFileCheck, AuVirtualFolderForm,
-  AuSignalPath, uSignalText, uCrashTracer, AuResample, uTonePresets, AuParamEq, AuWaveform, AuSpectrum, uEqStore, uDataBackup, uAppBackup, uUpdateCheck, uConverterLink{$IFDEF DEBUG}, AuTouchProbe{$ENDIF};
+  uPlaylistImport, uAutoPlaylist, uMetadataCustodian, AuTagLoader, AuPropertiesForm, AuReplayGainForm, AuFileCheckForm, AuFileCheck, AuSpectrogramForm, AuSpectrogram, AuVirtualFolderForm,
+  AuSignalPath, uSignalText, uCrashTracer, AuResample, uTonePresets, AuParamEq, AuWaveform, AuSpectrum, uEqStore, uDataBackup, uAppBackup, uUpdateCheck, uConverterLink{$IFDEF DEBUG}, AuTouchProbe, ALAudioOutput{$ENDIF};
 
 type
   { a library list a device of the remote control has open: the place in the
@@ -320,6 +320,14 @@ type
     FViewTestFile: string;
     FViewTestTimer: TTimer;
     FViewTestStep, FViewTestFails: Integer;
+    { --test-close=<report>: closed in the middle of the work of its threads,
+      see AuMainForm_closetest.inc }
+    FCloseTest, FCloseStarted: Boolean;
+    FCloseWhat, FClosePaths: string;
+    FCloseAfter: Integer;
+    FCloseT0: QWord;
+    FCloseTimer: TTimer;
+    FCloseBooklets: TStringList;
     FViewTestLog: TStringList;
     FWaitTestTimer: TTimer;
     FWaitTestStep, FWaitTestTicks: Integer;
@@ -331,9 +339,15 @@ type
     procedure UiBenchTimer(Sender: TObject);
     procedure ShotTick(Sender: TObject);
     function ShotDialog(AIndex: Integer; out AName: string): TAuForm;
+    procedure ShotContextMenus;
     { --test-windows=<report> with --shots: what opening each window leaves }
     procedure WindowLeakTest(const AReport: string);
+    procedure BeginCloseTest;
+    procedure CloseTestTick(Sender: TObject);
+    function MakeSilentOutput: TAudioOutput;
     procedure ViewTestTick(Sender: TObject);
+    { --test-places=<report>: where the windows open, two starts }
+    procedure PlacesTestAsync(Data: PtrInt);
     procedure CaptureWindow(const AName: string);
     {$ENDIF}
     procedure BuildUI;
@@ -612,6 +626,9 @@ type
     procedure MnCheckFilesAll(Sender: TObject);
     procedure MnPlCheckFiles(Sender: TObject);
     procedure CheckFiles(APaths: TStrings);
+    procedure MnLibSpectrogram(Sender: TObject);
+    procedure MnPlSpectrogram(Sender: TObject);
+    procedure OpenSpectrogram(const APath, ATrackTitle: string);
     procedure CheckTagsOf(APaths: TStringList; const AScope: string);
     procedure CheckCollect(ATracks: TTrackList);
     procedure MnRemoveVirtualFolder(Sender: TObject);
@@ -644,6 +661,7 @@ type
     procedure TitlePrefsClick(Sender: TObject);
     procedure BannerCover(Sender: TObject);
     procedure BannerAlbum(Sender: TObject);
+    function PlayingArtistId(const AName: string): string;
     procedure BannerArtist(Sender: TObject; const AName: string);
     procedure BannerMoreArtists(Sender: TObject; ScreenPt: TPoint);
     procedure BannerRate(Sender: TObject; ScreenPt: TPoint);
@@ -689,6 +707,7 @@ type
     procedure AddSizeLine(AMenu: TAuMenu; APlaylist: Boolean);
     procedure TreeActivate(Sender: TObject; Node: TAuTreeNode; var Handled: Boolean);
     procedure TreeContext(Sender: TObject; Node: TAuTreeNode; ScreenPt: TPoint);
+    procedure BuildTreeMenu(Node: TAuTreeNode);
     function CtxNode: TAuTreeNode;
     procedure TilesActivate(Sender: TObject; Index: Integer);
     procedure TilesPlay(Sender: TObject; Index: Integer);
@@ -697,6 +716,7 @@ type
     procedure MnTileOpenFolder(Sender: TObject);
     procedure PlActivate(Sender: TObject; Row: Integer);
     procedure PlContext(Sender: TObject; Row: Integer; ScreenPt: TPoint);
+    procedure BuildPlMenu(Row: Integer);
     procedure PlKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure PlaylistDrop(Sender: TObject);
     procedure PlaylistPick(Sender: TObject);
@@ -807,9 +827,9 @@ implementation
 
 uses
   AuAudioTypes, ALCueSheet, ALCueCodePage, ALAudioEngine, ALPcmToDsdSource, ALOutputWasapi, AuFolderPicker, AuLogForm, AuDebugQueue, uSettingsLog,
-  AuCoverViewer, AuArtistInfo, AuBooklet, AuHelp, uHangWatch, uDriveKeepAlive, ALHeadroom,
+  AuCoverViewer, AuArtistInfo, uArtistFinder, uLastFmScraper, AuBooklet, AuHelp, uHangWatch, uDriveKeepAlive, ALHeadroom,
   AuAbout, uVersionHelper, uFileLockRegistry, uInputBlock, uShutdownBlock, AuFormatBoxes, uStartTimes, AuRemoteServer, AuRemoteAccess, contnrs
-  {$IFDEF DEBUG}, AuDemoLibrary{$ENDIF};
+  {$IFDEF DEBUG}, AuDemoLibrary, uMetadataPayloads{$ENDIF};
 
 const
   { what NowViewAsync does once the click or key that asked for it is over }
@@ -928,6 +948,7 @@ end;
 {$I AuMainForm_nowview.inc}
 {$I AuMainForm_remote.inc}
 {$I AuMainForm_leaktest.inc}
+{$I AuMainForm_closetest.inc}
 
 { ---- creation ---- }
 
@@ -957,6 +978,9 @@ begin
   Caption := IdleCaption;
   { the library before the panes that show it }
   { before the first scan: whether cue sheets split their music files }
+  HelpMemory := @AppSettings.Data.ToolWindows[twHelp];
+  FolderPickerMemory := @AppSettings.Data.ToolWindows[twFolderPicker];
+  HelpTextSize := AppSettings.Data.HelpTextSize;
   CueFilesEnabled := AppSettings.Data.ReadCueFiles;
   CueRecheckEmbedded := not AppSettings.Data.CueEmbeddedChecked;
   CueCodePage := AppSettings.Data.CueCodePage;
@@ -1089,6 +1113,7 @@ begin
       FViewTestTimer.OnTimer := @ViewTestTick;
       FViewTestTimer.Enabled := True;
     end;
+    if Application.HasOption('test-places') then Application.QueueAsyncCall(@PlacesTestAsync, 0);
     if Application.HasOption('test-drive-wait') then
     begin
       FWaitTestFile := Application.GetOptionValue('test-drive-wait');
@@ -1104,6 +1129,9 @@ begin
     {$ENDIF}
   end;
   InitPlayback;
+  {$IFDEF DEBUG}
+  if Application.HasOption('test-close') then BeginCloseTest;
+  {$ENDIF}
   StartMark('audio and the rest');
 end;
 
@@ -1427,6 +1455,7 @@ begin
     CloseReplayGainWindow;
     { its workers read music files; stopped before the library goes }
     CloseFileCheckWindow;
+    CloseSpectrogramWindow;
     CloseCoverViewer;
     CloseBooklet;
     CloseHelpWindow;
@@ -2007,6 +2036,7 @@ begin
     AppSettings.Data.RemoteCode := RemoteAccess.Code;
     AppSettings.Data.RemoteDevices := RemoteAccess.DevicesText;
   end;
+  AppSettings.Data.HelpTextSize := HelpTextSize;
   AppSettings.TakeWindow(Self);
 end;
 
@@ -2021,6 +2051,9 @@ var
 begin
   Result := True;
   if AppStateManager = nil then Exit;
+  {$IFDEF DEBUG}
+  if FCloseTest then Exit;      // answers "Close anyway"
+  {$ENDIF}
   Lines := '';
   if AppStateManager.HasState(esBackgroundIOBusy) then
     Lines := Lines + '- Tags are being written to the files. Files not written yet keep their old tags.' + sLineBreak;
@@ -2542,9 +2575,17 @@ begin
   BannerCover(Sender);
 end;
 
+{ the MusicBrainz id of a person of the playing track by the track's tags }
+function TMainForm.PlayingArtistId(const AName: string): string;
+begin
+  with FCurrentMeta do
+    Result := ArtistIdOfTags(ExtractFirstArtist(AName), Artist, AlbumArtist, MbArtistNames,
+      MbArtistIds, MbAlbumArtistIds);
+end;
+
 procedure TMainForm.BannerArtist(Sender: TObject; const AName: string);
 begin
-  ShowArtistInfo(Self, FLibrary, AName);
+  ShowArtistInfo(Self, FLibrary, AName, PlayingArtistId(AName));
 end;
 
 procedure TMainForm.BannerMoreArtists(Sender: TObject; ScreenPt: TPoint);
@@ -2781,7 +2822,7 @@ begin
   else if FBanner.Column then FitCoverColumn;
 end;
 { the parts of the window as cards on a canvas, or edge to edge with lines
-  between them (the setting Floating cards) }
+  between them (the setting Rounded panes) }
 procedure TMainForm.ApplyCards;
 var
   On_, Changed_: Boolean;
@@ -2868,11 +2909,12 @@ begin
   if TitleBar <> nil then TitleBar.Invalidate;
   if HandleAllocated then
     RedrawWindow(Handle, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN);
-  { the other windows: the help, which is kept when it is closed, and the
-    lists of the open ones }
+  { the other windows: the help, which is kept when it is closed, Artist
+    Info and the lists of the open ones }
   if Changed_ then
   begin
     HelpCardsChanged;
+    ArtistInfoCardsChanged;
     RefreshAllForms;
   end;
 end;
@@ -3224,7 +3266,7 @@ var
 begin
   I := TAuMenuItem(Sender).Tag;
   if (I >= 0) and (I <= High(FMenuPeople)) then
-    ShowArtistInfo(Self, FLibrary, FMenuPeople[I].Name);
+    ShowArtistInfo(Self, FLibrary, FMenuPeople[I].Name, PlayingArtistId(FMenuPeople[I].Name));
 end;
 
 {$IFDEF DEBUG}
@@ -3706,6 +3748,7 @@ begin
            FCtxMenu.AddSeparator;
            AddSeekEntries(FCtxMenu);
            FCtxMenu.SaveImage(FShotDir + 'menu-banner.png');
+           ShotContextMenus;
          end;
          { --shot-tone-menu: the menu of the Tone Control button as a picture }
          if Application.HasOption('shot-tone-menu') then
@@ -3872,6 +3915,46 @@ begin
     end;
   end;
   Inc(FShotStep);
+end;
+
+{ --shot-menu: the right-click menus of the playlist and of the library tree
+  for one track, each with its Tools sub menu }
+procedure TMainForm.ShotContextMenus;
+
+  procedure Save(const AName: string);
+  var
+    I: Integer;
+  begin
+    FCtxMenu.SaveImage(FShotDir + 'menu-' + AName + '.png');
+    for I := 0 to FCtxMenu.Count - 1 do
+      if (FCtxMenu.Item(I).SubMenu <> nil) and (FCtxMenu.Item(I).Caption = 'Tools') then
+        FCtxMenu.Item(I).SubMenu.SaveImage(FShotDir + 'menu-' + AName + '-tools.png');
+  end;
+
+var
+  R: Integer;
+  N: TAuTreeNode;
+begin
+  { (an album's heading stands for all of its tracks) }
+  for R := 0 to FPl.List.RowCount - 1 do
+  begin
+    FPl.List.SelectOnly(R);
+    if Length(FPl.SelectedEntries) <> 1 then Continue;
+    BuildPlMenu(R);
+    Save('playlist');
+    Break;
+  end;
+  if FLib.Tree.RootCount = 0 then Exit;
+  N := FLib.Tree.Roots(0);
+  while FLib.NodeType(N) <> lntTrack do
+  begin
+    N.Expanded := True;
+    if N.Count = 0 then Exit;
+    N := N[0];
+  end;
+  FLib.Tree.SelectNode(N);
+  BuildTreeMenu(N);
+  Save('tree');
 end;
 
 { the dialogs of the screenshots, in turn; nil when all are done }
@@ -4152,7 +4235,7 @@ begin
           'The biography of a real artist comes from Last.fm or Wikipedia and is saved next to ' +
           'the program, so it is shown at once the next time. Press F2 to edit it; ' +
           'an edited text and a chosen picture are kept when the information is refreshed.',
-          SafeFormat(FMT_ARTIST_LIB_STATS, [3, 34]), AIndex = 22);
+          SafeFormat(FMT_ARTIST_LIB_STATS, [3, 34]), AIndex = 22, DemoArtistPicture(900));
       end;
     23: begin
           { the cover viewer the way a click on a playlist header opens it
@@ -4385,6 +4468,20 @@ begin
         SetTheme(tmDark, ShotAccent);
         if AIndex = 50 then AName := '59-check-files' else AName := '60-check-files-list';
         Result := CreateFileCheckDemo(Self, AIndex = 51);
+      end;
+    53, 54:
+      begin
+        { Artist Info without a biography, and a picture to be chosen }
+        SetTheme(tmDark, ShotAccent);
+        if AIndex = 53 then AName := '65-artist-info-nothing' else AName := '66-artist-info-no-picture';
+        Result := CreateArtistInfoDemo(Self, 'Paper Lantern Trio', '', SafeFormat(FMT_ARTIST_LIB_STATS, [2, 19]), AIndex = 54);
+      end;
+    55, 56:
+      begin
+        { the spectrogram of a made-up track, whole and half made }
+        SetTheme(tmDark, ShotAccent);
+        if AIndex = 55 then AName := '67-spectrogram' else AName := '68-spectrogram-working';
+        Result := CreateSpectrogramDemo(Self, AIndex = 56);
       end;
   end;
 end;

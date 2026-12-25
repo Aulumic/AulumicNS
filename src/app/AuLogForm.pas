@@ -31,6 +31,8 @@ uses
   AuGfx, AuTheme, AuIcons, AuControls, AuLists, AuForms;
 
 function ShowLogWindow(AOwner: TComponent): TAuForm;
+{ for tests: such a window, not shown }
+function CreateLogWindow(AOwner: TComponent): TAuForm;
 procedure CloseLogWindow;
 
 implementation
@@ -91,6 +93,11 @@ begin
   Result := GLogForm;
 end;
 
+function CreateLogWindow(AOwner: TComponent): TAuForm;
+begin
+  Result := TLogForm.CreateLog(AOwner);
+end;
+
 procedure CloseLogWindow;
 begin
   FreeAndNil(GLogForm);
@@ -114,7 +121,7 @@ begin
   Position := poOwnerFormCenter;
   Constraints.MinWidth := S(FORM_APPLOG_MINWIDTH);
   Constraints.MinHeight := S(FORM_APPLOG_MINHEIGHT);
-  FitToWorkArea;          // a small screen at a large scaling
+  RememberToolWindow(Self, twLog);
 
   FList := TAuListView.Create(Self);
   FList.Parent := Body;

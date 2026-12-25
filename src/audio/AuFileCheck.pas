@@ -161,8 +161,12 @@ const
   DETAIL_NO_READER = 'Not a kind of file that is played';
 
 function Busy(const AFile: string): Boolean;
+var
+  F: TFileCheckBusy;
 begin
-  Result := Assigned(FileCheckBusy) and FileCheckBusy(AFile);
+  // read once: the main thread may take the function away in between
+  F := FileCheckBusy;
+  Result := Assigned(F) and F(AFile);
 end;
 
 function FileCheckTime(ASeconds: Double): string;

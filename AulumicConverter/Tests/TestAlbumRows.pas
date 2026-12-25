@@ -5,8 +5,8 @@ unit TestAlbumRows;
   Copyright (C) 2026 Andy
   Licensed under the GNU General Public License, version 3 (see LICENSE).
 
-  The rows of the list with its albums: which files are an album, which album
-  is one stream, and that those are the parts the conversion itself makes -
+  The rows of the list with its albums, what they say, and what the list says
+  of a file: the format its new file will have is the one the conversion makes,
   for every kind of source and every setting that decides it.
   =============================================================================}
 
@@ -32,22 +32,19 @@ type
     procedure MakeWav(const AName: string; ARate, AChannels, ABits: Integer);
     procedure MakeDsf(const AName, AFromWav: string; AMultiple: Integer);
     procedure MakeSources;
-    function Made(const AFolders, AKeys: array of string): TRowFiles;
-    function RowsFor(const AOpt: TConvertOptions): TAlbumRows;
-    function RunsOfTheConversion(const AOpt: TConvertOptions): TStreamRuns;
-    function RunsText(const ARuns: TStreamRuns): string;
+    function Made(const AFolders: array of string): TRowFiles;
+    function RunsOfTheConversion(const AOpt: TConvertOptions): string;
     function OptText(const AOpt: TConvertOptions): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure FilesOfOneFolderAreAnAlbum;
-    procedure InAFolderWithStreamsEachStreamIsAnAlbum;
-    procedure NothingIsSaidOfStreamsBeforeEveryFileWasLookedAt;
+    procedure TheListFollowsTheFilesBeingConverted;
     procedure AnAlbumIsNamedByItsTagElseByItsFolder;
     procedure TheKeyFromTheFactsIsTheKeyOfTheChainBuilt;
-    procedure TheAlbumsOfTheListAreThoseOfTheConversion;
-    procedure AResampledFolderIsWhatIsExpected;
+    procedure TheNewFormatIsThatOfTheNewFile;
+    procedure TheStreamsOfAFolderAreWhatIsExpected;
     procedure TheStoreOpensEveryFileForItsFacts;
     procedure AnAlbumRowTakesItsTracksAlong;
     procedure TheFilesOfTheRowsAndTheRowsOfTheFiles;
@@ -55,6 +52,7 @@ type
     procedure AnAlbumWithoutAJobSaysNothing;
     procedure TheStateOfAnAlbumInAJob;
     procedure TheCoresAndTheLength;
+    procedure ADamagedOriginalShowsOnItsAlbum;
   end;
 
 implementation
@@ -63,7 +61,7 @@ uses
   ALCueSheet, ACJobs, uOSUtils;
 
 const
-  TARGETS: array[0..3] of TConvertTarget = (ctWav, ctFlac, ctDsf, ctApe);
+  TARGETS: array[0..4] of TConvertTarget = (ctWav, ctFlac, ctDsf, ctApe, ctAlac);
   RATES: array[0..7] of Integer = (0, 44100, 48000, 88200, 96000, 176400, 352800, 705600);
   DSD_RATES: array[0..3] of Integer = (0, 64, 128, 512);
 
@@ -190,64 +188,29 @@ begin
   end;
 end;
 
-function TTestAlbumRows.Made(const AFolders, AKeys: array of string): TRowFiles;
+function TTestAlbumRows.Made(const AFolders: array of string): TRowFiles;
 var
   I: Integer;
 begin
   Result := nil;
   SetLength(Result, Length(AFolders));
   for I := 0 to High(AFolders) do
-  begin
     Result[I].Path := 'C:\Music\' + AFolders[I] + '\' + Format('%.2d.flac', [I + 1]);
-    Result[I].Known := AKeys[I] <> '?';
-    if Result[I].Known then Result[I].Key := AKeys[I];
-  end;
 end;
 
-function TTestAlbumRows.RowsFor(const AOpt: TConvertOptions): TAlbumRows;
+{ '0+2 5+3 ': files 0 and 1 are one stream, and files 5 to 7 }
+function TTestAlbumRows.RunsOfTheConversion(const AOpt: TConvertOptions): string;
 var
-  Files: TRowFiles;
-  I: Integer;
+  I, L: Integer;
 begin
-  Files := nil;
-  SetLength(Files, Length(FPaths));
-  for I := 0 to High(FPaths) do
-  begin
-    Files[I].Path := FPaths[I];
-    Files[I].Known := True;
-    Files[I].Key := StreamKeyOf(FFacts[I], AOpt);
-  end;
-  Result := BuildAlbumRows(Files);
-end;
-
-function TTestAlbumRows.RunsOfTheConversion(const AOpt: TConvertOptions): TStreamRuns;
-var
-  I, L, N: Integer;
-begin
-  Result := nil;
-  SetLength(Result, Length(FPaths));
-  N := 0;
+  Result := '';
   I := 0;
   while I <= High(FPaths) do
   begin
     L := AlbumRunLength(FPaths, I, AOpt);
-    if L > 1 then
-    begin
-      Result[N].First := I;
-      Result[N].Count := L;
-      Inc(N);
-    end;
+    if L > 1 then Result := Result + Format('%d+%d ', [I, L]);
     Inc(I, L);
   end;
-  SetLength(Result, N);
-end;
-
-function TTestAlbumRows.RunsText(const ARuns: TStreamRuns): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(ARuns) do Result := Result + Format('%d+%d ', [ARuns[I].First, ARuns[I].Count]);
 end;
 
 function TTestAlbumRows.OptText(const AOpt: TConvertOptions): string;
@@ -260,66 +223,49 @@ procedure TTestAlbumRows.FilesOfOneFolderAreAnAlbum;
 var
   R: TAlbumRows;
 begin
-  R := BuildAlbumRows(Made(['One', 'One', 'One', 'Two', 'Three', 'Three'], ['', '', '', '', 'k', 'k']));
+  R := BuildAlbumRows(Made(['One', 'One', 'One', 'Two', 'Three', 'Three']));
   AssertEquals('two albums of three and two, a file on its own: rows', 8, Length(R));
   AssertTrue('the album comes first', R[0].IsAlbum);
   AssertEquals('its first file', 0, R[0].First);
   AssertEquals('its files', 3, R[0].Count);
-  AssertFalse('files converted one by one are no stream', R[0].OneStream);
-  AssertTrue('every file was looked at', R[0].Settled);
   AssertEquals('a file knows its album', 0, R[2].Parent);
   AssertFalse('one file in a folder is no album', R[4].IsAlbum);
   AssertEquals('and has none', -1, R[4].Parent);
   AssertEquals('it is the fourth file', 3, R[4].First);
   AssertTrue('the second album', R[5].IsAlbum);
-  AssertTrue('is one stream', R[5].OneStream);
   AssertEquals('its files', 2, R[5].Count);
   AssertEquals('its last file', 5, R[7].First);
   AssertEquals('its album', 5, R[7].Parent);
   AssertEquals('the row of a file', 6, RowOfFile(R, 4));
   AssertEquals('no such file', -1, RowOfFile(R, 6));
-  AssertEquals('one stream in the list', 1, Length(StreamRunsOf(R)));
   AssertEquals('no file, no row', 0, Length(BuildAlbumRows([])));
   { the same folder again further on is another album }
-  R := BuildAlbumRows(Made(['One', 'One', 'Two', 'One', 'One'], ['k', 'k', 'k', 'k', 'k']));
+  R := BuildAlbumRows(Made(['One', 'One', 'Two', 'One', 'One']));
   AssertEquals('two albums around a file', 7, Length(R));
-  AssertEquals('two streams', '0+2 3+2 ', RunsText(StreamRunsOf(R)));
 end;
 
-procedure TTestAlbumRows.InAFolderWithStreamsEachStreamIsAnAlbum;
+{ three albums of ten files: rows 0, 11 and 22 are the albums; ten rows in view }
+procedure TTestAlbumRows.TheListFollowsTheFilesBeingConverted;
 var
+  F: TRowFiles;
   R: TAlbumRows;
+  I: Integer;
 begin
-  R := BuildAlbumRows(Made(['One', 'One', 'One', 'One', 'One', 'One', 'One'], ['a', 'a', 'b', 'b', 'b', '', 'a']));
-  AssertEquals('two albums and two files: rows', 9, Length(R));
-  AssertEquals('the streams', '0+2 2+3 ', RunsText(StreamRunsOf(R)));
-  AssertFalse('a file that goes alone', R[7].IsAlbum);
-  AssertEquals('has no album', -1, R[7].Parent);
-  AssertEquals('nor has the last, whose like is not beside it', -1, R[8].Parent);
-  { files converted on their own beside a stream are rows of their own }
-  R := BuildAlbumRows(Made(['One', 'One', 'One', 'One'], ['', '', 'a', 'a']));
-  AssertEquals('two files and an album', 5, Length(R));
-  AssertFalse('the first file has no album', R[0].IsAlbum or (R[0].Parent >= 0));
-  AssertFalse('nor the second', R[1].IsAlbum or (R[1].Parent >= 0));
-  AssertTrue('the stream is', R[2].IsAlbum and R[2].OneStream);
-  { a folder without a stream is one album, whatever its files are }
-  R := BuildAlbumRows(Made(['One', 'One', 'One', 'One'], ['', 'a', 'b', '']));
-  AssertEquals('one album of four', 5, Length(R));
-  AssertTrue('an album', R[0].IsAlbum and (R[0].Count = 4));
-  AssertFalse('that is no stream', R[0].OneStream);
-end;
-
-procedure TTestAlbumRows.NothingIsSaidOfStreamsBeforeEveryFileWasLookedAt;
-var
-  R: TAlbumRows;
-begin
-  R := BuildAlbumRows(Made(['One', 'One', 'One', 'Two', 'Two'], ['a', '?', 'b', 'a', 'a']));
-  AssertEquals('the folder is one album meanwhile: rows', 7, Length(R));
-  AssertEquals('of all its files', 3, R[0].Count);
-  AssertFalse('no stream yet', R[0].OneStream);
-  AssertFalse('and it says that it waits', R[0].Settled);
-  AssertTrue('the other folder is known', R[4].OneStream and R[4].Settled);
-  AssertEquals('only that one counts as a stream', '3+2 ', RunsText(StreamRunsOf(R)));
+  F := nil;
+  SetLength(F, 30);
+  for I := 0 to 29 do
+    F[I].Path := Format('C:\Music\%d\%.2d.flac', [I div 10, I]);
+  R := BuildAlbumRows(F);
+  AssertEquals('rows', 33, Length(R));
+  AssertEquals('at the start the first file is in view', -1, FollowRow(R, 0, 3, -1, -1, 0, 10));
+  AssertEquals('the list was elsewhere: to the album with its first file', 0, FollowRow(R, 0, 3, -1, -1, 20, 10));
+  AssertEquals('all in view', -1, FollowRow(R, 3, 6, 0, 3, 0, 10));
+  AssertEquals('the last one left the view: the first goes to the top', 7, FollowRow(R, 6, 9, 5, 8, 0, 10));
+  AssertEquals('more run than there is room for: no move at every look', -1, FollowRow(R, 6, 29, 6, 29, 7, 10));
+  AssertEquals('the next album, with its own row', 11, FollowRow(R, 10, 10, 9, 9, 1, 10));
+  AssertEquals('the person scrolled away', -1, FollowRow(R, 6, 9, 5, 8, 20, 10));
+  AssertEquals('and stays there', -1, FollowRow(R, 9, 12, 5, 8, 20, 10));
+  AssertEquals('until what runs is in view again', 21, FollowRow(R, 19, 29, 5, 8, 20, 10));
 end;
 
 procedure TTestAlbumRows.AnAlbumIsNamedByItsTagElseByItsFolder;
@@ -327,7 +273,7 @@ var
   F: TRowFiles;
   R: TAlbumRows;
 begin
-  F := Made(['Kind of Folder', 'Kind of Folder', 'Other', 'Other'], ['', '', '', '']);
+  F := Made(['Kind of Folder', 'Kind of Folder', 'Other', 'Other']);
   F[0].Album := 'Blue';
   F[1].Album := ' Blue ';
   F[2].Album := 'Green';
@@ -344,20 +290,25 @@ end;
 procedure TTestAlbumRows.TheKeyFromTheFactsIsTheKeyOfTheChainBuilt;
 var
   Opt: TConvertOptions;
-  T, R, S, D, L, I, Joined: Integer;
+  T, R, S, D, L, I, M, Joined, Same: Integer;
 begin
   MakeSources;
   Joined := 0;
+  Same := 0;
   for T := 0 to High(TARGETS) do
     for R := 0 to High(RATES) do
       for S := 0 to 1 do
         for D := 0 to High(DSD_RATES) do
           for L := 0 to 1 do
+          for M := 0 to 1 do
           begin
             if (TARGETS[T] <> ctDsf) and (D > 0) then Continue;
+            { a limit: only where there is a rate, and not beside every other setting }
+            if (M = 1) and ((R = 0) or (S = 1) or (TARGETS[T] = ctDsf)) then Continue;
             Opt := DefaultConvertOptions;
             Opt.Target := TARGETS[T];
             Opt.SampleRate := RATES[R];
+            Opt.RateAtMost := M = 1;
             Opt.Stereo := S = 1;
             Opt.DsdRate := DSD_RATES[D];
             Opt.DsdLowPass := L = 1;
@@ -366,45 +317,71 @@ begin
               AssertEquals(ExtractFileName(FPaths[I]) + ' with ' + OptText(Opt), OpenedStreamKey(FPaths[I], Opt),
                 StreamKeyOf(FFacts[I], Opt));
               if StreamKeyOf(FFacts[I], Opt) <> '' then Inc(Joined);
+              { a file that is not converted at all is part of no stream }
+              if HasTheFormat(FPaths[I], FFacts[I], Opt) then
+              begin
+                AssertEquals(ExtractFileName(FPaths[I]) + ' has the format, ' + OptText(Opt), '', StreamKeyOf(FFacts[I], Opt));
+                Inc(Same);
+              end;
             end;
           end;
   AssertTrue('the settings tried join files', Joined > 500);
+  AssertTrue('and some files have the format already', Same > 50);
   AssertFalse('a file that is not there opens', FFacts[7].Opens);
   AssertTrue('a DSD file is known as one', FFacts[8].Dsd and FFacts[8].Opens);
   AssertEquals('with its rate', 2822400, FFacts[8].DsdRate);
   AssertTrue('the DSD stage hands out a lower rate itself where it can', FFacts[13].Decim[True] <> 0);
 end;
 
-procedure TTestAlbumRows.TheAlbumsOfTheListAreThoseOfTheConversion;
+{ What the column New file says is what a conversion makes, of every kind of
+  source }
+procedure TTestAlbumRows.TheNewFormatIsThatOfTheNewFile;
 var
   Opt: TConvertOptions;
-  T, R, S, D, L, WithRuns: Integer;
-  Mine, Theirs: string;
+  Res: TConvertResult;
+  N: TNewFormat;
+  C, I, Made_: Integer;
+  Name: string;
 begin
   MakeSources;
-  WithRuns := 0;
-  for T := 0 to High(TARGETS) do
-    for R := 0 to High(RATES) do
-      for S := 0 to 1 do
-        for D := 0 to High(DSD_RATES) do
-          for L := 0 to 1 do
-          begin
-            if (TARGETS[T] <> ctDsf) and (D > 0) then Continue;
-            Opt := DefaultConvertOptions;
-            Opt.Target := TARGETS[T];
-            Opt.SampleRate := RATES[R];
-            Opt.Stereo := S = 1;
-            Opt.DsdRate := DSD_RATES[D];
-            Opt.DsdLowPass := L = 1;
-            Theirs := RunsText(RunsOfTheConversion(Opt));
-            Mine := RunsText(StreamRunsOf(RowsFor(Opt)));
-            AssertEquals(OptText(Opt), Theirs, Mine);
-            if Theirs <> '' then Inc(WithRuns);
-          end;
-  AssertTrue('most settings make streams', WithRuns > 60);
+  Made_ := 0;
+  for C := 0 to 5 do
+  begin
+    Opt := DefaultConvertOptions;
+    Opt.IfExists := ieReplace;
+    case C of
+      0: Opt.Target := ctFlac;
+      1: Opt.Target := ctWav;
+      2: begin Opt.Target := ctFlac; Opt.SampleRate := 48000; Opt.RateAtMost := True; end;
+      3: begin Opt.Target := ctApe; Opt.SampleRate := 96000; Opt.Bits := 16; end;
+      4: Opt.Target := ctDsf;
+      5: begin Opt.Target := ctAiff; Opt.SampleRate := 192000; Opt.RateAtMost := True; Opt.Bits := 24; end;
+    end;
+    for I := 0 to High(FPaths) do
+    begin
+      N := NewFormatOf(FFacts[I], Opt);
+      AssertEquals('it can be converted', FFacts[I].Opens, N.Possible);
+      if not N.Possible then Continue;
+      Name := FDir + 'new' + TargetExtension(Opt.Target);
+      if not ConvertFile(FPaths[I], Name, Opt, nil, Res) then Continue;
+      Inc(Made_);
+      AssertEquals(Format('rate, %s, case %d', [ExtractFileName(FPaths[I]), C]), Res.OutRate, N.Rate);
+      AssertEquals(Format('bits, %s, case %d', [ExtractFileName(FPaths[I]), C]), Res.OutBits, N.Bits);
+      AssertEquals('DSD', Opt.Target = ctDsf, N.Dsd);
+      { a file that has the format: a conversion changes nothing of it }
+      if HasTheFormat(FPaths[I], FFacts[I], Opt) then
+      begin
+        AssertEquals(ExtractFileName(FPaths[I]) + ': channels', FFacts[I].Channels, Res.OutChannels);
+        AssertEquals(ExtractFileName(FPaths[I]) + ': rate', Res.InRate, Res.OutRate);
+        AssertEquals(ExtractFileName(FPaths[I]) + ': bits', Res.InBits, Res.OutBits);
+        AssertFalse(ExtractFileName(FPaths[I]) + ' is mixed', Res.Mixed);
+      end;
+    end;
+  end;
+  AssertTrue('files were made', Made_ > 80);
 end;
 
-procedure TTestAlbumRows.AResampledFolderIsWhatIsExpected;
+procedure TTestAlbumRows.TheStreamsOfAFolderAreWhatIsExpected;
 var
   Opt: TConvertOptions;
 begin
@@ -413,12 +390,11 @@ begin
   Opt.Target := ctFlac;
   { nothing is resampled: PCM files go one by one; DSD files of one rate together, and DSD512 beside DSD256,
     whose DSD stage hands out the same 352.8 kHz }
-  AssertEquals('as the files are', '8+3 12+2 ', RunsText(StreamRunsOf(RowsFor(Opt))));
+  AssertEquals('as the files are', '8+3 12+2 ', RunsOfTheConversion(Opt));
   Opt.SampleRate := 96000;
   { 16 bit at 44.1 kHz; 24 bit alone; 96 kHz stays; the two of six channels;
     DSD64 x 3; the other DSD rates alone; mono and stereo apart }
-  AssertEquals('to 96 kHz', '0+2 5+2 8+3 ', RunsText(StreamRunsOf(RowsFor(Opt))));
-  AssertEquals('and the conversion says the same', '0+2 5+2 8+3 ', RunsText(RunsOfTheConversion(Opt)));
+  AssertEquals('to 96 kHz', '0+2 5+2 8+3 ', RunsOfTheConversion(Opt));
 end;
 
 procedure TTestAlbumRows.TheStoreOpensEveryFileForItsFacts;
@@ -480,7 +456,7 @@ var
   S, Was: TBoolArray;
 begin
   { rows: 0 album (1, 2, 3), 4 a file, 5 album (6, 7) }
-  R := BuildAlbumRows(Made(['One', 'One', 'One', 'Two', 'Three', 'Three'], ['k', 'k', 'k', '', 'k', 'k']));
+  R := BuildAlbumRows(Made(['One', 'One', 'One', 'Two', 'Three', 'Three']));
   AssertEquals('rows', 8, Length(R));
   Was := Sel(R, []);
   S := Sel(R, [0]);
@@ -518,7 +494,7 @@ var
   R: TAlbumRows;
   F, Rows: TIntArray;
 begin
-  R := BuildAlbumRows(Made(['One', 'One', 'One', 'Two', 'Three', 'Three'], ['k', 'k', 'k', '', 'k', 'k']));
+  R := BuildAlbumRows(Made(['One', 'One', 'One', 'Two', 'Three', 'Three']));
   F := FilesOfRows(R, Sel(R, [0, 1, 2, 3, 7]));
   AssertEquals('files', 4, Length(F));
   AssertEquals('the album''s first', 0, F[0]);
@@ -540,7 +516,7 @@ var
   Infos: array of TSourceInfo;
   I: Integer;
 begin
-  R := BuildAlbumRows(Made(['One', 'One', 'One'], ['k', 'k', 'k']));
+  R := BuildAlbumRows(Made(['One', 'One', 'One']));
   Infos := nil;
   SetLength(Infos, 3);
   for I := 0 to 2 do
@@ -550,20 +526,16 @@ begin
     Infos[I].Rate := 96000;
     Infos[I].Seconds := 1200 + I;
   end;
-  AssertEquals('one stream', '3 tracks, 1:00:03, FLAC, 24 bit, 96 kHz. Converted as one stream, on one core.',
+  AssertEquals('what they share', '3 tracks, 1:00:03, FLAC, 24 bit, 96 kHz',
     AlbumDetails(R[0], ['FLAC', 'FLAC', 'FLAC'], Infos, [True, True, True]));
   Infos[1].Rate := 48000;
-  R := BuildAlbumRows(Made(['One', 'One', 'One'], ['', '', '']));
-  AssertEquals('what they do not share is left out', '3 tracks, 1:00:03, FLAC, 24 bit. Each track is converted on its own.',
+  AssertEquals('what they do not share is left out', '3 tracks, 1:00:03, FLAC, 24 bit',
     AlbumDetails(R[0], ['FLAC', 'FLAC', 'FLAC'], Infos, [True, True, True]));
-  AssertEquals('mixed formats', '3 tracks, 1:00:03, 24 bit. Each track is converted on its own.',
+  AssertEquals('mixed formats', '3 tracks, 1:00:03, 24 bit',
     AlbumDetails(R[0], ['FLAC', 'WAV', 'FLAC'], Infos, [True, True, True]));
-  R := BuildAlbumRows(Made(['One', 'One', 'One'], ['k', '?', 'k']));
   AssertEquals('while a file is still read', '3 tracks, FLAC ...',
     AlbumDetails(R[0], ['FLAC', 'FLAC', 'FLAC'], Infos, [True, False, True]));
   AssertEquals('the count', '3 tracks', AlbumCountText(R[0]));
-  R := BuildAlbumRows(Made(['One', 'One', 'One'], ['k', 'k', 'k']));
-  AssertEquals('the count of a stream', '3 tracks, one stream', AlbumCountText(R[0]));
 end;
 
 procedure TTestAlbumRows.AnAlbumWithoutAJobSaysNothing;
@@ -571,7 +543,7 @@ var
   R: TAlbumRows;
   St: TAlbumJobState;
 begin
-  R := BuildAlbumRows(Made(['One', 'One'], ['k', 'k']));
+  R := BuildAlbumRows(Made(['One', 'One']));
   St := AlbumJobState(nil, R[0]);
   AssertEquals('no text', '', St.Text);
   AssertFalse('no bar', St.Bar);
@@ -605,14 +577,21 @@ begin
   St := AlbumStateOf(F);
   AssertEquals('done', 'Done', St.Text);
   AssertFalse('no bar then', St.Bar);
+  AssertTrue('all well', St.Done and (St.Failed = 0) and not St.Clipped);
   F[2].Res.LoweredDB := -0.5;
   AssertEquals('lowered', 'Done, lowered', AlbumStateOf(F).Text);
   F[1].State := jsFailed;
   AssertEquals('one failed', '1 failed', AlbumStateOf(F).Text);
+  AssertEquals('counted', 1, AlbumStateOf(F).Failed);
+  AssertFalse('no tick then', AlbumStateOf(F).Done);
   for I := 0 to 3 do F[I].State := jsFailed;
-  AssertEquals('a stream fails as a whole', 'Failed', AlbumStateOf(F).Text);
+  AssertEquals('all of them failed', 'Failed', AlbumStateOf(F).Text);
   for I := 0 to 3 do F[I].State := jsLeft;
-  AssertEquals('all there already', 'Left (were there)', AlbumStateOf(F).Text);
+  AssertEquals('all there already', 'Skipped', AlbumStateOf(F).Text);
+  AssertFalse('nothing was made: no tick', AlbumStateOf(F).Done);
+  F[0].State := jsDone;
+  AssertTrue('one that was made', AlbumStateOf(F).Done);
+  F[0].State := jsLeft;
   F[3].State := jsCancelled;
   AssertEquals('cancelled', 'Cancelled', AlbumStateOf(F).Text);
   AssertEquals('no files', '', AlbumStateOf([]).Text);
@@ -657,6 +636,33 @@ begin
   AssertEquals('4:32', LengthText(272));
   AssertEquals('1:02:10', LengthText(3730));
   AssertEquals('', LengthText(0));
+end;
+
+{ A track whose original was damaged is told on the row of its album, before
+  a level that was lowered }
+procedure TTestAlbumRows.ADamagedOriginalShowsOnItsAlbum;
+var
+  F: array[0..2] of TJobFile;
+  I: Integer;
+  S: TAlbumJobState;
+begin
+  for I := 0 to 2 do
+  begin
+    F[I] := Default(TJobFile);
+    F[I].State := jsDone;
+    F[I].Res.LoweredDB := -1;
+  end;
+  AssertEquals('Done, lowered', AlbumStateOf(F).Text);
+  AssertFalse(AlbumStateOf(F).Damaged);
+  F[1].Res.DamagedParts := 2;
+  S := AlbumStateOf(F);
+  AssertEquals('Done, damaged', S.Text);
+  AssertTrue('with its sign', S.Damaged);
+  F[1].Res.DamagedParts := 0;
+  F[2].Res.MissingSeconds := 3;
+  AssertEquals('one that is cut off', 'Done, damaged', AlbumStateOf(F).Text);
+  F[0].State := jsRunning;
+  AssertFalse('not while it runs', AlbumStateOf(F).Damaged);
 end;
 
 initialization

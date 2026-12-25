@@ -88,8 +88,12 @@ type
     function  GroupHasNoAlbumTag(AlbumFiles: TStringList): Boolean;
     procedure FreeMeters(var States: TLoudnessMeterArray);
     procedure SetThreadCount(AValue: Integer);
+    procedure RunOnTerminate;
   protected
     procedure Execute; override;
+    // OnTerminate is queued: the thread ends without waiting for the main
+    // thread, and a receiver that has gone in the meantime is not called
+    procedure DoTerminate; override;
   public
     // Owns AAlbums from here on (also when Create fails)
     constructor Create(AAlbums: TRGAlbumGroups; AForceOverwrite: Boolean;
@@ -189,6 +193,18 @@ begin
   FDeemphasis          := True;
   FHealedFiles         := TStringList.Create;
   FHarvestedResults    := TList.Create;
+end;
+
+procedure TReplayGainThread.RunOnTerminate;
+begin
+  if Assigned(OnTerminate) then
+    OnTerminate(Self);
+end;
+
+procedure TReplayGainThread.DoTerminate;
+begin
+  if Assigned(OnTerminate) then
+    TThread.Queue(Self, @RunOnTerminate);
 end;
 
 destructor TReplayGainThread.Destroy;

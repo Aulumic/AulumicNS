@@ -143,6 +143,11 @@ function RemoteError: string;
 { the port of the server that is there (0: none) }
 function RemoteServerPort: Integer;
 procedure RemoteShutdown;
+{$IFDEF DEBUG}
+var
+  { the closing test: only this PC can connect, so Windows asks nothing }
+  RemoteLoopbackOnly: Boolean = False;
+{$ENDIF}
 
 implementation
 
@@ -716,6 +721,9 @@ begin
     Addr.sin_family := AF_INET;
     Addr.sin_port := htons(FPort);
     Addr.sin_addr.S_addr := 0;
+    {$IFDEF DEBUG}
+    if RemoteLoopbackOnly then Addr.sin_addr.S_addr := Integer(htonl(INADDR_LOOPBACK));
+    {$ENDIF}
     if bind(Listener, PSockAddr(@Addr)^, SizeOf(Addr)) <> 0 then
     begin
       I := WSAGetLastError;

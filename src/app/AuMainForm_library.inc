@@ -419,6 +419,12 @@ begin
 end;
 
 procedure TMainForm.TreeContext(Sender: TObject; Node: TAuTreeNode; ScreenPt: TPoint);
+begin
+  BuildTreeMenu(Node);
+  FCtxMenu.Popup(ScreenPt.X, ScreenPt.Y);
+end;
+
+procedure TMainForm.BuildTreeMenu(Node: TAuTreeNode);
 var
   It: TAuMenuItem;
   Sub: TAuMenu;
@@ -460,6 +466,9 @@ begin
     menu > Tools }
   It := Sub.Add('Check files...', @MnCheckFiles, icSearch);
   It.Enabled := (Node <> nil) and not IsRoot;
+  { one track }
+  It := Sub.Add('Spectrogram...', @MnLibSpectrogram, icImage);
+  It.Enabled := IsTrack and OneNode;
   if ConverterAvailable then
   begin
     It := Sub.Add('Convert to another format...', @MnLibConvert, icExport);
@@ -503,7 +512,6 @@ begin
   FCtxMenu.AddSeparator;
   It := FCtxMenu.Add('Properties...', @MnLibProperties, icTag, 'Alt+Enter');
   It.Enabled := Node <> nil;
-  FCtxMenu.Popup(ScreenPt.X, ScreenPt.Y);
 end;
 
 { ---- the tiles of the library pane ---- }
