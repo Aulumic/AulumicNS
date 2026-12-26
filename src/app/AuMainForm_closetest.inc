@@ -15,6 +15,11 @@
                                   r  a ReplayGain scan (it writes tags)
                                   t  tags being saved
                                   b  the daily backup
+                                  h  the help: opened at a topic, minimized,
+                                     maximized, brought back, closed; and the
+                                     main window minimized and maximized, its
+                                     playlist flat or with the search line, its
+                                     middle squeezed into a strip and back
                                   k  the booklet viewer, one PDF after the other
                                   m  the remote's server, for this PC alone at
                                      CLOSE_TEST_PORT (the script connects to it)
@@ -332,7 +337,28 @@ procedure TMainForm.CloseTestTick(Sender: TObject);
   end;
 
   { more to do for the threads while the clock runs }
+  { What Windows makes of the window for a moment on its way back from being
+    minimized: a strip, whose size depends on the scaling of the screen. The
+    middle gets one of any size and its own room again. }
+  procedure SqueezeMiddle(W, H: Integer);
+  var
+    InOrder: Boolean;
+  begin
+    InOrder := FMainSplit.Left > FLib.Left;
+    FMid.Align := alNone;
+    try
+      FMid.SetBounds(FMid.Left, FMid.Top, W, H);
+    finally
+      FMid.Align := alClient;
+    end;
+    if InOrder and (FMainSplit.Left <= FLib.Left) then
+      raise ELayoutException.CreateFmt('The divider is in front of the library after %d x %d', [W, H]);
+  end;
+
   procedure Stir;
+  const
+    HELP_TOPICS: array[0..3] of string = ('Spectrogram', 'Features', 'Resampler', 'EQ');
+    HELP_COMMANDS: array[0..4] of WPARAM = (SC_MINIMIZE, SC_MINIMIZE, SC_MAXIMIZE, SC_RESTORE, SC_CLOSE);
   var
     SL: TStringList;
   begin
@@ -351,6 +377,19 @@ procedure TMainForm.CloseTestTick(Sender: TObject);
         SL.Free;
       end;
     end;
+    if Does('h') then
+      case Random(24) of
+        0: ShowHelpWindow(HELP_TOPICS[Random(Length(HELP_TOPICS))]);
+        1..4:
+          if (HelpWindow = nil) or not HelpWindow.Visible then ShowHelpWindow('')
+          else PostMessage(HelpWindow.Handle, WM_SYSCOMMAND, HELP_COMMANDS[Random(Length(HELP_COMMANDS))], 0);
+        5: if Odd(FCloseAfter) then FPl.SetView(gmFlat, '', '', '', False) else FPl.OpenFind;
+        6..8:
+          if IsIconic(Self.Handle) then PostMessage(Self.Handle, WM_SYSCOMMAND, SC_RESTORE, 0)
+          else if IsZoomed(Self.Handle) then PostMessage(Self.Handle, WM_SYSCOMMAND, SC_MINIMIZE, 0)
+          else PostMessage(Self.Handle, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+        9..14: if not IsIconic(Self.Handle) then SqueezeMiddle(Random(1200), Random(4) * Random(40));
+      end;
     if Does('k') and (FCloseBooklets.Count > 0) and ((BookletWindow = nil) or (Random(12) = 0)) then
       ShowBooklet(FCloseBooklets, Random(FCloseBooklets.Count));
     if GStuckMs > 0 then
@@ -373,6 +412,10 @@ procedure TMainForm.CloseTestTick(Sender: TObject);
     if AppStateManager.HasState(esBackgroundIOBusy) then Result := Result + ' tags';
     if (FBackup <> nil) and not FBackup.Done then Result := Result + ' backup';
     if BookletWindow <> nil then Result := Result + ' booklet';
+    if HelpWindow <> nil then
+      if not HelpWindow.Visible then Result := Result + ' help-hidden'
+      else if IsIconic(HelpWindow.Handle) then Result := Result + ' help-minimized'
+      else Result := Result + ' help';
     if RemoteState = rsRunning then Result := Result + SysUtils.Format(' remote:%d', [RemoteServerPort]);
     if (FUpdateCheck <> nil) and not FUpdateCheck.Finished then Result := Result + ' update';
     if ArtistLookupsRunning > 0 then Result := Result + ' artist';

@@ -13,7 +13,9 @@ unit TestSpectrogram;
   track gives its own part of the file; a short track fills every column; a file
   that is not there gives no picture; a DSD file shows its tones with their
   level at every DSD rate, and nothing of what lies above; a stop and a file
-  wanted elsewhere end the read; a thread that is let go is freed. The window
+  wanted elsewhere end the read; a thread that is let go is freed; three equal
+  samples in a row at full scale are clipping, in any channel and bit depth, at
+  their time and counted once. The window
   (AuSpectrogramForm): the colours get lighter step by step, the marks of the
   axes keep their distance, the line below the picture reads the point under
   the pointer, a real file fills it, another track takes its place, and
@@ -31,6 +33,9 @@ type
     FDir: string;
     FStopAfter, FStopCalls: Integer;
     function StopLater: Boolean;
+    function ClipsOf(const AWhat: string; ARate, ABits, AChannels, AFrames: Integer;
+      const APlaces: array of Integer; const AValues: array of Integer; ACols: Integer = 100): TSpectrogram;
+    procedure CheckClips(const AWhat: string; AWant, ABits: Integer; const AValues: array of Integer);
     procedure WriteTones(const AFile: string; ARate, ABits, AChannels, ASoundIn, AFrames: Integer;
       const AHz: array of Double; ALevel: Double);
     procedure WriteDsdTones(const AFile: string; ADsdRate, AChannels, ASoundIn: Integer; ASeconds: Double;
@@ -64,6 +69,11 @@ type
     procedure AThreadThatIsLetGoStops;
     procedure AThreadThatHangsAtTheExitIsLeftBehind;
     procedure LevelsAndDbFitEachOther;
+    procedure ThreeInARowAtFullScaleAreClipping;
+    procedure ClippingAtTheBorderOfABlockCountsOnce;
+    procedure ClippingIsCountedByTheTimeItTakes;
+    procedure ClippingStandsInItsColumn;
+    procedure ADsdFileHasNoClipping;
   end;
 
   TTestSpectrogramForm = class(TTestCase)
@@ -89,6 +99,11 @@ type
     procedure ItWaitsForATagSave;
     procedure EscapeClosesIt;
     procedure TheNameOfATrack;
+    procedure ClippingIsMarkedBelowThePicture;
+    procedure ATrackWithoutClippingSaysSo;
+    procedure TheNumberOfPlacesIsSaid;
+    procedure PointingAtAMarkTellsItsTime;
+    procedure TheClippingRowNeverMovesThePicture;
     procedure APictureOfARealTrack;
   end;
 
@@ -826,6 +841,149 @@ begin
   AssertFalse('Freed when it had ended', ThreadsLeftBehind);
 end;
 
+// A silent file with AValues from each of the frames of APlaces on. A place
+// may be given as Frame + Channel * 10000000
+function TTestSpectrogram.ClipsOf(const AWhat: string; ARate, ABits, AChannels, AFrames: Integer;
+  const APlaces, AValues: array of Integer; ACols: Integer): TSpectrogram;
+var
+  D: TBytes = nil;
+  I, K, B, P, BytesPer: Integer;
+  F: string;
+begin
+  BytesPer := ABits div 8;
+  SetLength(D, AFrames * AChannels * BytesPer);
+  for I := 0 to High(APlaces) do
+    for K := 0 to High(AValues) do
+    begin
+      P := ((APlaces[I] mod 10000000 + K) * AChannels + APlaces[I] div 10000000) * BytesPer;
+      for B := 0 to BytesPer - 1 do D[P + B] := Byte((Int64(AValues[K]) shr (8 * B)) and $FF);
+    end;
+  F := FDir + AWhat + '.wav';
+  WriteWavData(F, ARate, ABits, AChannels, D);
+  Result := Made(F, ACols);
+end;
+
+procedure TTestSpectrogram.CheckClips(const AWhat: string; AWant, ABits: Integer; const AValues: array of Integer);
+begin
+  with ClipsOf(AWhat, 44100, ABits, 2, 60000, [30000], AValues) do
+  try
+    AssertEquals(AWhat, AWant, ClipPlaces);
+  finally
+    Free;
+  end;
+end;
+
+procedure TTestSpectrogram.ThreeInARowAtFullScaleAreClipping;
+begin
+  CheckClips('16 bit, two', 0, 16, [32767, 32767]);
+  CheckClips('16 bit, three', 1, 16, [32767, 32767, 32767]);
+  CheckClips('16 bit, three at the bottom', 1, 16, [-32768, -32768, -32768]);
+  CheckClips('16 bit, the bottom as far as the top', 1, 16, [-32767, -32767, -32767]);
+  CheckClips('16 bit, up and down', 0, 16, [32767, -32768, 32767, -32768, 32767, -32768]);
+  CheckClips('16 bit, with a gap', 0, 16, [32767, 32767, 0, 32767, 32767]);
+  CheckClips('16 bit, one step lower', 0, 16, [32766, 32766, 32766, 32766]);
+  CheckClips('24 bit, three', 1, 24, [8388607, 8388607, 8388607]);
+  CheckClips('24 bit, made from 16', 1, 24, [32767 * 256, 32767 * 256, 32767 * 256]);
+  CheckClips('24 bit, a round peak', 0, 24, [8388605, 8388607, 8388606]);
+  CheckClips('24 bit, just below', 0, 24, [8388000, 8388000, 8388000]);
+  CheckClips('32 bit, three', 1, 32, [2147483647, 2147483647, 2147483647]);
+end;
+
+// The blocks have 16384 frames: a run that lies across the border, wherever
+// it begins, and the end of the file right behind one
+procedure TTestSpectrogram.ClippingAtTheBorderOfABlockCountsOnce;
+var
+  I: Integer;
+begin
+  for I := 16380 to 16386 do
+    with ClipsOf('border', 48000, 16, 2, 60000, [I], [32767, 32767, 32767, 32767, 32767]) do
+    try
+      { (a place has 480 frames; no border of one lies here) }
+      AssertEquals('From ' + IntToStr(I), 1, ClipPlaces);
+    finally
+      Free;
+    end;
+  { just as long as it takes: a block that forgot the one before sees none }
+  for I := 16380 to 16386 do
+    with ClipsOf('short', 48000, 24, 2, 60000, [10000000 + I], [8388607, 8388607, 8388607]) do
+    try
+      AssertEquals('Three from ' + IntToStr(I), 1, ClipPlaces);
+    finally
+      Free;
+    end;
+  with ClipsOf('end', 48000, 16, 1, 60000, [59997], [32767, 32767, 32767]) do
+  try
+    AssertEquals('The last three', 1, ClipPlaces);
+    AssertTrue('In the last column', ClipsIn(99, 99));
+  finally
+    Free;
+  end;
+end;
+
+procedure TTestSpectrogram.ClippingIsCountedByTheTimeItTakes;
+var
+  Long_: array of Integer = nil;
+  I: Integer;
+begin
+  with ClipsOf('both', 48000, 16, 2, 60000, [30000, 10030100], [32767, 32767, 32767]) do
+  try
+    AssertEquals('Both channels at the same moment', 1, ClipPlaces);
+  finally
+    Free;
+  end;
+  with ClipsOf('second', 48000, 24, 2, 60000, [10010000, 20000, 10040000], [8388607, 8388607, 8388607]) do
+  try
+    AssertEquals('Each channel at moments of its own', 3, ClipPlaces);
+  finally
+    Free;
+  end;
+  { a tenth of a second }
+  SetLength(Long_, 4800);
+  for I := 0 to High(Long_) do Long_[I] := 32767;
+  with ClipsOf('long', 48000, 16, 1, 60000, [24000], Long_) do
+  try
+    AssertEquals('A tenth of a second', 10, ClipPlaces);
+  finally
+    Free;
+  end;
+end;
+
+procedure TTestSpectrogram.ClippingStandsInItsColumn;
+var
+  C: Integer;
+begin
+  with ClipsOf('columns', 44100, 16, 2, 100000, [500, 33500, 99500], [32767, 32767, 32767]) do
+  try
+    for C := 0 to 99 do
+      AssertEquals('Column ' + IntToStr(C), (C = 0) or (C = 33) or (C = 99), ClipsIn(C, C));
+    AssertTrue('Several columns', ClipsIn(30, 40));
+    AssertFalse('Several without', ClipsIn(34, 98));
+    AssertTrue('More than there are', ClipsIn(-5, 500));
+  finally
+    Free;
+  end;
+  { a track shorter than its columns }
+  with ClipsOf('short', 44100, 16, 1, 1000, [700], [32767, 32767, 32767], 2000) do
+  try
+    AssertTrue('At its sample', ClipsIn(1404, 1405));
+    AssertFalse('Not in front', ClipsIn(0, 1399));
+    AssertFalse('Not behind', ClipsIn(1410, 1999));
+  finally
+    Free;
+  end;
+end;
+
+procedure TTestSpectrogram.ADsdFileHasNoClipping;
+begin
+  WriteTestDsf(FDir + 'full.dsf', 60 * 4096);
+  with Made(FDir + 'full.dsf', 50) do
+  try
+    AssertEquals(0, ClipPlaces);
+  finally
+    Free;
+  end;
+end;
+
 procedure TTestSpectrogram.LevelsAndDbFitEachOther;
 var
   I: Integer;
@@ -1060,9 +1218,9 @@ begin
     AssertTrue('The picture', View <> nil);
     B := SpectrogramPicture(F);
     try
-      { the picture begins S(16) below the top of its control and ends S(34) above its foot }
+      { the picture begins S(16) below the top of its control and ends S(30) above the clipping strip }
       Top := View.Top + S(16);
-      H := View.Height - S(16) - S(34);
+      H := SpectrogramClipStrip(F).Top - S(30) - Top;
       W := View.Width - S(66) - S(82);
       Best := 0;
       BestD := 0;
@@ -1320,6 +1478,210 @@ end;
 // With the environment variable AULUMIC_SPECTROGRAM = <music file>|<picture.png>:
 // the window with that file as a picture (AULUMIC_SPECTROGRAM_LIGHT=1: in the light
 // theme), and the time the read took. Else nothing.
+// The strip has a light mark where a column clips and none elsewhere, in both
+// themes and as far as the picture is made; the number comes with its end
+procedure TTestSpectrogramForm.ClippingIsMarkedBelowThePicture;
+var
+  F: TAuForm;
+  B: TGfxBitmap;
+  R: TRect;
+  Theme, X, Y, C, Marks, Left_: Integer;
+  Mark, Before: Boolean;
+begin
+  F := CreateSpectrogramDemo(nil, True);
+  try
+    R := SpectrogramClipStrip(F);
+    AssertTrue('Marks while it is being read', R.Right > R.Left);
+    AssertEquals('No number yet', 'Looking for clipping...', SpectrogramClipText(F));
+  finally
+    F.Free;
+  end;
+  for Theme := 0 to 1 do
+  begin
+    if Theme = 1 then SetTheme(tmLight, 0, False);
+    F := CreateSpectrogramDemo(nil, False);
+    try
+      AssertEquals('Clipping in 19 places', SpectrogramClipText(F));
+      R := SpectrogramClipStrip(F);
+      B := SpectrogramPicture(F);
+      try
+        AssertTrue('The row is in the picture', B.Height > R.Bottom + S(26));
+        C := 0;
+        for Y := R.Bottom + S(4) to R.Bottom + S(22) do
+          for X := R.Left to R.Left + S(150) do
+            if Abs(Luminance(B.Row(Y)[X]) - Luminance(B.Row(R.Bottom + S(2))[X])) > 0.15 then Inc(C);
+        AssertTrue(Format('The sentence is right below it (%d pixels)', [C]), C > 60);
+        Y := (R.Top + R.Bottom) div 2;
+        Marks := 0;
+        Left_ := 0;
+        Before := False;
+        for X := R.Left to R.Right - 1 do
+        begin
+          Mark := Abs(Luminance(B.Row(Y)[X]) - Luminance(B.Row(Y)[R.Left + 1])) > 0.4;
+          if Mark and not Before then
+          begin
+            Inc(Marks);
+            { the marks of the made-up track }
+            C := Integer(Int64(X - R.Left) * 2048 div (R.Right - R.Left));
+            if Marks = 1 then Left_ := C;
+            AssertTrue(Format('A mark at column %d', [C]), (C > 400) and (C < 1880));
+          end;
+          Before := Mark;
+        end;
+        AssertTrue(Format('%d marks', [Marks]), (Marks >= 14) and (Marks <= 19));
+        AssertEquals('The first one', 411, Left_, 3);
+      finally
+        B.Free;
+      end;
+    finally
+      F.Free;
+    end;
+  end;
+  SetTheme(tmDark, 0, False);
+end;
+
+procedure TTestSpectrogramForm.ATrackWithoutClippingSaysSo;
+var
+  R: TRect;
+begin
+  WriteToneWav(FDir + '01 - Tone.wav', 6000, -20, 3, 48000);
+  ShowSpectrogram(nil, FDir + '01 - Tone.wav', '01 - Tone');
+  AssertTrue('Done', WaitForInfo('WAV  ·  16 bit / 48 kHz  ·  stereo', 8000));
+  AssertEquals('No clipping found', SpectrogramClipText(SpectrogramWindow));
+  R := SpectrogramClipStrip(SpectrogramWindow);
+  AssertTrue('An empty strip', R.Right > R.Left);
+  AssertEquals('Nothing to point at', SpectrogramPointAt(SpectrogramWindow, -1, 0.5),
+    SpectrogramPointAtClip(SpectrogramWindow, 0.5));
+  { DSD is not looked through, so nothing is said }
+  WriteTestDsf(FDir + 'one.dsf', 60 * 4096);
+  ShowSpectrogram(nil, FDir + 'one.dsf', 'one');
+  AssertTrue('Done', WaitForInfo('DSF  ·  DSD64  ·  stereo', 8000));
+  AssertEquals('DSD', '', SpectrogramClipText(SpectrogramWindow));
+  R := SpectrogramClipStrip(SpectrogramWindow);
+  AssertEquals('DSD: no strip', 0, R.Right - R.Left);
+end;
+
+procedure TTestSpectrogramForm.TheNumberOfPlacesIsSaid;
+
+  procedure Check(const AName, AWant: string; APlaces: Integer);
+  var
+    D: TBytes = nil;
+    I, K: Integer;
+  begin
+    SetLength(D, 48000 * 12 * 2);
+    for I := 0 to APlaces - 1 do
+      for K := 0 to 2 do
+      begin
+        D[(I * 480 + 100 + K) * 2] := $FF;
+        D[(I * 480 + 100 + K) * 2 + 1] := $7F;
+      end;
+    WriteWavData(FDir + AName + '.wav', 48000, 16, 1, D);
+    ShowSpectrogram(nil, FDir + AName + '.wav', AName);
+    AssertTrue('Done', WaitForInfo('WAV  ·  16 bit / 48 kHz  ·  mono', 8000));
+    AssertEquals(AName, AWant, SpectrogramClipText(SpectrogramWindow));
+  end;
+
+begin
+  Check('One', 'Clipping in 1 place', 1);
+  Check('Many', 'Clipping in ' + FormatFloat('#,##0', 1100) + ' places', 1100);
+  { another track: nothing is left of the one before }
+  Check('None', 'No clipping found', 0);
+end;
+
+procedure TTestSpectrogramForm.PointingAtAMarkTellsItsTime;
+const
+  HINT_ = 'Point at the picture to read a time, a frequency and its level.';
+var
+  D: TBytes = nil;
+  W: Integer;
+  B1, B2: TGfxBitmap;
+
+  { clipping of ALen samples from ASecond on, at 48 kHz mono }
+  procedure Clip(ASecond: Double; ALen: Integer);
+  var
+    K, P: Integer;
+  begin
+    P := Round(ASecond * 48000);
+    for K := P to P + ALen - 1 do
+    begin
+      D[K * 2] := $FF;
+      D[K * 2 + 1] := $7F;
+    end;
+  end;
+
+  { AOff pixels beside the place }
+  function At(ASecond: Double; AOff: Integer = 0): string;
+  begin
+    Result := SpectrogramPointAtClip(SpectrogramWindow, ASecond / 40 + (AOff + 0.5) / W);
+  end;
+
+begin
+  { 40 s: a column is 19.5 ms }
+  SetLength(D, 48000 * 40 * 2);
+  Clip(4.505, 3);
+  Clip(11.9, 3);
+  Clip(12.2, 3);
+  Clip(20.302, 3);
+  Clip(20.312, 3);
+  Clip(20.322, 3);
+  Clip(30.0, 48000 * 6);
+  WriteWavData(FDir + 'marks.wav', 48000, 16, 1, D);
+  ShowSpectrogram(nil, FDir + 'marks.wav', 'marks');
+  AssertTrue('Done', WaitForInfo('WAV  ·  16 bit / 48 kHz  ·  mono', 8000));
+  W := SpectrogramClipStrip(SpectrogramWindow).Right - SpectrogramClipStrip(SpectrogramWindow).Left;
+  AssertEquals('Clipping at 0:04', At(4.505));
+  AssertEquals('A little beside it', 'Clipping at 0:04', At(4.505, S(4)));
+  AssertEquals('On the other side', 'Clipping at 0:04', At(4.505, -S(4)));
+  AssertEquals('Too far away', HINT_, At(4.505, S(12)));
+  AssertEquals('The nearer of two', 'Clipping at 0:11', At(11.9));
+  AssertEquals('And the other one', 'Clipping at 0:12', At(12.2));
+  AssertEquals('Several places', 'Clipping at 0:20  ·  3 places', At(20.31));
+  { a passage that clips for six seconds is one mark: its time is the pointer's }
+  AssertEquals('The beginning', 'Clipping at 0:30', Copy(At(30.3), 1, 16));
+  AssertEquals('Further on', 'Clipping at 0:34', Copy(At(34.5), 1, 16));
+  AssertEquals('Back on the picture', '0:20', Copy(SpectrogramPointAt(SpectrogramWindow, 0.505, 0.5), 1, 4));
+  { the mark under the pointer is taller, not in the picture that is saved }
+  B1 := SpectrogramPicture(SpectrogramWindow);
+  try
+    At(4.505);
+    B2 := SpectrogramPicture(SpectrogramWindow);
+    try
+      AssertEquals('The same picture', 0, CompareByte(B1.Row(0)^, B2.Row(0)^, B1.Stride * B1.Height));
+    finally
+      B2.Free;
+    end;
+  finally
+    B1.Free;
+  end;
+end;
+
+procedure TTestSpectrogramForm.TheClippingRowNeverMovesThePicture;
+var
+  F: TAuForm;
+  R1, R2: TRect;
+begin
+  F := CreateSpectrogramDemo(nil, True);
+  try
+    R1 := SpectrogramClipStrip(F);
+  finally
+    F.Free;
+  end;
+  F := CreateSpectrogramDemo(nil, False);
+  try
+    R2 := SpectrogramClipStrip(F);
+    AssertTrue('While it is read and after', EqualRect(R1, R2));
+    { in the smallest window the picture still has most of the room }
+    F.HandleNeeded;
+    F.Width := F.Constraints.MinWidth;
+    F.Height := F.Constraints.MinHeight;
+    R2 := SpectrogramClipStrip(F);
+    AssertTrue(Format('The strip is in the window: %d of %d', [R2.Bottom, F.ClientHeight]),
+      (R2.Bottom + S(22) < F.ClientHeight) and (R2.Top > S(210)));
+  finally
+    F.Free;
+  end;
+end;
+
 procedure TTestSpectrogramForm.APictureOfARealTrack;
 var
   Env, F, Png: string;
@@ -1336,7 +1698,8 @@ begin
     T := GetTickCount64;
     ReadSpectrogramRaising(P, nil);
     T := GetTickCount64 - T;
-    WriteLn(Format('SPECTROGRAM %.1f s of sound at %d Hz read in %d ms', [P.Seconds, P.SampleRate, T], PointSettings));
+    WriteLn(Format('SPECTROGRAM %.1f s of sound at %d Hz read in %d ms, clipping in %d places',
+      [P.Seconds, P.SampleRate, T, P.ClipPlaces], PointSettings));
   finally
     P.Free;
   end;

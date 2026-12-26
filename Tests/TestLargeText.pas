@@ -29,6 +29,7 @@ type
     procedure Preferences;
     procedure Properties_(AWidth, AHeight: Integer);
     procedure Rest;
+    procedure Spectrogram_;
     procedure EveryLook(ARun: TThreadMethod);
   protected
     procedure SetUp; override;
@@ -40,14 +41,29 @@ type
     procedure EveryChoiceOfABoxFits;
     procedure ASearchFieldLeavesOutItsKeyWhenItIsNarrow;
     procedure ALabelGetsTheHeightOfItsText;
+    procedure TheSmallestSpectrogramHasRoomForItsTexts;
     procedure TheNormalSizeChangesNothing;
+  end;
+
+  { every window that can be resized, as small as it can be made }
+  TTestLeastSize = class(TTestCase)
+  private
+    FCards: Boolean;
+    FSeen: Integer;
+    procedure Check(AForm: TAuForm; const AName: string);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure NothingLiesOverSomethingElse;
   end;
 
 implementation
 
 uses
   uPlaylistStore, AuPlaylistManager, AuPlaylistEditor, AuFormatBoxes, AuSignalPath, AuFileCheckForm,
-  AuReplayGainForm, AuPropertiesForm, AuTagLoader, AuHelp;
+  AuReplayGainForm, AuPropertiesForm, AuTagLoader, AuHelp, AuSpectrogramForm, Types, Forms, ALMetadata, AuBooklet, AuCoverViewer,
+  AuLogForm, AuLibraryCheck, AuArtistInfo, AuVirtualFolderForm, AuFolderPicker, AuDebugQueue;
 
 procedure TTestLargeText.SetUp;
 begin
@@ -390,6 +406,26 @@ begin
   end;
 end;
 
+procedure TTestLargeText.Spectrogram_;
+var
+  F: TAuForm;
+begin
+  F := CreateSpectrogramDemo(nil, False);
+  try
+    F.HandleNeeded;
+    F.Width := F.Constraints.MinWidth;
+    SpectrogramPointAt(F, -1, 0.5);      // the longer text: how to read a point
+    Look(F, 'Spectrogram');
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TTestLargeText.TheSmallestSpectrogramHasRoomForItsTexts;
+begin
+  EveryLook(@Spectrogram_);
+end;
+
 procedure TTestLargeText.TheNormalSizeChangesNothing;
 begin
   FontScale := 0.9;
@@ -400,6 +436,105 @@ begin
   AssertEquals(1.2, TextGrowth, 0.0001);
 end;
 
+{ ---- TTestLeastSize ---- }
+
+procedure TTestLeastSize.SetUp;
+begin
+  FCards := CardsOn;
+  FSeen := 0;
+  CurDpi := 96;
+  FontScale := 1;
+end;
+
+procedure TTestLeastSize.TearDown;
+begin
+  CardsOn := FCards;
+  CurDpi := 96;
+  FontScale := 1;
+end;
+
+{ no control over another one beside it, none beyond the edge of what it is in }
+procedure TTestLeastSize.Check(AForm: TAuForm; const AName: string);
+
+  function Which(C: TControl): string;
+  begin
+    if C is TAuButton then Result := TAuButton(C).Caption
+    else if C is TAuLabel then Result := TAuLabel(C).Caption
+    else Result := C.Hint;
+    Result := Format('%s "%s" (%d,%d %dx%d)', [C.ClassName, Result, C.Left, C.Top, C.Width, C.Height]);
+  end;
+
+  procedure LookIn(P: TWinControl);
+  var
+    I, K: Integer;
+    C, D: TControl;
+    R: TRect;
+  begin
+    for I := 0 to P.ControlCount - 1 do
+    begin
+      C := P.Controls[I];
+      if not C.Visible or (C.Width <= 0) or (C.Height <= 0) then Continue;
+      if (C.Left < -1) or (C.Left + C.Width > P.ClientWidth + 1) then
+        Fail(Format('%s: %s is beyond the edge (%d)', [AName, Which(C), P.ClientWidth]));
+      for K := I + 1 to P.ControlCount - 1 do
+      begin
+        D := P.Controls[K];
+        if not D.Visible or (D.Width <= 0) or (D.Height <= 0) or (C.Align = alClient) or (D.Align = alClient) then Continue;
+        if Types.IntersectRect(R, C.BoundsRect, D.BoundsRect) and (R.Right - R.Left > 2) and (R.Bottom - R.Top > 2) then
+          Fail(Format('%s: %s and %s', [AName, Which(C), Which(D)]));
+      end;
+      if (C is TWinControl) and not (C is TAuScrollBox) then LookIn(TWinControl(C));
+    end;
+  end;
+
+begin
+  try
+    AForm.Show;
+    AForm.SetBounds(AForm.Left, AForm.Top, Max(200, AForm.Constraints.MinWidth), Max(200, AForm.Constraints.MinHeight));
+    Application.ProcessMessages;
+    AssertTrue(AName + ': it can be made this small', AForm.Width <= Max(200, AForm.Constraints.MinWidth));
+    LookIn(AForm);
+    Inc(FSeen);
+  finally
+    AForm.Free;
+  end;
+end;
+
+procedure TTestLeastSize.NothingLiesOverSomethingElse;
+var
+  Way: Integer;
+  Name: string;
+  Paths: TStringList;
+begin
+  Paths := TStringList.Create;
+  try
+    Paths.Add('C:\No Such Folder\1.flac');
+    for Way := 0 to 3 do
+    begin
+      CardsOn := Odd(Way);
+      if Way > 1 then FontScale := 1.2 else FontScale := 1;
+      Name := Format(' (way %d)', [Way]);
+      Check(CreateHelpForm(nil, ''), 'Help' + Name);
+      Check(CreateBookletWindow(nil), 'Booklet Viewer' + Name);
+      Check(CreateLibraryCheckForm(nil, 'The whole library', nil), 'Tag consistency' + Name);
+      Check(CreateLogWindow(nil), 'Log' + Name);
+      Check(CreateCoverViewer(nil, Default(TAudioMetadata), ''), 'Cover Art Viewer' + Name);
+      Check(CreateArtistInfoDemo(nil, 'The Example Quartet', 'A text.', '2 albums', False), 'Artist Info' + Name);
+      Check(CreateArtistInfoDemo(nil, 'The Example Quartet', '', '2 albums', True), 'Artist Info, no text' + Name);
+      Check(CreateVirtualFolderForm(nil, 'C:\No Such Folder', 'Favourites', Paths, False, nil), 'Virtual Folder' + Name);
+      Check(CreateFolderPickerDemo('Choose a folder'), 'Folder dialog' + Name);
+      Check(CreateDebugQueueDemo(nil, Paths, 'Evening', nil), 'Debug Play Queue' + Name);
+      Check(CreateSpectrogramDemo(nil, False), 'Spectrogram' + Name);
+      Check(CreateReplayGainDemo(nil, False), 'ReplayGain scanner' + Name);
+      Check(CreateReplayGainDemo(nil, True), 'ReplayGain results' + Name);
+    end;
+    AssertEquals('Every window was looked at', 4 * 13, FSeen);
+  finally
+    Paths.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TTestLargeText);
+  RegisterTest(TTestLeastSize);
 end.

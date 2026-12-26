@@ -2300,10 +2300,11 @@ begin
   B.BorderSpacing.Left := S(8);
   B.BorderSpacing.Top := S(12);
   B.BorderSpacing.Bottom := S(12);
+  { the hint has the room between the buttons, on two lines when it is short }
   with AddLabel(Bottom_, 'Ctrl +/- or Ctrl + mouse wheel changes the text size  ·  F3 = next search hit', 0, 0, 560) do
   begin
-    Left := S(400);
-    Align := alLeft;
+    Align := alClient;
+    WordWrap := True;
     BorderSpacing.Left := S(16);
     TextRole := crTextFaint;
     FontSize := 12;

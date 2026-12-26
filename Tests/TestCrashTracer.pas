@@ -107,6 +107,8 @@ begin
     AssertTrue('the start: ' + T, Pos('Application Teardown Started', T) > 0);
     AssertTrue('the step before: ' + T, Pos('Close: step one', T) > 0);
     AssertTrue('the error: ' + T, Pos('Close: step two -> Exception: test error', T) > 0);
+    AssertTrue('and its place in the line below: ' + T,
+      Pos('Exception: test error' + LineEnding + '    at ' + ExtractFileName(ParamStr(0)) + '+$', T) > 0);
     AssertTrue('the step after: ' + T, Pos('Close: step three', T) > 0);
   finally
     SysUtils.DeleteFile(TracePath);

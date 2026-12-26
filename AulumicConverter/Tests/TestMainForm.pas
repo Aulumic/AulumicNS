@@ -62,12 +62,13 @@ type
     procedure NotEnoughRoomIsAsked;
     procedure FilesThatAreThereNeedNoRoom;
     procedure CoversAskedForLaterAreCopied;
+    procedure AtTheLeastSizeNothingLiesOverSomethingElse;
   end;
 
 implementation
 
 uses
-  AuAudioTypes, audiotag, basetag;
+  Types, Math, AuForms, ACReport, AuAudioTypes, audiotag, basetag;
 
 const
   COL_ORIGINAL = 1;
@@ -734,6 +735,65 @@ begin
   RunJob;
   AssertTrue(Says('All files in the list are converted already.'));
   AssertFalse(FileExists(FDir + 'out\A\cover.jpg'));
+end;
+
+{ the window and its report, as small as they can be made: no control over
+  another one beside it, none beyond the edge of what it is in }
+procedure TTestMainForm.AtTheLeastSizeNothingLiesOverSomethingElse;
+
+  { (an empty text covers nothing) }
+  function Seen(C: TControl): Boolean;
+  begin
+    Result := C.Visible and (C.Width > 0) and (C.Height > 0) and not ((C is TAuLabel) and (TAuLabel(C).Caption = ''));
+  end;
+
+  procedure LookIn(P: TWinControl; const AName: string);
+  var
+    I, K: Integer;
+    C, D: TControl;
+    R: TRect;
+  begin
+    for I := 0 to P.ControlCount - 1 do
+    begin
+      C := P.Controls[I];
+      if not Seen(C) then Continue;
+      if (C.Left < -1) or (C.Left + C.Width > P.ClientWidth + 1) then
+        Fail(Format('%s: %s "%s" at %d, %d wide, in %d', [AName, C.ClassName, C.Hint, C.Left, C.Width, P.ClientWidth]));
+      for K := I + 1 to P.ControlCount - 1 do
+      begin
+        D := P.Controls[K];
+        if not Seen(D) or (C.Align = alClient) or (D.Align = alClient) then Continue;
+        if Types.IntersectRect(R, C.BoundsRect, D.BoundsRect) and (R.Right - R.Left > 2) and (R.Bottom - R.Top > 2) then
+          Fail(Format('%s: %s "%s" (%d,%d %dx%d) and %s "%s" (%d,%d %dx%d)', [AName, C.ClassName, C.Hint, C.Left, C.Top,
+            C.Width, C.Height, D.ClassName, D.Hint, D.Left, D.Top, D.Width, D.Height]));
+      end;
+      if (C is TWinControl) and not (C is TAuScrollBox) then LookIn(TWinControl(C), AName);
+    end;
+  end;
+
+  procedure Check(AForm: TForm; const AName: string);
+  begin
+    AForm.Show;
+    AForm.SetBounds(AForm.Left, AForm.Top, Max(100, AForm.Constraints.MinWidth), Max(100, AForm.Constraints.MinHeight));
+    Application.ProcessMessages;
+    LookIn(AForm, AName);
+  end;
+
+var
+  Lines: TStringList;
+  F: TReportForm;
+begin
+  Check(FForm, 'The converter');
+  Lines := TStringList.Create;
+  F := nil;
+  try
+    Lines.Add('A line');
+    F := TReportForm.CreateReport(nil, Lines, '1 file converted', Lines);
+    Check(F, 'The report');
+  finally
+    F.Free;
+    Lines.Free;
+  end;
 end;
 
 initialization

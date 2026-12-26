@@ -101,6 +101,9 @@ begin
   CreateAu(AOwner, 'Report', W_, H_);
   BorderStyle := bsSizeable;
   BorderIcons := [biSystemMenu, biMaximize];
+  { (room for the three buttons beside each other) }
+  Constraints.MinWidth := S(460);
+  Constraints.MinHeight := S(260);
   FLines := TStringList.Create;
   FLines.Assign(ALines);
 

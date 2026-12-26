@@ -9,7 +9,7 @@
 #   -Seed <n>         the same moments again
 #
 # A closing is good when the exit code is 0, no processor fault was met on any
-# thread, heaptrc.log says 0 unfreed blocks and ShutdownTraceLog.txt was not
+# thread, no window's layout went round in circles, heaptrc.log says 0 unfreed blocks and ShutdownTraceLog.txt was not
 # written. With a late drive the program may end while a thread still hangs
 # (the note in ShutdownTraceLog.txt, no memory report): that is meant so. Exit code = bad closings. Addresses in the report are looked up with
 # Tools\FindCodeAddress.ps1 -Exe ... of the debug build.
@@ -22,7 +22,8 @@ $ff = Join-Path $proj 'lib\ffmpeg\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe'
 if (-not (Test-Path $exe)) { 'no debug build'; exit 100 }
 $rnd = if ($Seed) { New-Object Random $Seed } else { New-Object Random }
 
-# what is at work, the longest wait before the close, and how long a reader hangs
+# what is at work, the longest wait before the close, how long a reader hangs, and
+# the scaling as DPI (left out: the one of the screen)
 $mixes = @(
   @('spgcb', 2500, 0),       # everything that only reads
   @('rpgcb', 4000, 0),       # the ReplayGain scan writes tags in between
@@ -30,6 +31,8 @@ $mixes = @(
   @('pg', 1500, 0),          # music and spectrograms
   @('e', 500, 0),            # closed as it comes up
   @('pgk', 1500, 0),         # the booklet viewer
+  @('gh', 2500, 0),          # the help and the main window minimized, maximized, brought back, with spectrograms
+  @('gh', 2500, 0, 240),     # and at another scaling than the screen's
   @('pgm', 2000, 0),         # the remote's server, with connections (this script)
   @('pn', 1500, 0),          # Artist Info and the check for a newer version: real requests, few
   # a drive that answers late: reading, the ReplayGain scan, tags being saved
@@ -37,7 +40,7 @@ $mixes = @(
   @('rpg', 2500, 6000),
   @('tpg', 1500, 6000)
 )
-if ($Only) { $mixes = @(, @($Only, 2500, 0)) }
+if ($Only) { $mixes = @($mixes | Where-Object { $_[0] -eq $Only -and -not $_[2] }); if (-not $mixes.Count) { $mixes = @(, @($Only, 2500, 0)) } }
 
 # ---- the music: noise (it cannot be packed, so reading it takes its time) ----
 $music = Join-Path $root 'Music'
@@ -58,11 +61,11 @@ if (-not (Test-Path "$music\Noise")) {
 # ---- one folder per copy ----
 $lanes = @()
 foreach ($m in $mixes) {
-  $d = Join-Path $root ('run-' + $m[0] + $(if ($m[2]) { '-late' } else { '' }))
+  $d = Join-Path $root ('run-' + $m[0] + $(if ($m[2]) { '-late' } else { '' }) + $(if ($m[3]) { "-$($m[3])dpi" } else { '' }))
   $new = -not (Test-Path "$d\Music")
   if ($new) { New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item $music $d -Recurse }
   Copy-Item $exe $d -Force
-  $lanes += [pscustomobject]@{ Dir = $d; What = $m[0]; Max = $m[1]; Stuck = $m[2]; Round = 0; Proc = $null; Bad = 0; Left = 0; Rounds = $(if ($m[2]) { [math]::Ceiling($Rounds / 2) } elseif ($m[0] -match 'n') { [math]::Min(4, $Rounds) } else { $Rounds }); Net = @(); Since = $null; Hung = $false
+  $lanes += [pscustomobject]@{ Dir = $d; What = $m[0]; Max = $m[1]; Stuck = $m[2]; Dpi = $m[3]; Round = 0; Proc = $null; Bad = 0; Left = 0; Rounds = $(if ($m[2]) { [math]::Ceiling($Rounds / 2) } elseif ($m[0] -match 'n') { [math]::Min(4, $Rounds) } else { $Rounds }); Net = @(); Since = $null; Hung = $false
     First = -not (Test-Path "$d\Data\Library\library.adb"); Seen = @{}; Ends = @(); Lines = @() }
 }
 
@@ -73,6 +76,7 @@ function Start-Lane($l) {
   else {
     $a += "--test-close-what=$($l.What)", "--test-close-after=$($rnd.Next(0, $l.Max))"
     if ($l.Stuck) { $a += "--test-close-stuck=$($l.Stuck)" }
+    if ($l.Dpi) { $a += "--shot-dpi=$($l.Dpi)" }
     if ($l.What -eq 'e') { $a += "`"--add-folder=$($l.Dir)\Music`"" }
   }
   $l.Proc = Start-Process "$($l.Dir)\AulumicNS.exe" -ArgumentList $a -PassThru -WorkingDirectory $l.Dir
@@ -102,6 +106,9 @@ function Read-Lane($l) {
   if ($l.Proc.ExitCode -ne 0) { $why += "exit code $($l.Proc.ExitCode)" }
   $f = @($rep | Where-Object { $_ -like 'FAULT*' })
   if ($f.Count) { $why += "$($f.Count) faults" }
+  # a layout that never comes to rest: an error window in front of the user
+  $lay = @($rep | Where-Object { $_ -like 'raised ELayoutException*' })
+  if ($lay.Count) { $why += "$($lay.Count) layout errors" }
   $heap = @(Get-Content "$($l.Dir)\heaptrc.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match 'unfreed memory blocks' })
   $trace = @(Get-Content "$($l.Dir)\ShutdownTraceLog.txt" -ErrorAction SilentlyContinue | Where-Object { $_ -match 'EXCEPTION|NOTE' })
   $left = $l.Stuck -and $trace.Count -eq 1 -and $trace[0] -match 'NOTE: A thread is still running'
@@ -134,6 +141,14 @@ while ($lanes | Where-Object { $_.Proc }) {
     if (-not $l.Proc) { continue }
     if (-not $l.Proc.HasExited) {
       if ($l.What -match 'm' -and -not $l.First) { 1..3 | ForEach-Object { Send-Requests $l } }
+      # with a late drive it may only be writing: the list of the thousands of
+      # blocks kept for the hanging thread, in the debug build alone
+      if ($l.Stuck -and ((Get-Date) - $l.Since).TotalSeconds -gt 90 -and (Get-Content "$($l.Dir)\heaptrc.log" -TotalCount 9 -ErrorAction SilentlyContinue | Where-Object { $_ -match '[1-9]\d* unfreed memory blocks' })) {
+        $l.Lines += "       round $($l.Round): closed; still writing the list of what is kept for a hanging thread (process $($l.Proc.Id), left alone; no more rounds here)"
+        $l.Left++
+        $l.Proc = $null
+        continue
+      }
       if (((Get-Date) - $l.Since).TotalSeconds -gt 90) { $l.Lines += "  BAD  round $($l.Round): still running after 90 s (process $($l.Proc.Id), left alone)"; $l.Bad++; $l.Proc = $null }
       continue
     }
@@ -147,7 +162,7 @@ $bad = 0
 foreach ($l in $lanes) {
   $bad += $l.Bad
   $e = $l.Ends | Measure-Object -Maximum -Average
-  "{0,-7}{1,-5} {2} closings, {3} bad; from the close to the end {4:N1} s, at most {5:N1} s" -f $l.What, $(if ($l.Stuck) { 'late' } else { '' }), $l.Ends.Count, $l.Bad, $e.Average, $e.Maximum
+  "{0,-7}{1,-5} {2} closings, {3} bad; from the close to the end {4:N1} s, at most {5:N1} s" -f $l.What, $(if ($l.Stuck) { 'late' } elseif ($l.Dpi) { $l.Dpi } else { '' }), $l.Ends.Count, $l.Bad, $e.Average, $e.Maximum
   '       at work at the close: ' + (($l.Seen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ')
   if ($l.Stuck) { "       ended with a thread still hanging: $($l.Left)" }
   $l.Lines

@@ -24,13 +24,15 @@ program AulumicConverterTests;
   =============================================================================}
 
 uses
-  ACNoData, Interfaces, Classes, SysUtils, consoletestrunner, uOSUtils,
+  ACNoData, Interfaces, Forms, Classes, SysUtils, consoletestrunner, uOSUtils,
   TestFileList, TestConvert, TestFlacWriter, TestApeWriter, TestAlacWriter, TestDsd, TestTags, TestAlbum, TestAlbumRun, TestJobs, TestHandOver, TestSourceInfo, TestRefused, TestSettingsPane, TestAlbumRows, TestDeemph, TestExample, TestKeep, TestMainForm;
 
 var
   Runner: TTestRunner;
 
 begin
+  { some tests show a window }
+  Application.Initialize;
   DefaultFormat      := fPlain;
   DefaultRunAllTests := True;
 

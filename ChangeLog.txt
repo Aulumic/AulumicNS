@@ -6,6 +6,21 @@ Coming in the next version
 -------------------------------------------------------------------------------
 
 
+Version 1.1.0.39 (26 December 2026)
+-------------------------------------------------------------------------------
+
+General
+  - Fixed: minimizing the main window or the Help window could show an
+    error message.
+  - Fixed: after minimizing, the divider could be on the wrong side of the
+    library.
+  - Fixed: some buttons were partly covered in a very narrow window.
+
+Spectrogram
+  - It now shows where a track clips: a row below the picture has a mark for
+    every place and says how many there are. Pointing at a mark shows its time.
+
+
 Version 1.1.0.38 (26 December 2026)
 -------------------------------------------------------------------------------
 

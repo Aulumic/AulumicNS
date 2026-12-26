@@ -216,7 +216,7 @@ begin
   HelpKeyword := 'Tag consistency';
   BorderStyle := bsSizeable;
   BorderIcons := [biSystemMenu];
-  Constraints.MinWidth := S(640);
+  Constraints.MinWidth := S(680);      // (the four buttons beside each other)
   Constraints.MinHeight := S(360);
   RememberToolWindow(Self, twTagCheck);
   FScope := AScope;

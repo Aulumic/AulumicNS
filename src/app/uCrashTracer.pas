@@ -35,7 +35,8 @@ procedure WriteShutDownTrace(const StepName: string; IsError: Boolean = False);
 procedure WriteShutDownNote(const ANote: string);
 function  LogShutdownException(const AContext: string; E: Exception = nil): string;
 // For an except block of a shutdown step: the exception being
-// handled (a Pascal one or an OS-level one) via LogShutdownException
+// handled (a Pascal one or an OS-level one) via LogShutdownException, and in
+// the line below it the place it came from (DescribeExceptionPlace)
 procedure LogShutdownStepError(const AStep: string);
 
 // A code address as module + offset, e.g. 'AulumicNS.exe+$1A2B3C'
@@ -223,6 +224,7 @@ begin
       LogShutdownException(AStep, Exception(ExceptObject))
     else
       LogShutdownException(AStep, nil);
+    WriteRawLine('    at ' + DescribeExceptionPlace(16));
   except
     // The tracer must never raise
   end;

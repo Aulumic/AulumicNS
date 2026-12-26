@@ -70,6 +70,13 @@ type
     { the colour of the window where no control covers it }
     function FormBack: TARGB; virtual;
     procedure CreateWnd; override;
+    { A minimized window has a client area of nothing. On its way back it is
+      not minimized any more, but for a moment it still has the client area of
+      a minimized one: a strip, whose size depends on the scaling. The window
+      keeps the layout it had (see TAuPanel.AlignControls) while there is no
+      room below the title bar, or less than half of the least size it has: it
+      is laid out again when Windows gives it its size back. }
+    procedure AlignControls(AControl: TControl; var RemainingClientRect: TRect); override;
     procedure RealSetText(const AValue: TCaption); override;
     procedure WndProc(var TheMessage: TLMessage); override;
     { the window has been painted and is on the screen (every time it is shown) }
@@ -699,6 +706,8 @@ end;
 destructor TAuForm.Destroy;
 begin
   Application.RemoveAsyncCalls(Self);
+  { an animation of the window itself may still run, with a step routine here }
+  AnimForget(Self);
   FreeAndNil(FThemeShot);
   FreeAndNil(FFade);
   RemoveThemeListener(@ThemeChanged);
@@ -752,6 +761,17 @@ begin
     end;
   end;
   FitFixedWindow;
+end;
+
+procedure TAuForm.AlignControls(AControl: TControl; var RemainingClientRect: TRect);
+var
+  Bar: Integer;
+begin
+  if FTitleBar <> nil then Bar := FTitleBar.Height else Bar := 0;
+  if HandleAllocated and (IsIconic(Handle) or
+    (RemainingClientRect.Right - RemainingClientRect.Left <= Constraints.MinWidth div 2) or
+    (RemainingClientRect.Bottom - RemainingClientRect.Top <= Math.Max(Bar, Constraints.MinHeight div 2))) then Exit;
+  inherited AlignControls(AControl, RemainingClientRect);
 end;
 
 procedure TAuForm.EnableCustomFrame;

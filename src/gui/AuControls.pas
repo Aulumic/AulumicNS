@@ -182,6 +182,13 @@ type
     procedure SetCard(V: Boolean);
   protected
     procedure AdjustClientRect(var ARect: TRect); override;
+    { A panel without room, or with no more than the space its controls keep
+      around them (in a minimized window, or on its way back), leaves the
+      controls where they are. Two of them at one side would change places
+      there: once, and a divider is on the wrong side of its pane; or for
+      ever, and the LCL ends that with an ELayoutException. They are laid out
+      when the panel has a size again. }
+    procedure AlignControls(AControl: TControl; var RemainingClientRect: TRect); override;
     procedure DoPaint(G: TGfx); override;
     function PaintFlat(DC: HDC): Boolean; override;
   public
@@ -1984,6 +1991,26 @@ begin
   Inc(ARect.Top, S(FCardMargin.Top + CARD_INSET));
   Dec(ARect.Right, S(FCardMargin.Right + CARD_INSET));
   Dec(ARect.Bottom, S(FCardMargin.Bottom + CARD_INSET));
+end;
+
+procedure TAuPanel.AlignControls(AControl: TControl; var RemainingClientRect: TRect);
+var
+  R, Sp: TRect;
+  I, SpaceX, SpaceY: Integer;
+begin
+  SpaceX := 0;
+  SpaceY := 0;
+  for I := 0 to ControlCount - 1 do
+    if Controls[I].Visible and (Controls[I].Align in [alLeft, alRight, alTop, alBottom]) then
+    begin
+      Controls[I].BorderSpacing.GetSpaceAround(Sp);
+      if Controls[I].Align in [alLeft, alRight] then SpaceX := Math.Max(SpaceX, Sp.Left + Sp.Right)
+      else SpaceY := Math.Max(SpaceY, Sp.Top + Sp.Bottom);
+    end;
+  R := RemainingClientRect;
+  AdjustClientRect(R);
+  if (R.Right - R.Left <= SpaceX) or (R.Bottom - R.Top <= SpaceY) then Exit;
+  inherited AlignControls(AControl, RemainingClientRect);
 end;
 
 procedure TAuPanel.DoPaint(G: TGfx);

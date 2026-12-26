@@ -698,6 +698,11 @@ type
     procedure TopSplitMoved(Sender: TObject);
     procedure MainSplitMoved(Sender: TObject);
     procedure MidResize(Sender: TObject);
+    procedure CloseRemoteLibrary;
+    procedure CloseMainHandlers;
+    procedure CloseVolumePopup;
+    procedure CloseFullScreen;
+    procedure CloseMiniPlayer;
     procedure ApplyCards;
     procedure ApplyLayout;
     procedure FitCoverColumn;
@@ -1417,6 +1422,68 @@ begin
 end;
 {$ENDIF}
 
+{ one part of the close, a tool window or something that runs beside the main
+  window: traced by its name, and a fault in it does not keep the next ones
+  from their turn }
+procedure CloseStep(const AStep: string; AClose: TProcedure);
+begin
+  WriteShutDownTrace('  ' + AStep);
+  try
+    AClose();
+  except
+    LogShutdownStepError('Destroy: ' + AStep);
+  end;
+end;
+
+procedure CloseStep(const AStep: string; AClose: TThreadMethod);
+begin
+  WriteShutDownTrace('  ' + AStep);
+  try
+    AClose();
+  except
+    LogShutdownStepError('Destroy: ' + AStep);
+  end;
+end;
+
+{ the remote's library pane holds the library: gone before it }
+procedure TMainForm.CloseRemoteLibrary;
+begin
+  FRemoteLibPane := nil;
+  FreeAndNil(FRemoteLibHost);
+end;
+
+{ from here on nothing calls this window any more, and an error is shown by
+  the handler that needs no main window }
+procedure TMainForm.CloseMainHandlers;
+begin
+  InstallErrorBox;
+  if FUiTimer <> nil then FUiTimer.Enabled := False;
+  Application.RemoveOnQueryEndSessionHandler(@AppQueryEndSession);
+  Application.RemoveOnEndSessionHandler(@AppEndSession);
+  Application.RemoveAsyncCalls(Self);
+end;
+
+{ still open: its events point at this window }
+procedure TMainForm.CloseVolumePopup;
+begin
+  if FVolPopup = nil then Exit;
+  FVolPopup.OnClosed := nil;
+  FVolPopup.OnVolume := nil;
+  FVolPopup.OnMute := nil;
+  FreeAndNil(FVolPopup);
+end;
+
+{ the two views: their events point at this window }
+procedure TMainForm.CloseFullScreen;
+begin
+  FreeAndNil(FFull);
+end;
+
+procedure TMainForm.CloseMiniPlayer;
+begin
+  FreeAndNil(FMini);
+end;
+
 destructor TMainForm.Destroy;
 var
   P: TPlaybackManager;
@@ -1450,46 +1517,28 @@ begin
     LogShutdownStepError('Destroy: stop the backup');
   end;
   WriteShutDownTrace('Destroy: closing the tool windows');
-  try
-    StopHangWatch;     // (when the close did not go through FormCloseQuery)
-    { no request of a phone reaches a window that is being taken apart }
-    RemoteShutdown;
-    { the remote's library pane holds the library: gone before it }
-    FRemoteLibPane := nil;
-    FreeAndNil(FRemoteLibHost);
-    { from here on the handler that needs no main window }
-  InstallErrorBox;
-    Application.RemoveOnQueryEndSessionHandler(@AppQueryEndSession);
-    Application.RemoveOnEndSessionHandler(@AppEndSession);
-    Application.RemoveAsyncCalls(Self);
-    CloseSignalPath;
-    if FVolPopup <> nil then
-    begin
-      { still open: its events point at this window }
-      FVolPopup.OnClosed := nil;
-      FVolPopup.OnVolume := nil;
-      FVolPopup.OnMute := nil;
-      FreeAndNil(FVolPopup);
-    end;
-    if FUiTimer <> nil then FUiTimer.Enabled := False;
-    { their events point at this window }
-    FreeAndNil(FFull);
-    FreeAndNil(FMini);
-    { the tool windows read the playback manager and the log }
-    CloseDebugQueue;
-    CloseLogWindow;
-    CloseReplayGainWindow;
-    { its workers read music files; stopped before the library goes }
-    CloseFileCheckWindow;
-    CloseSpectrogramWindow;
-    CloseCoverViewer;
-    CloseBooklet;
-    CloseHelpWindow;
-    { saves an edited biography; reads the library }
-    CloseArtistInfo;
-  except
-    LogShutdownStepError('Destroy: close the tool windows');
-  end;
+  { (when the close did not go through FormCloseQuery) }
+  CloseStep('stop the hang watch', @StopHangWatch);
+  { no request of a phone reaches a window that is being taken apart }
+  CloseStep('stop the remote control', @RemoteShutdown);
+  CloseStep('close the remote''s library', @CloseRemoteLibrary);
+  CloseStep('take the main window''s handlers away', @CloseMainHandlers);
+  CloseStep('close the Signal Path', @CloseSignalPath);
+  CloseStep('close the volume popup', @CloseVolumePopup);
+  CloseStep('close the full screen view', @CloseFullScreen);
+  CloseStep('close the mini player', @CloseMiniPlayer);
+  { the tool windows read the playback manager and the log }
+  CloseStep('close the Debug Play Queue', @CloseDebugQueue);
+  CloseStep('close the log window', @CloseLogWindow);
+  CloseStep('close the ReplayGain scanner', @CloseReplayGainWindow);
+  { its workers read music files; stopped before the library goes }
+  CloseStep('close Check files', @CloseFileCheckWindow);
+  CloseStep('close the spectrogram', @CloseSpectrogramWindow);
+  CloseStep('close the Cover Art Viewer', @CloseCoverViewer);
+  CloseStep('close the Booklet Viewer', @CloseBooklet);
+  CloseStep('close the help', @CloseHelpWindow);
+  { saves an edited biography; reads the library }
+  CloseStep('close Artist Info', @CloseArtistInfo);
   WriteShutDownTrace('Destroy: stopping the tag writer');
   try
     { the tag writer uses the playback manager and the library }
@@ -3921,7 +3970,13 @@ begin
         Close;
       end
       else
+      begin
         FShotForm.Show;
+        { --shot-least: a window that can be resized at its least size }
+        if Application.HasOption('shot-least') and (FShotForm.BorderStyle = bsSizeable) then
+          FShotForm.SetBounds(FShotForm.Left, FShotForm.Top, Math.Max(200, FShotForm.Constraints.MinWidth),
+            Math.Max(S(200), FShotForm.Constraints.MinHeight));
+      end;
     end
     else
     begin

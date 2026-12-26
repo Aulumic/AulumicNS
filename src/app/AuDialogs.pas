@@ -54,7 +54,7 @@ var
 implementation
 
 uses
-  uAppStrings, uOSUtils;
+  uAppStrings, uOSUtils, uCrashTracer;
 
 type
   TBtnDef = record
@@ -231,6 +231,8 @@ end;
 
 procedure TErrorBoxHandler.AppException(Sender: TObject; E: Exception);
 begin
+  { the log is not there yet, or not any more: the trace file takes the place }
+  LogShutdownStepError('No main window');
   ShowErrorBox(E);
 end;
 

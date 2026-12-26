@@ -33,7 +33,7 @@ Aulumic is one program file, `AulumicNS.exe` (NS stands for Native Sound). It ne
 - For classical music: the movements of a work under a heading of their own, and browsing by composer.
 - Album tiles: the albums of any part of the library as covers, next to the tree.
 - Playlists and auto-playlists with a query builder, a search, M3U import and export, ratings and favourites.
-- A tag editor, a check of the tags for things that don't agree, a check of the files for damage, a spectrogram of a track, a cover viewer, a booklet viewer for PDF booklets and artist information.
+- A tag editor, a check of the tags for things that don't agree, a check of the files for damage, a spectrogram that also shows where a track clips, a cover viewer, a booklet viewer for PDF booklets and artist information.
 
 **Converter**
 - Aulumic Converter, a second program in the same download, converts music files into FLAC, APE (Monkey's Audio), ALAC (Apple Lossless), WAV, AIFF or DSF. FLAC, APE and ALAC compress without losing anything: a converted file plays back every sample of the original, bit for bit, at every compression level. It reads everything Aulumic plays: FLAC, WAV, AIFF, Apple Lossless, AAC, MP3, Ogg Vorbis, Opus, Monkey's Audio, WMA Lossless and DSD (DSF and DFF). It can change the sample rate or bit depth, convert PCM to DSD and back, and copies tags, covers and booklets along. Your original files are never touched. It starts from Aulumic's menus, or on its own.

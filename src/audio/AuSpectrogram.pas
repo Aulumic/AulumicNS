@@ -28,6 +28,12 @@ unit AuSpectrogram;
   The columns are filled from the first to the last; Filled says how many are
   ready, so a reader on another thread may draw what is there.
 
+  Clipping is looked for in the samples themselves: SPECTROGRAM_CLIP_RUN or more
+  equal samples in a row at full scale in one channel (a single one is a peak
+  that just fits). A place is a hundredth of a second with such samples, in
+  whichever channel; every column knows whether it holds one. A DSD file has no
+  full scale of this kind and gets none.
+
   A DSD file is read as its bits: a filter of its own, flat up to half the
   rate that is shown, makes samples of 176.4 or 192 kHz from them (at every DSD
   rate) without folding the noise above into the picture. The windows are twice
@@ -54,6 +60,7 @@ const
   SPECTROGRAM_ROWS     = SPECTROGRAM_N div 2;
   SPECTROGRAM_COLS     = 2048;
   SPECTROGRAM_FLOOR_DB = -120;
+  SPECTROGRAM_CLIP_RUN = 3;
   SPECTROGRAM_MAX_CHANNELS = 32;  // more is a damaged header: no picture
 
 type
@@ -73,6 +80,8 @@ type
     FFileName: string;
     FCols: Integer;
     FLevels: array of Byte;       // column after column, each from the lowest frequency up
+    FClips: array of Integer;     // per column: the places in it where the sound clips
+    FClipPlaces: Integer;
     FFilled: Integer;
     FState: TSpectrogramState;
     FKnown: Boolean;
@@ -85,7 +94,13 @@ type
     procedure SetFormat(ARate, ABits, AChannels: Integer; ASeconds: Double;
       ADsdRate: Integer = 0; AKbps: Integer = 0);
     procedure PutColumn(ACol: Integer; const ALevels: array of Byte);
+    // clipping in a column: APlaces more places of the track
+    procedure PutClip(ACol, APlaces: Integer);
     procedure Finish;
+    // does the sound clip in one of these columns?
+    function ClipsIn(ACol1, ACol2: Integer): Boolean;
+    { how many places }
+    function PlacesIn(ACol1, ACol2: Integer): Integer;
     // 0 .. 255; 0 for a column that is not ready
     function Level(ACol, ARow: Integer): Byte;
     // the ROWS levels of a column that is ready (nil: it is not)
@@ -102,6 +117,7 @@ type
     property Kbps: Integer read FKbps;          // of a lossy file (0: not known)
     property Channels: Integer read FChannels;
     property Seconds: Double read FSeconds;
+    property ClipPlaces: Integer read FClipPlaces;   // so far; of the whole track once State is sgDone
   end;
 
   { TSpectrogramThread }
@@ -150,6 +166,10 @@ uses
 
 const
   CHUNK_FRAMES = 16384;
+  { full scale is the highest value of 16 bit, also in a file with more bits
+    that was made from one }
+  CLIP_LEVEL = 32767 / 32768;
+  CLIP_PLACES_PER_SECOND = 100;
   THREAD_MODE_BACKGROUND_BEGIN = $00010000;
 
 var
@@ -188,6 +208,12 @@ type
     FStart: Int64;                       // the place of FBuf[..][0] in the track
     FLen: Integer;
     FTotal, FHop, FNext: Int64;          // FNext: the middle of the next window
+    FRunValue: TChannelSamples;          // per channel: the full-scale sample it is at, and how often in a row
+    FRunLength: array of Integer;
+    FPlaceLen: Integer;                  // frames of one place
+    FLastPlace: Int64;                   // the last one counted
+    FPlaces: array of Integer;           // those of the samples being added: the first sample that clips, + 1
+    procedure FindClips(ACount: Integer);
     procedure CloseColumn(ANext: Integer);
     procedure AnalyseAt(AOffset: Integer);
     procedure AnalyseReady(AEnd: Int64);
@@ -229,6 +255,11 @@ begin
     SetLength(FBuf[I], 2 * FN + CHUNK_FRAMES);
   FLen := FN div 2;
   FStart := -FLen;
+  SetLength(FRunValue, AChannels);
+  SetLength(FRunLength, AChannels);
+  FPlaceLen := Math.Max(1, APic.SampleRate div CLIP_PLACES_PER_SECOND);
+  FLastPlace := -1;
+  SetLength(FPlaces, CHUNK_FRAMES div FPlaceLen + 2);
 end;
 
 destructor TSpectrogramMaker.Destroy;
@@ -330,6 +361,57 @@ begin
   end;
 end;
 
+{ the ACount samples of every channel that were just put behind the ones kept:
+  a run goes on from one block to the next, and a place that lies in two blocks
+  counts once }
+procedure TSpectrogramMaker.FindClips(ACount: Integer);
+var
+  Ch, I, N, Place: Integer;
+  Pos, First, K: Int64;
+  D: PDouble;
+  V: Double;
+begin
+  if ACount <= 0 then Exit;
+  Pos := FStart + FLen;
+  First := Pos div FPlaceLen;
+  for I := 0 to High(FPlaces) do FPlaces[I] := 0;
+  for Ch := 0 to High(FBuf) do
+  begin
+    D := @FBuf[Ch][FLen];
+    V := FRunValue[Ch];
+    N := FRunLength[Ch];
+    for I := 0 to ACount - 1 do
+      if (D[I] < CLIP_LEVEL) and (D[I] > -CLIP_LEVEL) then N := 0
+      else
+      begin
+        if (N > 0) and (D[I] = V) then
+        begin
+          if N < SPECTROGRAM_CLIP_RUN then Inc(N);
+        end
+        else
+        begin
+          N := 1;
+          V := D[I];
+        end;
+        if N = SPECTROGRAM_CLIP_RUN then
+        begin
+          Place := Integer((Pos + I) div FPlaceLen - First);
+          if (FPlaces[Place] = 0) or (FPlaces[Place] > I + 1) then FPlaces[Place] := I + 1;
+        end;
+      end;
+    FRunValue[Ch] := V;
+    FRunLength[Ch] := N;
+  end;
+  for I := 0 to High(FPlaces) do
+    if (FPlaces[I] > 0) and (First + I > FLastPlace) then
+    begin
+      FLastPlace := First + I;
+      K := Pos + FPlaces[I] - 1;
+      if K < FTotal then K := K * FPic.FCols div FTotal else K := FPic.FCols - 1;
+      FPic.PutClip(Integer(K), 1);
+    end;
+end;
+
 procedure TSpectrogramMaker.Add(P: PByte; ACount, ABits: Integer);
 var
   Ch, NCh, I, Step: Integer;
@@ -363,6 +445,8 @@ begin
       end;
     end;
   end;
+  { before the columns: one that is ready has its clipping }
+  FindClips(ACount);
   Added(ACount);
 end;
 
@@ -705,6 +789,7 @@ begin
   FFileName := AFileName;
   FCols := ACols;
   SetLength(FLevels, PtrInt(ACols) * SPECTROGRAM_ROWS);
+  SetLength(FClips, ACols);
   FState := sgWorking;
 end;
 
@@ -728,6 +813,26 @@ begin
   for I := 0 to Math.Min(High(ALevels), SPECTROGRAM_ROWS - 1) do
     FLevels[PtrInt(ACol) * SPECTROGRAM_ROWS + I] := ALevels[I];
   if ACol >= FFilled then InterlockedExchange(FFilled, ACol + 1);
+end;
+
+procedure TSpectrogram.PutClip(ACol, APlaces: Integer);
+begin
+  if (ACol < 0) or (ACol >= FCols) then Exit;
+  Inc(FClips[ACol], APlaces);
+  InterlockedExchangeAdd(FClipPlaces, APlaces);
+end;
+
+function TSpectrogram.ClipsIn(ACol1, ACol2: Integer): Boolean;
+begin
+  Result := PlacesIn(ACol1, ACol2) > 0;
+end;
+
+function TSpectrogram.PlacesIn(ACol1, ACol2: Integer): Integer;
+var
+  C: Integer;
+begin
+  Result := 0;
+  for C := Math.Max(0, ACol1) to Math.Min(FCols - 1, ACol2) do Inc(Result, FClips[C]);
 end;
 
 procedure TSpectrogram.Finish;

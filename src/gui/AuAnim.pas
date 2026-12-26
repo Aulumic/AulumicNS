@@ -17,7 +17,8 @@ unit AuAnim;
   once - so the code that uses a TAuAnim needs no second path. The debug tool
   modes (--shots, --touch-probe, --ui-bench) leave AnimationsOn off.
 
-  A control must call AnimForget(Self) in its destructor (TAuControl does).
+  A control must call AnimForget(Self) in its destructor (TAuControl
+  and TAuForm do).
   =============================================================================}
 
 {$mode objfpc}{$H+}

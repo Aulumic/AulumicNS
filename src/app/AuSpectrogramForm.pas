@@ -17,6 +17,13 @@ unit AuSpectrogramForm;
   file that can hold more: a fact to compare with. No number says where the
   sound of a file stops: most music fades, and has no such place.
 
+  Below the times is a row about clipping (AuSpectrogram says what that is): a
+  strip with a mark at each place, close to the times so that a mark can be
+  read against them, and below it a sentence with the number of places.
+  A track without any has an empty strip, so the row has the same height for
+  every track and shows that it was looked for. The line below the picture says
+  more about a mark under the pointer. DSD files have no such row.
+
   The picture is made by AuSpectrogram.TSpectrogramThread, which keeps out of
   the way of playback; the window looks at it on a timer, so it fills from
   left to right. The thread is there only for the window: it is let go when
@@ -64,6 +71,12 @@ function SpectrogramCdLine(ASampleRate: Integer): Double;
 function SpectrogramNote(AForm: TAuForm): string;
 function SpectrogramInfo(AForm: TAuForm): string;
 function SpectrogramPointAt(AForm: TAuForm; AX, AY: Double): string;
+{ for tests: the text about clipping ('' = it is not shown), the strip of the
+  marks in the window's picture (empty: there is none) and the pointer at a
+  place of that strip (0 .. 1 from the left) }
+function SpectrogramClipText(AForm: TAuForm): string;
+function SpectrogramClipStrip(AForm: TAuForm): TRect;
+function SpectrogramPointAtClip(AForm: TAuForm; AX: Double): string;
 { the name proposed for a saved picture }
 function SpectrogramFileName(const ATitle: string): string;
 { the picture that is copied and saved: the track's name, what the file is and
@@ -94,6 +107,12 @@ const
   NOTE_OPENING = 'Opening the file...';
   NOTE_BUSY = 'Waiting until the tags are saved...';
   NOTE_FAILED = 'This file could not be read.';
+  CLIP_LOOKING = 'Looking for clipping...';
+  CLIP_NONE = 'No clipping found';
+  CLIP_ONE = 'Clipping in 1 place';
+  CLIP_MANY = 'Clipping in %s places';
+  CLIP_AT = 'Clipping at %s';
+  CLIP_AT_PLACES = '%s places';
   MN_COPY = 'Copy picture';
   MN_SAVE = 'Save picture...';
   SAVE_TITLE = 'Save the spectrogram';
@@ -104,6 +123,12 @@ const
 type
   { TSpectrogramView: the picture with its axes and its scale }
 
+  { a mark of the clipping strip, in pixels from its left end }
+  TClipMark = record
+    X1, X2: Integer;
+  end;
+  TClipMarks = array of TClipMark;
+
   TSpectrogramView = class(TAuControl)
   private
     FPic: TSpectrogram;       // not owned
@@ -112,10 +137,18 @@ type
     FNote: string;
     FAt: TPoint;
     FInside: Boolean;
+    FClipText: string;        // the sentence of the clipping row
+    FHot: TClipMark;          // the part of a mark under the pointer; X2 = 0: none
     FOnPoint: TNotifyEvent;
     function Plot: TRect;
     procedure MakeBitmap(AW, AH: Integer);
     procedure DrawCdLine(G: TGfx; const R: TRect);
+    function HasClipRow: Boolean;
+    function ClipStrip: TRect;
+    function ClipMarks(const R: TRect): TClipMarks;
+    function MarkUnderPointer: TClipMark;
+    procedure DrawClips(G: TGfx; const R: TRect);
+    procedure SetClipText(const V: string);
     procedure SetPic(V: TSpectrogram);
     procedure SetNote(const V: string);
     procedure PointTo(X, Y: Integer; AInside: Boolean);
@@ -132,6 +165,12 @@ type
     { the place under the pointer, 0 .. 1 from the left and from the bottom;
       False: it is not on the picture }
     function PointerAt(out AX, AY: Double): Boolean;
+    { the clipping under the pointer: its time in seconds and how many places
+      its mark stands for; False: the pointer is at no mark }
+    function ClipAt(out ASeconds: Double; out APlaces: Integer): Boolean;
+    { the picture for elsewhere, without what the pointer lights up }
+    procedure RenderPlain(G: TGfx);
+    property ClipText: string read FClipText write SetClipText;
     property Pic: TSpectrogram read FPic write SetPic;
     { a text in place of the picture ('' = none) }
     property Note: string read FNote write SetNote;
@@ -263,6 +302,7 @@ procedure TSpectrogramView.SetPic(V: TSpectrogram);
 begin
   if V = FPic then Exit;
   FPic := V;
+  FHot.X2 := 0;
   FBmpDone := 0;
   FreeAndNil(FBmp);
   Invalidate;
@@ -276,8 +316,12 @@ begin
 end;
 
 function TSpectrogramView.Plot: TRect;
+var
+  Room: Integer;
 begin
-  Result := Rect(S(66), S(16), Math.Max(S(67), Width - S(82)), Math.Max(S(17), Height - S(34)));
+  Room := S(34);
+  if HasClipRow then Room := S(30) + S(10) + S(4) + S(Round(18 * TextGrowth)) + S(15);
+  Result := Rect(S(66), S(16), Math.Max(S(67), Width - S(82)), Math.Max(S(17), Height - Room));
 end;
 
 { The picture at AW x AH pixels: a pixel that covers several columns or rows
@@ -372,6 +416,135 @@ begin
   G.Text(CD_LABEL, R.Right - S(60), LY, S(55), S(16), UIFont(11), CD_LABEL_INK, 2, 1);
 end;
 
+{ also for a track without clipping, so the picture keeps its height }
+function TSpectrogramView.HasClipRow: Boolean;
+begin
+  Result := (FPic <> nil) and FPic.FormatKnown and (FPic.DsdRate = 0) and (FNote = '');
+end;
+
+{ right below the times }
+function TSpectrogramView.ClipStrip: TRect;
+begin
+  Result := Rect(0, 0, 0, 0);
+  if not HasClipRow then Exit;
+  Result := Plot;
+  Result.Top := Result.Bottom + S(30);
+  Result.Bottom := Result.Top + S(10);
+end;
+
+{ as far as the picture is painted; two marks that touch are one }
+function TSpectrogramView.ClipMarks(const R: TRect): TClipMarks;
+var
+  X, X1, W, C1, C2, Shown, Least, N: Integer;
+begin
+  Result := nil;
+  if (FPic = nil) or (FPic.ClipPlaces = 0) or (FBmp = nil) then Exit;
+  W := R.Right - R.Left;
+  Shown := Integer(Int64(W) * FBmpDone div FBmp.Width);
+  Least := Math.Max(2, S(1));
+  N := 0;
+  X1 := -1;
+  for X := 0 to Shown do
+  begin
+    C1 := Integer(Int64(X) * FPic.Cols div W);
+    C2 := Math.Max(C1, Integer(Int64(X + 1) * FPic.Cols div W) - 1);
+    if (X < Shown) and FPic.ClipsIn(C1, C2) then
+    begin
+      if X1 < 0 then X1 := X;
+    end
+    else if X1 >= 0 then
+    begin
+      if N = Length(Result) then SetLength(Result, N * 2 + 16);
+      X1 := Math.Min(X1, W - Least);
+      Result[N].X1 := X1;
+      Result[N].X2 := Math.Max(X1 + Least, X);
+      Inc(N);
+      X1 := -1;
+    end;
+  end;
+  SetLength(Result, N);
+end;
+
+{ the nearest mark within reach; of a wide one the part around the pointer }
+function TSpectrogramView.MarkUnderPointer: TClipMark;
+var
+  R: TRect;
+  M: TClipMarks;
+  I, X, Near_, D, Best: Integer;
+begin
+  Result.X1 := 0;
+  Result.X2 := 0;
+  R := ClipStrip;
+  if not FInside or (R.Right <= R.Left) or (FAt.Y < R.Top - S(6)) or (FAt.Y >= R.Bottom + S(6)) then Exit;
+  X := FAt.X - R.Left;
+  Best := S(5) + 1;
+  M := ClipMarks(R);
+  for I := 0 to High(M) do
+  begin
+    Near_ := EnsureRange(X, M[I].X1, M[I].X2 - 1);
+    D := Abs(X - Near_);
+    if D >= Best then Continue;
+    Best := D;
+    Result.X1 := Math.Max(M[I].X1, Near_ - S(3));
+    Result.X2 := Math.Min(M[I].X2, Near_ + S(3) + 1);
+  end;
+end;
+
+function TSpectrogramView.ClipAt(out ASeconds: Double; out APlaces: Integer): Boolean;
+var
+  R: TRect;
+  W, C, C2: Integer;
+begin
+  ASeconds := 0;
+  APlaces := 0;
+  R := ClipStrip;
+  W := R.Right - R.Left;
+  Result := (FHot.X2 > 0) and (W > 0);
+  if not Result then Exit;
+  C := Integer(Int64(FHot.X1) * FPic.Cols div W);
+  C2 := Math.Max(C, Integer(Int64(FHot.X2) * FPic.Cols div W) - 1);
+  APlaces := FPic.PlacesIn(C, C2);
+  Result := APlaces > 0;
+  if not Result then Exit;
+  while not FPic.ClipsIn(C, C) do Inc(C);
+  ASeconds := (C + 0.5) / FPic.Cols * FPic.Seconds;
+end;
+
+procedure TSpectrogramView.SetClipText(const V: string);
+begin
+  if V = FClipText then Exit;
+  FClipText := V;
+  Invalidate;
+end;
+
+procedure TSpectrogramView.DrawClips(G: TGfx; const R: TRect);
+var
+  M: TClipMarks;
+  I: Integer;
+begin
+  G.Text(FClipText, R.Left, R.Bottom + S(4), R.Right - R.Left, S(Round(18 * TextGrowth)), UIFont(12.5, True),
+    clText, 0, 1);
+  G.FillRect(R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top, Blend(EffBack, clText, 0.18));
+  M := ClipMarks(R);
+  for I := 0 to High(M) do
+    G.FillRect(R.Left + M[I].X1, R.Top, M[I].X2 - M[I].X1, R.Bottom - R.Top, clText);
+  if FHot.X2 > 0 then
+    G.FillRect(R.Left + FHot.X1, R.Top - S(3), FHot.X2 - FHot.X1, R.Bottom - R.Top + S(6), clText);
+end;
+
+procedure TSpectrogramView.RenderPlain(G: TGfx);
+var
+  Hot: TClipMark;
+begin
+  Hot := FHot;
+  FHot.X2 := 0;
+  try
+    RenderTo(G);
+  finally
+    FHot := Hot;
+  end;
+end;
+
 procedure TSpectrogramView.DoPaint(G: TGfx);
 const
   DB_STEPS: array[0..1] of Integer = (20, 40);
@@ -403,6 +576,7 @@ begin
   MakeBitmap(PW, PH);
   G.DrawBitmap(FBmp, R.Left, R.Top, PW, PH);
   DrawCdLine(G, R);
+  if HasClipRow then DrawClips(G, ClipStrip);
 
   { frequency: half the sample rate at the top, below it whole steps that
     keep clear of it }
@@ -432,6 +606,8 @@ begin
       X := R.Left + I / FPic.Seconds * PW;
       if X > R.Right - SF(1) then X := R.Right - SF(1);
       G.FillRect(X, R.Bottom + S(1), SF(1), S(4), Tick);
+      { the times stand between the picture and the clipping strip, and count for both }
+      if HasClipRow then G.FillRect(X, R.Bottom + S(25), SF(1), S(4), Tick);
       G.Text(FileCheckTime(I), X - S(32), R.Bottom + S(7), S(64), S(16), F, Ink, 1, 1);
       Inc(I, Step);
     end;
@@ -470,10 +646,17 @@ end;
 procedure TSpectrogramView.PointTo(X, Y: Integer; AInside: Boolean);
 var
   PX, PY: Double;
+  M: TClipMark;
 begin
   FAt := Point(X, Y);
   FInside := AInside;
   if PointerAt(PX, PY) then Cursor := crCross else Cursor := crDefault;
+  M := MarkUnderPointer;
+  if (M.X1 <> FHot.X1) or (M.X2 <> FHot.X2) then
+  begin
+    FHot := M;
+    Invalidate;
+  end;
   if Assigned(FOnPoint) then FOnPoint(Self);
 end;
 
@@ -532,6 +715,9 @@ end;
 { a made-up track of four minutes at 24 / 96: a quiet beginning, a quieter
   part in the middle, an end that fades; the same picture at every run }
 function CreateSpectrogramDemo(AOwner: TComponent; AWorking: Boolean): TAuForm;
+const
+  CLIPS: array[0..18] of Integer = (411, 418, 587, 604, 622, 798, 806, 841, 1266, 1402, 1409, 1451, 1530,
+    1688, 1697, 1742, 1810, 1822, 1874);
 var
   F: TSpectrogramForm;
   P: TSpectrogram;
@@ -576,6 +762,9 @@ begin
     end;
     P.PutColumn(C, L);
   end;
+  { loud passages that clip }
+  for C := 0 to High(CLIPS) do
+    if CLIPS[C] <= Last then P.PutClip(CLIPS[C], 1);
   if not AWorking then P.Finish;
   F.FView.Pic := P;
   F.UpdateInfo;
@@ -603,6 +792,33 @@ begin
   V := TSpectrogramForm(AForm).FView;
   R := V.Plot;
   V.PointTo(R.Left + Floor(AX * (R.Right - R.Left)), R.Bottom - 1 - Floor(AY * (R.Bottom - R.Top)), True);
+  Result := TSpectrogramForm(AForm).FPoint.Caption;
+end;
+
+function SpectrogramClipText(AForm: TAuForm): string;
+begin
+  if AForm is TSpectrogramForm then Result := TSpectrogramForm(AForm).FView.ClipText else Result := '';
+end;
+
+function SpectrogramClipStrip(AForm: TAuForm): TRect;
+begin
+  Result := Rect(0, 0, 0, 0);
+  if not (AForm is TSpectrogramForm) then Exit;
+  Result := TSpectrogramForm(AForm).FView.ClipStrip;
+  if Result.Right > Result.Left then
+    Result.Offset(TSpectrogramForm(AForm).FView.Left, TSpectrogramForm(AForm).FView.Top);
+end;
+
+function SpectrogramPointAtClip(AForm: TAuForm; AX: Double): string;
+var
+  V: TSpectrogramView;
+  R: TRect;
+begin
+  Result := '';
+  if not (AForm is TSpectrogramForm) then Exit;
+  V := TSpectrogramForm(AForm).FView;
+  R := V.ClipStrip;
+  V.PointTo(R.Left + Floor(AX * (R.Right - R.Left)), (R.Top + R.Bottom) div 2, True);
   Result := TSpectrogramForm(AForm).FPoint.Caption;
 end;
 
@@ -648,7 +864,7 @@ begin
   BorderStyle := bsSizeable;
   BorderIcons := [biSystemMenu, biMinimize, biMaximize];
   Constraints.MinWidth := S(520);
-  Constraints.MinHeight := S(340);
+  Constraints.MinHeight := S(380);
   RememberToolWindow(Self, twSpectrogram);
   FName := AddLabel(Self, '', 24, 12, 400, False);
   FName.FontSize := 14;
@@ -697,6 +913,7 @@ begin
   IW := S(260);
   FName.SetBounds(S(24), S(10), W - S(48) - IW - S(12), S(26));
   FInfo.SetBounds(W - S(24) - IW, S(10), IW, S(26));
+  FView.FHot.X2 := 0;
   FView.SetBounds(S(24), S(44), W - S(48), H - S(44) - S(44));
   FPoint.SetBounds(S(24), H - S(35), W - S(48), S(24));
 end;
@@ -802,6 +1019,18 @@ begin
     end;
   end;
   FInfo.Caption := T;
+  { counted to the end of the track; in DSD nothing is looked for }
+  T := '';
+  if (P <> nil) and P.FormatKnown and (P.DsdRate = 0) then
+    if P.State = sgWorking then T := CLIP_LOOKING
+    else if P.State = sgDone then
+      case P.ClipPlaces of
+        0: T := CLIP_NONE;
+        1: T := CLIP_ONE;
+      else
+        T := Format(CLIP_MANY, [FormatFloat('#,##0', P.ClipPlaces)]);
+      end;
+  FView.ClipText := T;
 end;
 
 { the point AX, AY of the picture (0 .. 1 from the left and from the bottom)
@@ -827,10 +1056,18 @@ end;
 procedure TSpectrogramForm.ViewPoint(Sender: TObject);
 var
   X, Y: Double;
+  T: string;
+  N: Integer;
 begin
   { a screenshot keeps the point it was made with, wherever the mouse is }
   if (FDemo <> nil) and Showing then Exit;
   if FView.PointerAt(X, Y) then FPoint.Caption := PointText(X, Y)
+  else if FView.ClipAt(X, N) then
+  begin
+    T := Format(CLIP_AT, [FileCheckTime(X)]);
+    if N > 1 then T := T + SEP + Format(CLIP_AT_PLACES, [FormatFloat('#,##0', N)]);
+    FPoint.Caption := T;
+  end
   else FPoint.Caption := POINT_HINT;
 end;
 
@@ -845,15 +1082,16 @@ function TSpectrogramForm.Picture: TGfxBitmap;
 var
   G: TGfx;
   C: TAuControl;
-  Part: Integer;
+  Part, H: Integer;
   St: Cardinal;
 begin
   Result := nil;
   if not Complete then Exit;
   UseDpiOf(Self);
-  G := TGfx.CreateBitmap(ClientWidth, FView.Top + FView.Height + S(24));
+  H := FView.Top + FView.Height + S(24);
+  G := TGfx.CreateBitmap(ClientWidth, H);
   try
-    G.FillRect(0, 0, ClientWidth, FView.Top + FView.Height + S(24), FormBack);
+    G.FillRect(0, 0, ClientWidth, H, FormBack);
     for Part := 0 to 2 do
     begin
       case Part of
@@ -864,7 +1102,7 @@ begin
       St := G.Save;
       G.Translate(C.Left, C.Top);
       G.IntersectClipRect(0, 0, C.Width, C.Height);
-      C.RenderTo(G);
+      if C = FView then FView.RenderPlain(G) else C.RenderTo(G);
       G.Restore(St);
     end;
     Result := G.ToBitmap;

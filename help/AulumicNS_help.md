@@ -791,8 +791,9 @@ Right-click one track in the library or the playlist and choose Tools > Spectrog
 - **DSD files:** The picture goes up to 44.1 kHz, or 48 kHz for a DSD file based on 48 kHz. Every DSD file has noise above the music. It's the band that gets lighter towards the top.
 - **Copying and saving:** Right-click the picture and choose Copy picture or Save picture, or press Ctrl+C or Ctrl+S. The picture is as large as in the window and is saved as a PNG file.
 - **The CD line:** The dashed line is at 22.05 kHz, the highest frequency a CD can hold. It's shown for files with a higher sample rate and for DSD files.
+- **Clipping:** The strip at the bottom has a mark wherever the sound clips, and the text below it says in how many places. Point at a mark to see its time. Clipping here means three or more samples in a row at full scale in one channel. DSD files are not checked.
 - **Where the sound ends:** A sharp edge with nothing above it is where the sound of the file ends. A hi-res file that ends at 22 or 24 kHz holds no higher frequencies than one at 44.1 or 48 kHz. A FLAC file that ends between 16 and 20 kHz may have been an MP3.
-- **A hint, not proof:** The picture shows where the sound ends, not why. The studio may have worked at 44.1 kHz, and a good MP3 may show hardly any edge.
+- **A hint, not proof:** The picture shows where the sound ends, not why. The studio may have worked at 44.1 kHz, and a good MP3 may show hardly any edge. Music that was clipped in the studio and then turned down a little gets no marks.
 
 # Aulumic Converter
 

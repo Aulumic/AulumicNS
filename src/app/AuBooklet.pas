@@ -354,7 +354,7 @@ begin
   HelpKeyword := 'Booklet Viewer';
   BorderStyle := bsSizeable;
   BorderIcons := [biSystemMenu, biMinimize, biMaximize];
-  Constraints.MinWidth := S(560);
+  Constraints.MinWidth := S(640);      // (the buttons of the bar)
   Constraints.MinHeight := S(400);
   RememberToolWindow(Self, twBooklet);
   FFiles := TStringList.Create;
@@ -441,8 +441,10 @@ begin
   FPageLbl.SetBounds(X + S(40), S(10), S(120), S(36));
   FBtnNext.SetBounds(X + S(164), S(10), S(36), S(36));
   FBtnFile.SetBounds(S(16), S(10), S(36), S(36));
-  if FBtnFile.Visible then FTitle.SetBounds(S(60), S(10), Max(S(60), X - S(72)), S(36))
-  else FTitle.SetBounds(S(20), S(10), Max(S(60), X - S(32)), S(36));
+  { the title has what is left; the title bar names the booklet too }
+  if FBtnFile.Visible then FTitle.SetBounds(S(60), S(10), Max(0, X - S(72)), S(36))
+  else FTitle.SetBounds(S(20), S(10), Max(0, X - S(32)), S(36));
+  FTitle.Visible := FTitle.Width >= S(60);
 end;
 
 procedure TAuBookletForm.Resize;
