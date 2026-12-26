@@ -73,7 +73,8 @@ type
     procedure AValueOfALaterBuildIsKeptAsItWasRead;
     procedure AFileOfAnEarlierVersionGetsItsBuildKeyFirst;
     procedure AChangeIsSavedOnceItHasSettled;
-    procedure TheSilenceAtANewRateIsStoredAndChecked;
+    procedure APreviewOfTheLooksIsNotSaved;
+    procedure TheSilenceAtTheStartIsStoredAndChecked;
     procedure TheDeemphasisSwitchIsStored;
     procedure TheSecondLanguageIsStoredAndChecked;
     procedure TheSoundChoicesAreStoredAndChecked;
@@ -100,6 +101,7 @@ type
     FLib: TLibraryManager;
     FScans: Integer;
     procedure TakeFolders(AFolders: TStrings; FullRebuild: Boolean);
+    procedure ApplyFolders(AFolders: TStrings);
     function StoredFolders: string;
     procedure ClickScanWith(const AFolders: array of string);
   protected
@@ -108,12 +110,15 @@ type
   published
     procedure WhichFoldersAListTakesOut;
     procedure ScanAsksBeforeAFolderLeavesTheLibrary;
+    procedure OkAndApplyAskBeforeAFolderLeavesTheLibrary;
   end;
 
   { A setting that is changed elsewhere while Preferences is open }
   TTestPrefsOpen = class(TTestCase)
   private
     FKept: TAppSettingsData;
+    FLooks: Integer;                 // how often a look was handed over
+    procedure LooksShown;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -121,6 +126,18 @@ type
     procedure TheResampleAnswerSurvivesOkOfAnOpenDialog;
     procedure TheDeemphasisSwitchIsShownAndStored;
     procedure OkKeepsEverySettingThatWasNotTouched;
+    procedure ResetMeansThePageShown;
+    procedure TheResetQuestionSaysWhatIsKept;
+    procedure ApplyShowsTheNumberThatIsStored;
+    procedure AnotherTextSizeMakesRoomForTheTexts;
+    procedure ADeviceSwitchedOnLaterIsInTheListThatOpens;
+    procedure TheTabKeyReadsEveryPageFromTheTop;
+    procedure EveryLookIsShownAtOnce;
+    procedure AResetOfTheLooksIsShownOnce;
+    procedure TheOtherPagesWaitForApply;
+    procedure ANumberBeingTypedIsNoLook;
+    procedure ApplyKeepsTheLooksThatWereShown;
+    procedure TheWindowTakesOverRoundedPanes;
   end;
 
   { The tabs of a page of Preferences: one tab's rows at a time, and the
@@ -180,6 +197,9 @@ type
 
 implementation
 
+uses
+  LCLType, Types, Math, Controls, AuControls, AuLists, AuLayoutPicker;
+
 { ---- TTestSettingsDefaults ---- }
 
 procedure TTestSettingsDefaults.SetUp;
@@ -204,7 +224,7 @@ begin
   AssertEquals('The plain album', '%album%', D.DefaultHeaderFormat);
   AssertEquals('The plain title', '%title%', D.DefaultTrackFormat);
   AssertEquals('PCM buffer', 250, D.Audio.PCMBufferMs);
-  AssertEquals('No silence at a new sample rate', 0, D.Audio.StartSilenceMs);
+  AssertEquals('No silence when playback starts', 0, D.Audio.StartSilenceMs);
   AssertTrue('Marked tracks are de-emphasised', D.Audio.Deemphasis);
   AssertEquals('DSD buffer', 500, D.Audio.DSDBufferMs);
   AssertTrue('Automatic headroom', D.Audio.AutoHeadroom);
@@ -260,7 +280,7 @@ begin
   AssertEquals('The Playlists page', '[%year% • ]%album%', D.DefaultHeaderFormat);
   CopyPageDefaults(PREFS_OUTPUT, Def, D);
   AssertEquals('Now the PCM buffer', Def.Audio.PCMBufferMs, D.Audio.PCMBufferMs);
-  AssertEquals('And the silence at a new sample rate', 0, D.Audio.StartSilenceMs);
+  AssertEquals('And the silence when playback starts', 0, D.Audio.StartSilenceMs);
   AssertTrue('And the de-emphasis', D.Audio.Deemphasis);
   AssertEquals('Not the DSD buffer', 1000, D.Audio.DSDBufferMs);
   CopyPageDefaults(PREFS_DSD, Def, D);
@@ -781,7 +801,7 @@ end;
 { A later build wrote the file, with a choice this build does not have: the
   value is read as a default and goes back into the file as it was - unless
   it is changed here. A file of this build's own gets no such care. }
-procedure TTestSettingsStore.TheSilenceAtANewRateIsStoredAndChecked;
+procedure TTestSettingsStore.TheSilenceAtTheStartIsStoredAndChecked;
 var
   S: TAppSettings;
   Ini: TMemIniFile;
@@ -1935,6 +1955,65 @@ begin
   end;
 end;
 
+{ Preferences shows the looks while they are chosen, so they are in Data: a
+  save that comes meanwhile writes the ones that count }
+procedure TTestSettingsStore.APreviewOfTheLooksIsNotSaved;
+var
+  S, Seen: TAppSettings;
+  F: string;
+
+  function Stored: Integer;
+  begin
+    Seen := TAppSettings.CreateFor(F);
+    try
+      Seen.Load;
+      Result := Seen.Data.LibraryFontSize;
+      AssertEquals('Every other setting is saved', S.Data.Volume, Seen.Data.Volume);
+      AssertEquals('The looks belong together', Result = 15, Seen.Data.WindowLayout = 2);
+      AssertEquals(Result = 15, Seen.Data.UIFontSize = 120);
+    finally
+      Seen.Free;
+    end;
+  end;
+
+begin
+  F := FDir + 'AulumicNS.ini';
+  S := TAppSettings.CreateFor(F);
+  try
+    S.Load;
+    S.Data.LibraryFontSize := 11;
+    S.Data.UIFontSize := 100;
+    S.Data.WindowLayout := 0;
+    AssertTrue(S.SaveValues);
+    S.HoldAppearance;
+    S.Data.LibraryFontSize := 15;
+    S.Data.UIFontSize := 120;
+    S.Data.WindowLayout := 2;
+    AssertFalse('A preview alone is nothing to save', S.ChangedSinceSave);
+    S.Data.Volume := 480;
+    AssertTrue(S.ChangedSinceSave);
+    AssertTrue(S.SaveValues);
+    AssertEquals('The file has the looks that count', 11, Stored);
+    AssertEquals('The window keeps the preview', 15, S.Data.LibraryFontSize);
+    AssertEquals(2, S.Data.WindowLayout);
+    { Apply, then another preview and Cancel }
+    S.HoldAppearance;
+    AssertTrue(S.SaveValues);
+    AssertEquals('Applied', 15, Stored);
+    S.Data.LibraryFontSize := 8;
+    S.EndAppearance(False);
+    AssertEquals('Cancel: as applied', 15, S.Data.LibraryFontSize);
+    AssertEquals('and nothing else goes back', 480, S.Data.Volume);
+    S.HoldAppearance;
+    S.Data.LibraryFontSize := 9;
+    S.EndAppearance(True);
+    AssertEquals('OK keeps it', 9, S.Data.LibraryFontSize);
+    AssertTrue(S.ChangedSinceSave);
+  finally
+    S.Free;
+  end;
+end;
+
 { ---- the library folders of Preferences ---- }
 
 var
@@ -2057,6 +2136,687 @@ begin
     AssertEquals(88200, AppSettings.Data.Audio.TargetSampleRate44);
     AssertEquals(96000, AppSettings.Data.Audio.TargetSampleRate48);
   finally
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+var
+  ResetAsked: string;
+
+function AnswerReset(const AQuestion: string): Boolean;
+begin
+  ResetAsked := AQuestion;
+  Result := True;
+end;
+
+type
+  TOpenAuControl = class(TAuControl);
+
+{ the first control of class AClass in the window that is on the page shown }
+function OnThePage(AForm: TAuForm; AClass: TControlClass): TControl;
+
+  function Look(P: TWinControl): TControl;
+  var
+    I: Integer;
+  begin
+    Result := nil;
+    for I := 0 to P.ControlCount - 1 do
+    begin
+      if not P.Controls[I].Visible then Continue;
+      if P.Controls[I] is AClass then Exit(P.Controls[I]);
+      if P.Controls[I] is TWinControl then Result := Look(TWinControl(P.Controls[I]));
+      if Result <> nil then Exit;
+    end;
+  end;
+
+begin
+  Result := Look(AForm);
+end;
+
+{ The page list's frame can be on another page than the one shown (Ctrl and an
+  arrow in a list of several choices; a click below its last row takes the mark
+  away): Reset this page is about the page that is seen }
+procedure TTestPrefsOpen.ResetMeansThePageShown;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  Nav: TAuListView;
+  K: Word;
+begin
+  AppSettings.Data.Audio.Deemphasis := False;
+  AppSettings.Data.WatchFolders := not AppSettings.DefaultData.WatchFolders;
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_OUTPUT);
+  PrefsAskReset := @AnswerReset;
+  try
+    Nav := OnThePage(F, TAuListView) as TAuListView;
+    AssertEquals('The page list', PREFS_PAGE_COUNT, Nav.RowCount);
+    { below the last name }
+    Nav.ClearSelection;
+    Nav.OnSelChange(Nav);
+    AssertEquals('The page stays', PREFS_OUTPUT, PrefsPageShown(F));
+    AssertTrue('and its mark too', Nav.Selected[PREFS_OUTPUT]);
+    { the frame on another row }
+    Nav.MultiSelect := True;
+    K := VK_HOME;
+    TOpenAuControl(TAuControl(Nav)).KeyDown(K, [ssCtrl]);
+    AssertEquals(0, Nav.FocusedRow);
+    AssertEquals(PREFS_OUTPUT, PrefsPageShown(F));
+    PrefsClickReset(F);
+    AssertTrue('Asked about Output: ' + ResetAsked, Pos('"Output"', ResetAsked) > 0);
+    PrefsStoreValues(F);
+    AssertTrue('Output is reset', AppSettings.Data.Audio.Deemphasis);
+    AssertTrue('Library is not', AppSettings.Data.WatchFolders <> AppSettings.DefaultData.WatchFolders);
+  finally
+    PrefsAskReset := nil;
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+{ What CopyPageDefaults leaves alone is named in the question }
+procedure TTestPrefsOpen.TheResetQuestionSaysWhatIsKept;
+begin
+  AssertTrue(Pos('Lock volume to 100%', PageResetKeeps(PREFS_VOLUME)) > 0);
+  AssertTrue(Pos('device', PageResetKeeps(PREFS_OUTPUT)) > 0);
+  AssertTrue(Pos('folders', PageResetKeeps(PREFS_LIBRARY)) > 0);
+  AssertTrue(Pos('Last.fm', PageResetKeeps(PREFS_NETWORK)) > 0);
+  AssertTrue(Pos('code', PageResetKeeps(PREFS_REMOTE)) > 0);
+  AssertEquals('', PageResetKeeps(PREFS_PLAYLISTS));
+  AssertEquals('', PageResetKeeps(PREFS_APPEARANCE));
+end;
+
+procedure TTestPrefsOpen.ApplyShowsTheNumberThatIsStored;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  E: TAuEdit;
+begin
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_REMOTE);
+  try
+    E := OnThePage(F, TAuEdit) as TAuEdit;
+    AssertTrue('A number field', (E <> nil) and E.Spin);
+    E.Text := '1';
+    PrefsClickApply(F, nil, nil);
+    AssertEquals('The field shows the port that is stored', IntToStr(AppSettings.Data.RemotePort), E.Text);
+    AssertTrue('not the one typed', E.Text <> '1');
+  finally
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+{ where every control below P is, and whether it is there }
+function Places(P: TWinControl; const APath: string): string;
+var
+  I: Integer;
+  C: TControl;
+begin
+  Result := '';
+  for I := 0 to P.ControlCount - 1 do
+  begin
+    C := P.Controls[I];
+    Result := Result + Format('%s%d %s %d,%d %dx%d %d', [APath, I, C.ClassName, C.Left, C.Top, C.Width, C.Height,
+      Ord(C.Visible)]) + LineEnding;
+    if C is TWinControl then Result := Result + Places(TWinControl(C), APath + IntToStr(I) + '.');
+  end;
+end;
+
+{ the same line of Places, each number within one pixel (rounding) }
+function NearlySame(const A, B: string): Boolean;
+var
+  X, Y: TStringList;
+  I, M, N: Integer;
+begin
+  X := TStringList.Create;
+  Y := TStringList.Create;
+  try
+    ExtractStrings([' ', ',', 'x'], [], PChar(A), X);
+    ExtractStrings([' ', ',', 'x'], [], PChar(B), Y);
+    Result := X.Count = Y.Count;
+    for I := 0 to X.Count - 1 do
+    begin
+      if not Result then Exit;
+      if X[I] = Y[I] then Continue;
+      Result := TryStrToInt(X[I], M) and TryStrToInt(Y[I], N) and (Abs(M - N) <= 1);
+    end;
+  finally
+    X.Free;
+    Y.Free;
+  end;
+end;
+
+{ A text size (or a font) changed while the window is open: every row then has
+  the place and the height of a window that is opened with it }
+procedure TTestPrefsOpen.AnotherTextSizeMakesRoomForTheTexts;
+var
+  Folders: TStringList;
+  Kept: Single;
+  KeptFont, KeptDpi, Dpi, KeptAccent: Integer;
+  KeptMode: TAuThemeMode;
+
+  procedure Compare(AScale: Single; AFont: Integer; APage: Integer);
+  var
+    F, Fresh: TAuForm;
+    A, B: TStringList;
+    I, Had, Wants: Integer;
+  begin
+    CurDpi := Dpi;
+    FontScale := 1.0;
+    UIFontKind := 0;
+    F := CreatePrefsForm(nil, Folders, APage);
+    Fresh := nil;
+    A := TStringList.Create;
+    B := TStringList.Create;
+    try
+      FontScale := AScale;
+      UIFontKind := AFont;
+      RelayoutAllForms;
+      A.Text := Places(F, '');
+      Fresh := CreatePrefsForm(nil, Folders, APage);
+      B.Text := Places(Fresh, '');
+      AssertEquals('The same controls', B.Count, A.Count);
+      AssertFalse('The row of the custom colour stays hidden', PrefsHueRowShown(F, Had));
+      PrefsHueRowShown(Fresh, Wants);
+      AssertEquals('The height of the colours tab', Wants, Had);
+      for I := 0 to B.Count - 1 do
+        if not NearlySame(A[I], B[I]) then AssertEquals(Format('%d dpi, text size %.2f, font %d, page %d', [Dpi, AScale, AFont, APage]), B[I], A[I]);
+    finally
+      A.Free;
+      B.Free;
+      Fresh.Free;
+      F.Free;
+    end;
+  end;
+
+begin
+  KeptMode := ThemeMode;
+  KeptAccent := AccentIndex;
+  SetTheme(tmDark, 0);
+  Kept := FontScale;
+  KeptFont := UIFontKind;
+  KeptDpi := CurDpi;
+  Folders := TStringList.Create;
+  try
+    for Dpi in [96, 120, 144] do
+    begin
+      Compare(1.15, 0, PREFS_LIBRARY);
+      Compare(1.3, 0, PREFS_OUTPUT);
+      Compare(0.9, 0, PREFS_SYSTEM);
+      Compare(1.0, 1, PREFS_NETWORK);
+    end;
+  finally
+    FontScale := Kept;
+    UIFontKind := KeptFont;
+    CurDpi := KeptDpi;
+    SetTheme(KeptMode, KeptAccent);
+    RelayoutAllForms;
+    Folders.Free;
+  end;
+end;
+
+{ The Tab key goes through every page and every tab as it is read: from the
+  top to the bottom, in one line from the left to the right, and the buttons at
+  the bottom last. With everything switched on, so that a control that is
+  greyed or hidden today is looked at too. }
+procedure TTestPrefsOpen.TheTabKeyReadsEveryPageFromTheTop;
+var
+  Folders, Ids: TStringList;
+  F: TAuForm;
+  P, I, N, Seen: Integer;
+  L: TFPList;
+
+  procedure Enable(C: TWinControl);
+  var
+    J: Integer;
+  begin
+    for J := 0 to C.ControlCount - 1 do
+    begin
+      C.Controls[J].Enabled := True;
+      if C.Controls[J] is TWinControl then Enable(TWinControl(C.Controls[J]));
+    end;
+  end;
+
+  function PlaceOf(C: TControl): TRect;
+  var
+    W: TWinControl;
+  begin
+    Result := C.BoundsRect;
+    W := C.Parent;
+    while (W <> nil) and (W <> F) do
+    begin
+      Types.OffsetRect(Result, W.Left, W.Top);
+      W := W.Parent;
+    end;
+  end;
+
+  { on the page, not beside or below it }
+  function OnPage(C: TControl): Boolean;
+  begin
+    while (C <> nil) and not (C is TAuScrollBox) do C := C.Parent;
+    Result := C <> nil;
+  end;
+
+  { the Tab key stops there: not on a hidden page }
+  function Reached(C: TWinControl): Boolean;
+  begin
+    Result := C.TabStop;
+    while Result and (C <> nil) and (C <> F) do
+    begin
+      Result := C.Visible and C.Enabled;
+      C := C.Parent;
+    end;
+  end;
+
+  procedure Walk(const AWhere: string);
+  var
+    K: Integer;
+    A, B: TRect;
+    Bar: string;
+  begin
+    Bar := '';
+    L.Clear;
+    F.GetTabOrderList(L);
+    for K := L.Count - 1 downto 0 do
+      if not Reached(TWinControl(L[K])) then L.Delete(K);
+    for K := 0 to Min(3, L.Count - 1) do Bar := Bar + TControl(L[K]).ClassName + ' ';
+    AssertTrue(AWhere + ': the page list first: ' + Bar, TObject(L[0]) is TAuListView);
+    Bar := '';
+    AssertTrue(AWhere + ': something on the page', L.Count > 4);
+    for K := 1 to L.Count - 5 do
+    begin
+      AssertTrue(AWhere + ': the page before the bottom line', OnPage(TControl(L[K])));
+      if K = 1 then Continue;
+      A := PlaceOf(TControl(L[K - 1]));
+      B := PlaceOf(TControl(L[K]));
+      AssertTrue(Format('%s: %s at %d,%d after %s at %d,%d', [AWhere, TControl(L[K]).ClassName, B.Left, B.Top,
+        TControl(L[K - 1]).ClassName, A.Left, A.Top]), (B.Top >= A.Bottom) or ((B.Left >= A.Right) and (B.Bottom > A.Top)));
+    end;
+    Bar := '';
+    for K := L.Count - 4 to L.Count - 1 do Bar := Bar + TAuButton(L[K]).Caption + ' ';
+    AssertEquals(AWhere + ': the end', 'Reset this page Apply Cancel OK ', Bar);
+    Inc(Seen, L.Count);
+  end;
+
+begin
+  Folders := TStringList.Create;
+  Ids := TStringList.Create;
+  L := TFPList.Create;
+  Seen := 0;
+  try
+    for P := 0 to PREFS_PAGE_COUNT - 1 do
+    begin
+      F := CreatePrefsForm(nil, Folders, P);
+      try
+        Ids.CommaText := PrefsTabsOfPage(F, P);
+        N := Max(1, Ids.Count);
+        for I := 0 to N - 1 do
+        begin
+          if I < Ids.Count then PrefsShowTab(F, Ids[I]);
+          if P = PREFS_APPEARANCE then PrefsPickAccent(F, ACCENT_CUSTOM);
+          Enable(F);
+          Walk(Format('Page %d, tab %d', [P, I]));
+        end;
+      finally
+        F.Free;
+      end;
+    end;
+    AssertTrue('Controls seen: ' + IntToStr(Seen), Seen > 160);
+  finally
+    L.Free;
+    Ids.Free;
+    Folders.Free;
+    SetTheme(tmDark, 0);
+  end;
+end;
+
+procedure TTestPrefsOpen.LooksShown;
+begin
+  Inc(FLooks);
+end;
+
+{ every control of the tabs of page APage, changed by one step. ACount: ALooks^
+  after each of them }
+function ChangeEverything(AForm: TAuForm; APage: Integer; AClasses: TStrings; ACount: TStrings = nil;
+  ALooks: PInteger = nil): Integer;
+var
+  Ids: TStringList;
+  I, N: Integer;
+
+  procedure Change(P: TWinControl);
+  var
+    J: Integer;
+    C: TControl;
+    Done: Boolean;
+  begin
+    for J := 0 to P.ControlCount - 1 do
+    begin
+      C := P.Controls[J];
+      if not C.Visible then Continue;
+      Done := True;
+      if C is TAuSwitch then TAuSwitch(C).Checked := not TAuSwitch(C).Checked
+      else if C is TAuCombo then
+      begin
+        if TAuCombo(C).ItemIndex > 0 then TAuCombo(C).ItemIndex := 0 else TAuCombo(C).ItemIndex := 1;
+      end
+      else if C is TAuSegmented then
+      begin
+        if TAuSegmented(C).ItemIndex > 0 then TAuSegmented(C).ItemIndex := 0 else TAuSegmented(C).ItemIndex := 1;
+      end
+      else if C is TAuEdit then
+      begin
+        if TAuEdit(C).Spin then
+        begin
+          TAuEdit(C).Value := TAuEdit(C).Value + 1;
+          TAuEdit(C).OnChange(C);
+        end
+        else Done := False;
+      end
+      else if C is TLayoutPicker then
+      begin
+        TLayoutPicker(C).Layout := (TLayoutPicker(C).Layout + 1) mod 3;
+      end
+      else
+      begin
+        Done := False;
+        if C is TWinControl then Change(TWinControl(C));
+      end;
+      if Done then AClasses.Add(C.ClassName);
+      if Done and (ACount <> nil) then ACount.Add(IntToStr(ALooks^));
+    end;
+  end;
+
+begin
+  Ids := TStringList.Create;
+  try
+    Ids.CommaText := PrefsTabsOfPage(AForm, APage);
+    N := AClasses.Count;
+    for I := 0 to Max(1, Ids.Count) - 1 do
+    begin
+      if I < Ids.Count then
+      begin
+        if Ids[I] = TAB_COLOURS then Continue;     // these have tests of their own
+        PrefsShowTab(AForm, Ids[I]);
+      end;
+      Change(OnThePage(AForm, TAuScrollBox) as TWinControl);
+    end;
+    Result := AClasses.Count - N;
+  finally
+    Ids.Free;
+  end;
+end;
+
+{ All settings of Appearance are in AppSettings.Data as soon as they are
+  chosen, and each choice is handed over once }
+procedure TTestPrefsOpen.EveryLookIsShownAtOnce;
+var
+  Folders, Seen, Counts: TStringList;
+  F: TAuForm;
+  D: TAppSettingsData;
+  N: Integer;
+begin
+  D := AppSettings.Data;
+  Folders := TStringList.Create;
+  Seen := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    PrefsSetOnLooks(F, @LooksShown);
+    FLooks := 0;
+    Counts := TStringList.Create;
+    try
+      N := ChangeEverything(F, PREFS_APPEARANCE, Seen, Counts, @FLooks);
+      AssertEquals('The settings of the two tabs: ' + Seen.CommaText, 11, N);
+      AssertEquals('Each one shown once', '1,2,3,4,5,6,7,8,9,10,11', Counts.CommaText);
+    finally
+      Counts.Free;
+    end;
+    AssertTrue('Main window', D.WindowLayout <> AppSettings.Data.WindowLayout);
+    AssertTrue('Rounded panes', D.FloatingCards <> AppSettings.Data.FloatingCards);
+    AssertTrue('Library as a rail', D.LibraryRail <> AppSettings.Data.LibraryRail);
+    AssertTrue('Meter', (D.ShowPeakmeter <> AppSettings.Data.ShowPeakmeter) or (D.MeterSpectrum <> AppSettings.Data.MeterSpectrum));
+    AssertTrue('Waveform', D.WaveformSeekBar <> AppSettings.Data.WaveformSeekBar);
+    AssertTrue('Font', D.UIFont <> AppSettings.Data.UIFont);
+    AssertTrue('Text size', D.UIFontSize <> AppSettings.Data.UIFontSize);
+    AssertTrue('Compact rows', D.CompactRows <> AppSettings.Data.CompactRows);
+    AssertTrue('Library text size', D.LibraryFontSize <> AppSettings.Data.LibraryFontSize);
+    AssertTrue('Playlist text size', D.PlayListFontSize <> AppSettings.Data.PlayListFontSize);
+    AssertTrue('Album tile size', D.LibraryTileSize <> AppSettings.Data.LibraryTileSize);
+  finally
+    F.Free;
+    Seen.Free;
+    Folders.Free;
+    SetUIFont(FKept.UIFont);
+  end;
+end;
+
+procedure TTestPrefsOpen.AResetOfTheLooksIsShownOnce;
+var
+  Folders, Seen: TStringList;
+  F: TAuForm;
+  Def, Want: TAppSettingsData;
+begin
+  Def := AppSettings.DefaultData;
+  Folders := TStringList.Create;
+  Seen := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  PrefsAskReset := @AnswerReset;
+  try
+    PrefsSetOnLooks(F, @LooksShown);
+    ChangeEverything(F, PREFS_APPEARANCE, Seen);
+    FLooks := 0;
+    PrefsClickReset(F);
+    AssertEquals('Shown once', 1, FLooks);
+    AssertTrue('The question says so: ' + ResetAsked, Pos('shown at once', ResetAsked) > 0);
+    AssertEquals('and not that it waits', 0, Pos('until OK', ResetAsked));
+    Want := AppSettings.Data;
+    CopyAppearance(Def, Want);
+    AssertEquals('Text size', Want.UIFontSize, AppSettings.Data.UIFontSize);
+    AssertEquals('Layout', Want.WindowLayout, AppSettings.Data.WindowLayout);
+    AssertEquals('Rounded panes', Want.FloatingCards, AppSettings.Data.FloatingCards);
+    AssertEquals('Playlist text size', Want.PlayListFontSize, AppSettings.Data.PlayListFontSize);
+  finally
+    PrefsAskReset := nil;
+    F.Free;
+    Seen.Free;
+    Folders.Free;
+    SetUIFont(FKept.UIFont);
+  end;
+end;
+
+{ what is changed on another page is not in the settings before Apply, and
+  neither is it when a look is chosen after it }
+procedure TTestPrefsOpen.TheOtherPagesWaitForApply;
+var
+  Folders, Seen: TStringList;
+  F: TAuForm;
+  D: TAppSettingsData;
+  P: Integer;
+begin
+  Folders := TStringList.Create;
+  Seen := TStringList.Create;
+  D := AppSettings.Data;
+  try
+    for P in [PREFS_LIBRARY, PREFS_PLAYLISTS, PREFS_OUTPUT, PREFS_DSD, PREFS_RESAMPLER, PREFS_VOLUME, PREFS_SYSTEM] do
+    begin
+      F := CreatePrefsForm(nil, Folders, P);
+      try
+        PrefsSetOnLooks(F, @LooksShown);
+        FLooks := 0;
+        AssertTrue('Settings changed', ChangeEverything(F, P, Seen) > 1);
+        AssertEquals(Format('Page %d shows nothing at once', [P]), 0, FLooks);
+        PrefsLookChosen(F);
+        AssertEquals(1, FLooks);
+        AssertEquals('Watching', D.WatchFolders, AppSettings.Data.WatchFolders);
+        AssertEquals('Grouping', D.DefaultGroupingMode, AppSettings.Data.DefaultGroupingMode);
+        AssertEquals('Output interface', D.OutputApi, AppSettings.Data.OutputApi);
+        AssertEquals('PCM buffer', D.Audio.PCMBufferMs, AppSettings.Data.Audio.PCMBufferMs);
+        AssertEquals('DSD natively', D.Audio.UseDoP, AppSettings.Data.Audio.UseDoP);
+        AssertEquals('Resampling', D.Audio.ResamplePCM, AppSettings.Data.Audio.ResamplePCM);
+        AssertEquals('Volume lock', D.Audio.VolumeLocked, AppSettings.Data.Audio.VolumeLocked);
+        AssertEquals('Animations', D.Animations, AppSettings.Data.Animations);
+      finally
+        F.Free;
+      end;
+    end;
+    AssertTrue(Pos('until OK or Apply', PageResetWhen(PREFS_OUTPUT)) > 0);
+  finally
+    Seen.Free;
+    Folders.Free;
+  end;
+end;
+
+{ "1" on the way to "14" is out of range: it would show the smallest text for
+  a moment }
+procedure TTestPrefsOpen.ANumberBeingTypedIsNoLook;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  E: TAuEdit;
+begin
+  AppSettings.Data.LibraryFontSize := 12;
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    PrefsSetOnLooks(F, @LooksShown);
+    PrefsShowTab(F, TAB_SIZES);
+    E := OnThePage(F, TAuEdit) as TAuEdit;
+    FLooks := 0;
+    E.Text := '1';
+    E.OnChange(E);
+    AssertEquals('1', 0, FLooks);
+    E.Text := '';
+    E.OnChange(E);
+    AssertEquals('nothing', 0, FLooks);
+    AssertEquals(12, AppSettings.Data.LibraryFontSize);
+    E.Text := '14';
+    E.OnChange(E);
+    AssertEquals('14', 1, FLooks);
+    AssertEquals(14, AppSettings.Data.LibraryFontSize);
+  finally
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+{ A preview is saved from Apply on, and what comes after it is a preview again }
+procedure TTestPrefsOpen.ApplyKeepsTheLooksThatWereShown;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  E: TAuEdit;
+begin
+  AppSettings.Data.LibraryFontSize := 12;
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+  try
+    AppSettings.HoldAppearance;
+    PrefsSetOnLooks(F, @LooksShown);
+    PrefsShowTab(F, TAB_SIZES);
+    E := OnThePage(F, TAuEdit) as TAuEdit;
+    E.Value := 14;
+    E.OnChange(E);
+    PrefsClickApply(F, nil, nil);
+    E.Value := 16;
+    E.OnChange(E);
+    AssertEquals('Shown', 16, AppSettings.Data.LibraryFontSize);
+    FLooks := 0;
+    PrefsLooksBack(F);
+    AssertEquals('Cancel: as applied', 14, AppSettings.Data.LibraryFontSize);
+    AssertEquals('and shown', 1, FLooks);
+  finally
+    AppSettings.EndAppearance(True);
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+{ the roles and borders of the window's parts }
+function PartsOf(P: TWinControl; ADepth: Integer): string;
+var
+  I: Integer;
+  C: TControl;
+begin
+  Result := '';
+  for I := 0 to P.ControlCount - 1 do
+  begin
+    C := P.Controls[I];
+    if C is TAuControl then Result := Result + Format('%d %s %d %d'#10, [ADepth, C.ClassName, Ord(TAuControl(C).BackRole),
+      C.BorderSpacing.Around]);
+    if C is TAuPanel then Result := Result + BoolToStr(TAuPanel(C).Card, 'card', 'plain') + #10;
+    if (C is TWinControl) and (ADepth < 3) then Result := Result + PartsOf(TWinControl(C), ADepth + 1);
+  end;
+end;
+
+{ Rounded panes switched while the window is open: it then is as one that is
+  opened with them, and back }
+procedure TTestPrefsOpen.TheWindowTakesOverRoundedPanes;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  Was: Boolean;
+  Plain, Cards, Now_: string;
+
+  function Opened(ACards: Boolean): string;
+  var
+    G: TAuForm;
+  begin
+    CardsOn := ACards;
+    G := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+    Result := PartsOf(G, 0);
+    G.Free;
+  end;
+
+begin
+  Was := CardsOn;
+  Folders := TStringList.Create;
+  F := nil;
+  try
+    Plain := Opened(False);
+    Cards := Opened(True);
+    AssertTrue('They differ', Plain <> Cards);
+    F := CreatePrefsForm(nil, Folders, PREFS_APPEARANCE);
+    PrefsSetOnLooks(F, @LooksShown);
+    CardsOn := False;                  // the main window has taken it over
+    PrefsLookChosen(F);
+    Now_ := PartsOf(F, 0);
+    AssertEquals('Switched off', Plain, Now_);
+    CardsOn := True;
+    PrefsLookChosen(F);
+    AssertEquals('and on', Cards, PartsOf(F, 0));
+  finally
+    CardsOn := Was;
+    F.Free;
+    Folders.Free;
+  end;
+end;
+
+procedure TTestPrefsOpen.ADeviceSwitchedOnLaterIsInTheListThatOpens;
+var
+  Folders: TStringList;
+  F: TAuForm;
+  C: TAuCombo;
+begin
+  AppSettings.Data.OutputApi := 0;
+  AppSettings.Data.WasapiDeviceID := '{a device that is not there}';
+  Folders := TStringList.Create;
+  F := CreatePrefsForm(nil, Folders, PREFS_OUTPUT);
+  try
+    C := OnThePage(F, TAuCombo) as TAuCombo;
+    AssertTrue('Not in the list yet', C.Items.IndexOf('USB Audio DAC') < 0);
+    C.OnDropDown(C);
+    PrefsStoreValues(F);
+    AssertEquals('Looking at the list changes nothing', '{a device that is not there}', AppSettings.Data.WasapiDeviceID);
+    { from here on the PC has this device }
+    PrefsDemoDevices := True;
+    C.OnDropDown(C);
+    AssertTrue('The list that opens has it', C.Items.IndexOf('USB Audio DAC') >= 0);
+    C.SelectText('USB Audio DAC');
+    PrefsStoreValues(F);
+    AssertEquals('It can be chosen', 'demo', AppSettings.Data.WasapiDeviceID);
+  finally
+    PrefsDemoDevices := False;
     F.Free;
     Folders.Free;
   end;
@@ -2301,6 +3061,48 @@ begin
   AssertEquals('N:\Classical' + sLineBreak + 'O:\New', TakeOutAsked);
   AssertEquals('Answered with yes: applied', 'M:\Music', StoredFolders);
   AssertEquals(2, FScans);
+end;
+
+procedure TTestPrefsFolders.ApplyFolders(AFolders: TStrings);
+begin
+  TakeFolders(AFolders, False);
+end;
+
+procedure TTestPrefsFolders.OkAndApplyAskBeforeAFolderLeavesTheLibrary;
+var
+  SL: TStringList;
+  F: TAuForm;
+begin
+  SL := TStringList.Create;
+  F := nil;
+  try
+    SL.Add('M:\Music');
+    F := CreatePrefsForm(nil, SL, 0);
+    TakeOutAnswer := False;
+    AssertFalse('No: the window stays open', PrefsMayClose(F, FLib));
+    AssertEquals('Asked about the folder that would leave', 'N:\Classical', TakeOutAsked);
+    PrefsClickApply(F, FLib, @ApplyFolders);
+    AssertEquals('No: nothing is applied', 'M:\Music|N:\Classical', StoredFolders);
+    TakeOutAsked := '';
+    F.ModalResult := mrCancel;
+    AssertTrue('Cancel closes the window', F.CloseQuery);
+    AssertEquals('and asks nothing', '', TakeOutAsked);
+    TakeOutAnswer := True;
+    AssertTrue('Yes: OK closes the window', PrefsMayClose(F, FLib));
+    PrefsClickApply(F, FLib, @ApplyFolders);
+    AssertEquals('M:\Music', StoredFolders);
+    TakeOutAsked := '';
+    AssertTrue(PrefsMayClose(F, FLib));
+    AssertEquals('Applied: not asked again by OK', '', TakeOutAsked);
+    FreeAndNil(F);
+    SL.Add('O:\New');
+    F := CreatePrefsForm(nil, SL, 0);
+    AssertTrue(PrefsMayClose(F, FLib));
+    AssertEquals('A list that only adds is not asked about', '', TakeOutAsked);
+  finally
+    F.Free;
+    SL.Free;
+  end;
 end;
 
 { ---- window positions ---- }

@@ -205,7 +205,7 @@ end;
 procedure TMainForm.ShowPlaylist(const AName: string; AForce: Boolean);
 var
   P: PStoredPlaylist;
-  E, OldSel: Integer;
+  E, OldSel, PlayingCopy: Integer;
   Sel: TIntArray;
   Keep: TPlSelection;
   Again: Boolean;
@@ -224,6 +224,11 @@ begin
     if Length(Sel) > 0 then OldSel := Sel[0];
     Keep := FPl.TakeSelection;
   end;
+  { a file that is in the playlist twice: which of the two plays (-1 = not in
+    the list on screen, the queue is asked) }
+  PlayingCopy := -1;
+  if Again and SameText(FShownPl, FPlayingPl) and (FPl.PlayingEntry >= 0) then
+    PlayingCopy := FPl.CopyOfEntry(FPl.PlayingEntry);
   { the playlist that is left: every selected row and where it is scrolled
     to, for when it is shown again in this run }
   if (FShownPl <> '') and not FPl.IsDemo then RememberPlSelection(FShownPl, FPl.TakeSelection);
@@ -245,19 +250,55 @@ begin
     FLoadingPl := False;
   end;
   FPlSaveDue := 0;
-  { the playing track, when this is the playlist that plays }
-  if SameText(FShownPl, FPlayingPl) and (FPlayingPath <> '') then
+  { a track of this playlist is being opened: the queue gets its new number, so
+    that it is found and marked in the list when it plays. The one before it,
+    if there is one, is still shown as playing. }
+  if SameText(FShownPl, FPlayingPl) and (FPlayback <> nil) and FPlayback.IsOpening then
   begin
-    E := FPl.IndexOfFile(FPlayingPath);
+    if FPlayback.PlaceItem <> nil then
+    begin
+      E := FPl.IndexOfCopy(FPlayback.PlaceItem^.FilePath, FPlayback.CurrentCopy, True);
+      if E >= 0 then FPlayback.RenumberCurrent(FPl.Entry(E).FilePath, FPl.Entry(E).Id);
+    end;
+    E := -1;
+    if FPlayingPath <> '' then E := FPl.IndexOfCopy(FPlayingPath, Max(0, PlayingCopy));
     FPl.PlayingEntry := E;
     if E >= 0 then FPlayingId := FPl.Entry(E).Id;
+    SyncQueueWithList(True);
+  end
+  { the playing track, when this is the playlist that plays }
+  else if SameText(FShownPl, FPlayingPl) and (FPlayingPath <> '') then
+  begin
+    if PlayingCopy >= 0 then E := FPl.IndexOfCopy(FPlayingPath, PlayingCopy)
+    else if FPlayback <> nil then E := FPl.IndexOfCopy(FPlayingPath, FPlayback.CurrentCopy, True)
+    else E := FPl.IndexOfFile(FPlayingPath);
+    FPl.PlayingEntry := E;
+    if E >= 0 then
+    begin
+      { the queue knows the playing track by the number of its new entry }
+      FPlayingId := FPl.Entry(E).Id;
+      if FPlayback <> nil then FPlayback.RenumberCurrent(FPlayingPath, FPlayingId);
+    end;
     { a tag edit can take the playing track out of an
       auto-playlist (its genre does not fit any more): it plays on, then the
       list goes on from where it was }
     SyncQueueWithList(True);
   end
   else
+  begin
     FPl.PlayingEntry := -1;
+    { stopped: the queue gets the numbers of the new entries too, so that the
+      track Next starts is marked in the list }
+    if SameText(FShownPl, FPlayingPl) and (FPlayback <> nil) and (FPlayback.State = psStopped) then
+    begin
+      if FPlayback.PlaceItem <> nil then
+      begin
+        E := FPl.IndexOfCopy(FPlayback.PlaceItem^.FilePath, FPlayback.CurrentCopy, True);
+        if E >= 0 then FPlayback.RenumberCurrent(FPl.Entry(E).FilePath, FPl.Entry(E).Id);
+      end;
+      SyncQueueWithList;
+    end;
+  end;
   { the same playlist again, or one that was shown before in this run: every
     row that was selected, the list where it was. Else (a playlist not seen
     yet, or none of the rows left) the one track and the top track that are
@@ -788,12 +829,16 @@ var
   P: PStoredPlaylist;
   E: TPlaylistEntries;
   I, N: Integer;
+  CanNext: Boolean;
 begin
   if (AName = '') or (ATracks.Count = 0) then Exit;
   P := FPlaylists.Find(AName);
   if (P = nil) or (P^.Kind = pkAuto) then Exit;
   if SameText(AName, FShownPl) then
     FPl.AddTracks(ATracks)
+  else if SameText(AName, FPlayingPl) and RemoteCanAdd(CanNext) then
+    { it plays while another one is on screen: the play queue gets them too }
+    RemoteAddTracks(ATracks, False)
   else
   begin
     E := Copy(P^.Entries);
@@ -802,7 +847,7 @@ begin
     for I := 0 to ATracks.Count - 1 do E[N + I] := uPlaylistRows.EntryFromTrack(ATracks[I]^);
     FPlaylists.SetEntries(P, E);
   end;
-  FToast.ShowToast(SafeFormat('%d tracks added', [ATracks.Count]), AName, icPlaylist, 1800);
+  FToast.ShowToast(TracksAddedText(ATracks.Count), AName, icPlaylist, 1800);
 end;
 
 { the selected playlist tracks as library-style records }
@@ -907,6 +952,7 @@ begin
   It := FCtxMenu.Add('Play', @MnPlaySelected, icPlay, 'Enter');
   It.Enabled := HasSel;
   Sub := FCtxMenu.AddSub('Add to playlist', icPlaylist);
+  FCtxMenu.Item(FCtxMenu.Count - 1).Enabled := HasSel;
   AddToPlaylistMenu(Sub, @MnPlAddTo);
   FCtxMenu.AddSeparator;
   { the movements of the work the clicked track belongs to (work headings) }
@@ -914,6 +960,7 @@ begin
   It := FCtxMenu.Add('Select work', @MnPlSelectWork, icNote);
   It.Enabled := FPl.WorkOfEntry(FCtxPlEntry, I, WorkLast);
   Sub := FCtxMenu.AddSub('Rating', icStar);
+  FCtxMenu.Item(FCtxMenu.Count - 1).Enabled := HasSel;
   for I := 5 downto 1 do
   begin
     It := Sub.Add(StringOfChar('*', I), @MnPlRate, icStarFill);
@@ -1139,8 +1186,8 @@ begin
     FPl.RemoveEntriesById(Dead);
     N := Before - FPl.EntryCount;
     if N = 0 then Exit;
-    if Kept > 0 then FToast.ShowToast(SafeFormat('%d dead items removed', [N]), KeptText, icTrash, 4500)
-    else FToast.ShowToast(SafeFormat('%d dead items removed', [N]), FShownPl, icTrash, 2200);
+    if Kept > 0 then FToast.ShowToast(DeadItemsRemovedText(N), KeptText, icTrash, 4500)
+    else FToast.ShowToast(DeadItemsRemovedText(N), FShownPl, icTrash, 2200);
   finally
     Offline.Free;
     Paths.Free;
@@ -1169,7 +1216,7 @@ begin
     FPl.List.SetDropMarker(-1, False);
     Exit;
   end;
-  FPl.InsertIndexAt(Y, MarkRow, MarkAbove);
+  FPl.InsertIndexAt(Y, MarkRow, MarkAbove, Source = FPl.List);
   FPl.List.SetDropMarker(MarkRow, MarkAbove);
 end;
 
@@ -1181,7 +1228,7 @@ var
 begin
   FPl.List.SetDropMarker(-1, False);
   if FPl.ReadOnly then Exit;
-  At := FPl.InsertIndexAt(Y, MarkRow, MarkAbove);
+  At := FPl.InsertIndexAt(Y, MarkRow, MarkAbove, Source = FPl.List);
   { a large selection moved, or a whole part of the library
     dropped: busy until the list is built again }
   BeginBusy;

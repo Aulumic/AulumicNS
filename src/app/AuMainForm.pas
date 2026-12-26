@@ -45,7 +45,7 @@ uses
   AuGfx, AuAnim, AuTheme, AuIcons, AuControls, AuMenus, AuForms, AuExtra, AuTree, AuGroupList,
   AuAppIcon, AuTitleBar, AuSingle, AuSettings, AuBanner, AuLayoutPicker, AuTransport, AuLibraryPane, AuLibraryRail, AuLibraryTiles, AuLibraryCheck, AuTileGrid, AuPlaylistPane,
   AuToneForm, AuVolumePopup, AuNowView, AuRemoteLink, AuRemoteLists, AuLog, AuDialogs, AuPrefs, AuPlaylistManager, AuPlaylistEditor, uPlaylistFormat,
-  ALAudioTypes, ALMetadata, uAppConsts, uAppStrings, uSettingsManager, uPlaybackManager,
+  ALAudioTypes, ALMetadata, uAppConsts, uAppStrings, uSettingsManager, uPlaybackManager, uMediaControls,
   uAudioUtils, uMetaUtils, uOSUtils, uLibraryTypes, uLibraryManager, uUserStatsManager,
   uLibraryWatcher, uEngineStateManager, uPlaylistStore, uPlaylistFile, uPlaylistRows,
   uPlaylistImport, uAutoPlaylist, uMetadataCustodian, AuTagLoader, AuPropertiesForm, AuReplayGainForm, AuFileCheckForm, AuFileCheck, AuSpectrogramForm, AuSpectrogram, AuVirtualFolderForm,
@@ -142,6 +142,8 @@ type
     {$ENDIF}
     { playback }
     FPlayback: TPlaybackManager;
+    FMedia: TMediaControls;           // the media keys and the media controls of Windows
+    FMediaSwitched: QWord;            // when one of its buttons last played or paused
     FUiTimer: TTimer;
     FPlayingPath: string;
     FPlayingId: Integer;
@@ -159,6 +161,8 @@ type
     FStallShown: Boolean;
     FLastStatusTick: QWord;
     FDropTick: QWord;            // when the last interruption of the sound was seen
+    FSkipCount: Integer;         // tracks passed over in a row, because they cannot be played
+    FSkipTick: QWord;            // since when that is said in the status line
     FDropsSeen: Integer;         // the stream's interruptions at the last look
     FPlStatusDirty: Boolean;     // the status line's playlist text is due
     FPlStatusCount, FPlStatusSel: Integer;   // what that text was made for
@@ -323,6 +327,14 @@ type
     { --test-close=<report>: closed in the middle of the work of its threads,
       see AuMainForm_closetest.inc }
     FCloseTest, FCloseStarted: Boolean;
+    { --test-media=<report>: the media keys, see AuMainForm_mediatest.inc }
+    FMediaFile, FMediaName: string;
+    FMediaLog: TStringList;
+    FMediaTimer: TAuTimer;
+    FMediaT0: QWord;
+    FMediaStep, FMediaFails, FMediaIndex, FMediaBase: Integer;
+    FMediaState: TPlaybackState;
+    FMediaOther: HWND;
     FCloseWhat, FClosePaths: string;
     FCloseAfter: Integer;
     FCloseT0: QWord;
@@ -344,6 +356,9 @@ type
     procedure WindowLeakTest(const AReport: string);
     procedure BeginCloseTest;
     procedure CloseTestTick(Sender: TObject);
+    procedure BeginMediaTest;
+    procedure MediaTestTick(Sender: TObject);
+    procedure MediaDialogAsync(Data: PtrInt);
     function MakeSilentOutput: TAudioOutput;
     procedure ViewTestTick(Sender: TObject);
     { --test-places=<report>: where the windows open, two starts }
@@ -436,6 +451,8 @@ type
     procedure AppException(Sender: TObject; E: Exception);
     procedure ShowPrefsPage(APage: Integer);
     procedure ApplyPrefs(ANewFolders: TStrings);
+    procedure PreviewLooks;
+    procedure ApplyLooks(const Old, New: TAppSettingsData);
     { theme }
     procedure SetThemeMode(M: TAuThemeMode);
     procedure SetAccent(A: Integer);
@@ -474,6 +491,9 @@ type
     { the full screen view and the mini player }
     function NowInfo: TNowInfo;
     procedure UpdateNowViews;
+    procedure UpdateMediaControls;
+    procedure MediaButton(AButton: TMediaButton);
+    function MediaKeysTaken: Boolean;
     procedure PushNowPosition;
     procedure EnterFullScreen;
     procedure LeaveFullScreen;
@@ -588,6 +608,9 @@ type
     procedure MnStopAfter(Sender: TObject);
     procedure ManagerStopAfterChange(Sender: TObject);
     procedure ManagerStoppedAfter(ANextTrackId: Integer);
+    procedure ManagerTrackSkipped(const AFilePath: string; ACount: Integer);
+    procedure EndSeekDrags;
+    function SeekIsStale: Boolean;
     function UpdateOwnVersion: string;
     procedure CheckUpdateAtStart;
     procedure ShowUpdateAtStart(Data: PtrInt);
@@ -949,6 +972,7 @@ end;
 {$I AuMainForm_remote.inc}
 {$I AuMainForm_leaktest.inc}
 {$I AuMainForm_closetest.inc}
+{$I AuMainForm_mediatest.inc}
 
 { ---- creation ---- }
 
@@ -1131,6 +1155,7 @@ begin
   InitPlayback;
   {$IFDEF DEBUG}
   if Application.HasOption('test-close') then BeginCloseTest;
+  if Application.HasOption('test-media') then BeginMediaTest;
   {$ENDIF}
   StartMark('audio and the rest');
 end;
@@ -1406,6 +1431,7 @@ begin
     if FFull <> nil then FFull.Seek.Wave := nil;
     if FMini <> nil then FMini.Seek.Wave := nil;
     WaveformFileBusy := nil;
+    FreeAndNil(FMedia);
     FreeAndNil(FWaveSvc);
     FreeAndNil(FDemoWave);
     SpectrumTapOn := False;
@@ -2481,16 +2507,6 @@ begin
     Message.Result := 0;
     Exit;
   end;
-  if Message.Msg = WM_APPCOMMAND then
-  begin
-    { media keys while the window is active }
-    case (Message.LParam shr 16) and $0FFF of
-      14: begin PlayPause; Message.Result := 1; Exit; end;   // APPCOMMAND_MEDIA_PLAY_PAUSE
-      13: begin StopPlayback; Message.Result := 1; Exit; end; // APPCOMMAND_MEDIA_STOP
-      11: begin NextTrack; Message.Result := 1; Exit; end;    // APPCOMMAND_MEDIA_NEXTTRACK
-      12: begin PrevTrack; Message.Result := 1; Exit; end;    // APPCOMMAND_MEDIA_PREVIOUSTRACK
-    end;
-  end;
   if (Message.Msg = WM_SYSCOMMAND) and ((Message.WParam and $FFF0) = SC_KEYMENU) and
      (Message.LParam = 0) then
   begin
@@ -3124,7 +3140,7 @@ begin
     if FLibrary <> nil then FLibrary.GetScanFolders(NewFolders);
     { with OK the dialog's settings are in AppSettings.Data; Apply has put
       them there, and to work, while the dialog was open }
-    if not ShowPreferences(Self, NewFolders, FLibrary, @PrefsScan, @ApplyPrefs, APage) then Exit;
+    if not ShowPreferences(Self, NewFolders, FLibrary, @PrefsScan, @ApplyPrefs, @PreviewLooks, APage) then Exit;
     ApplyPrefs(NewFolders);
   finally
     NewFolders.Free;
@@ -3161,32 +3177,10 @@ begin
       GpuPaintAllowed := New.GpuPaint;
       RefreshAllForms;
     end;
-    SetUIFont(New.UIFont);
-    { the text size of all windows }
-    if Old.UIFontSize <> New.UIFontSize then
-    begin
-      FontScale := New.UIFontSize / 100;
-      RelayoutAllForms;
-    end;
-    { the panes }
-    FLib.Tree.TextSize := PaneTextPx(New.LibraryFontSize);
-    FLib.TextSizeChanged;
-    FLib.Tiles.Grid.TileSize := New.LibraryTileSize;
-    FPl.List.TextSize := PaneTextPx(New.PlaylistFontSize);
+    ApplyLooks(Old, New);
     FLib.Tree.Accordion := New.AccordionEnabled;
     FPl.List.StickyHeaders := New.StickyHeaders;
     FPl.List.Invalidate;
-    if Old.LibraryRail <> New.LibraryRail then ApplyRail;
-    if Old.WindowLayout <> New.WindowLayout then ApplyLayout;
-    if (Old.FloatingCards <> New.FloatingCards) or (Old.WindowLayout <> New.WindowLayout) then ApplyCards;
-    { the row height of both panes }
-    if Old.CompactRows <> New.CompactRows then
-    begin
-      if New.CompactRows then RowDensity := ROW_DENSITY_COMPACT else RowDensity := 1.0;
-      FLib.Tree.DpiChanged;
-      FPl.List.DpiChanged;
-    end;
-    ApplyMeterKind;
     { the engine }
     UpdateManagerConfig;
     if DeviceChanged then UpdateDeviceButton;
@@ -3239,6 +3233,49 @@ begin
   { the next Apply or OK compares with this }
   FPrefsOld := AppSettings.Data;
   FPrefsOldDevName := NewDevName;
+end;
+
+{ How the program looks (AppSettings.Data has New), compared with how it
+  looked. The theme and its colours are at work already: Preferences sets them
+  itself as they are picked. }
+procedure TMainForm.ApplyLooks(const Old, New: TAppSettingsData);
+begin
+  SetUIFont(New.UIFont);
+  { the text size of all windows }
+  if Old.UIFontSize <> New.UIFontSize then
+  begin
+    FontScale := New.UIFontSize / 100;
+    RelayoutAllForms;
+  end;
+  { the panes }
+  FLib.Tree.TextSize := PaneTextPx(New.LibraryFontSize);
+  if (Old.LibraryFontSize <> New.LibraryFontSize) or (Old.UIFontSize <> New.UIFontSize) then FLib.TextSizeChanged;
+  FLib.Tiles.Grid.TileSize := New.LibraryTileSize;
+  FPl.List.TextSize := PaneTextPx(New.PlaylistFontSize);
+  if Old.LibraryRail <> New.LibraryRail then ApplyRail;
+  if Old.WindowLayout <> New.WindowLayout then ApplyLayout;
+  if (Old.FloatingCards <> New.FloatingCards) or (Old.WindowLayout <> New.WindowLayout) then ApplyCards;
+  { the row height of both panes }
+  if Old.CompactRows <> New.CompactRows then
+  begin
+    if New.CompactRows then RowDensity := ROW_DENSITY_COMPACT else RowDensity := 1.0;
+    FLib.Tree.DpiChanged;
+    FPl.List.DpiChanged;
+  end;
+  ApplyMeterKind;
+  if Old.WaveformSeekBar <> New.WaveformSeekBar then UpdateWaveform;
+end;
+
+{ the page Appearance of Preferences: a look was chosen, or Cancel put the
+  looks back. The next Apply or OK then finds them at work already. }
+procedure TMainForm.PreviewLooks;
+var
+  New: TAppSettingsData;
+begin
+  if FShuttingDown then Exit;
+  New := AppSettings.Data;
+  ApplyLooks(FPrefsOld, New);
+  CopyAppearance(New, FPrefsOld);
 end;
 
 { the help (the Markdown window with the screenshots built in) }
@@ -3991,7 +4028,7 @@ begin
          SetTheme(tmDark, ShotAccent);
          AName := '20-dialog-message';
          Result := CreateMessageForm('Do you want to delete the playlist "Evening"?' + LineEnding +
-           'The music files are not deleted.', amQuestion, abYesNo, 'Delete playlist');
+           MSG_MUSIC_FILES_STAY, amQuestion, abYesNo, 'Delete playlist');
        end;
     1: begin
          SetTheme(tmLight, ShotAccent);
@@ -4587,9 +4624,12 @@ begin
     else
       Exit;
     end
-  else if Shift = [] then
+  else if (Shift = []) and not ((Key in [VK_MEDIA_NEXT_TRACK..VK_MEDIA_PLAY_PAUSE]) and MediaKeysTaken) then
     case Key of
-      VK_SPACE: if InEdit then Exit else PlayPause;
+      { within a name being typed in a list the space belongs to the name }
+      VK_SPACE:
+        if InEdit or ((ActiveControl is TAuControl) and TAuControl(ActiveControl).TypingText) then Exit
+        else PlayPause;
       VK_F1: MnHelp(nil);
       VK_F5: MnRefresh(nil);
       VK_F11: MnFullScreen(nil);

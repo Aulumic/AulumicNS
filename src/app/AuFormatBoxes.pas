@@ -119,10 +119,7 @@ begin
   L := F.AddLabel(F, 'Up to four fields, in the order of the line. With every box on (nothing), ' +
     'the playlist follows Preferences.', DLG_X, Y, RW, True);
   L.FontSize := 12;
-  L.WordWrap := True;
-  L.VAlign := 0;
-  L.Height := S(36);
-  Inc(Y, 36 + 14);
+  Inc(Y, F.FitHeight(L, 36) + 14);
   F.ClientHeight := S(Y + 34 + 22) + F.TitleBar.Height;
   B := F.AddButton(F, 'Cancel', DLG_W - DLG_X - 2 * 110 - 10, Y, 110);
   B.ModalResult := mrCancel;

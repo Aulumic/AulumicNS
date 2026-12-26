@@ -170,7 +170,7 @@ begin
       Scope := 'The selected albums'
     else
     begin
-      Scope := StringReplace(FLib.Tree.NodePath(Nodes[0]), #1, ' > ', [rfReplaceAll]);
+      Scope := StringReplace(PathCaptions(FLib.Tree.NodePath(Nodes[0])), #1, ' > ', [rfReplaceAll]);
       if Length(Nodes) > 1 then Scope := Scope + SafeFormat(' and %d more', [Length(Nodes) - 1]);
     end;
   end;

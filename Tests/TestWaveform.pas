@@ -55,13 +55,15 @@ type
   TTestWaveSeek = class(TTestCase)
   published
     procedure TheSeekBarDrawsTheShape;
+    procedure KeysAndWheelMoveBySeconds;
+    procedure ADragEndsWithoutAChange;
     procedure TheRemainingTimeAndThePositionMakeTheLength;
   end;
 
 implementation
 
 uses
-  TestHelpers, AuAudioTypes, ALCueSheet, AuGfx, AuTheme, AuControls, AuTransport, ALReaders, uAudioUtils;
+  LCLType, Controls, TestHelpers, AuAudioTypes, ALCueSheet, AuGfx, AuTheme, AuControls, AuTransport, ALReaders, uAudioUtils;
 
 var
   BusyName: string = '';     // the file the made-up tag writer wants
@@ -720,6 +722,110 @@ begin
   Result := 0;
   for Y := 0 to B.Height - 1 do
     if B.Row(Y)[X] = C then Inc(Result);
+end;
+
+type
+  { its mouse and keys from here }
+  TSeekAccess = class(TWaveSeek)
+  end;
+
+  TSeekEar = class
+    Moves, Ends: Integer;
+    procedure Moved(Sender: TObject);
+    procedure Ended(Sender: TObject);
+  end;
+
+procedure TSeekEar.Moved(Sender: TObject);
+begin
+  Inc(Moves);
+end;
+
+procedure TSeekEar.Ended(Sender: TObject);
+begin
+  Inc(Ends);
+end;
+
+procedure TTestWaveSeek.KeysAndWheelMoveBySeconds;
+var
+  Seek: TSeekAccess;
+  Ear: TSeekEar;
+
+  procedure Press(AKey: Word; AShift: TShiftState; ASeconds: Double; const AWhat: string);
+  var
+    K: Word;
+  begin
+    Seek.Position := 0.5;
+    K := AKey;
+    Seek.KeyDown(K, AShift);
+    AssertEquals(AWhat, 100 + ASeconds, Seek.Position * 200, 0.001);
+  end;
+
+begin
+  Seek := TSeekAccess.Create(nil);
+  Ear := TSeekEar.Create;
+  try
+    Seek.SetRange(0, 1);
+    Seek.OnChangeEnd := @Ear.Ended;
+    Press(VK_RIGHT, [], 0, 'no length known: Right moves nothing');
+    Seek.Seconds := 200;
+    Press(VK_RIGHT, [], 5, 'Right');
+    Press(VK_LEFT, [], -5, 'Left');
+    Press(VK_DOWN, [], -5, 'Down');
+    Press(VK_RIGHT, [ssShift], 30, 'Shift+Right');
+    Press(VK_PRIOR, [], 30, 'Page up');
+    Press(VK_NEXT, [], -30, 'Page down');
+    Ear.Ends := 0;
+    Seek.Position := 0.5;
+    AssertTrue('the wheel is taken', Seek.DoMouseWheel([], 120, Point(0, 0)));
+    AssertEquals('the wheel up', 105, Seek.Position * 200, 0.001);
+    Seek.DoMouseWheel([], -120, Point(0, 0));
+    AssertEquals('and down', 100, Seek.Position * 200, 0.001);
+    AssertEquals('each step is a seek', 2, Ear.Ends);
+    Seek.Position := 0.5;
+    Seek.DoMouseWheel([], 30, Point(0, 0));
+    AssertEquals('a quarter of a step of a fine wheel or a touchpad', 101.25, Seek.Position * 200, 0.001);
+    Seek.Seconds := 3;
+    Press(VK_LEFT, [], -100, 'a track shorter than the step: its start');
+  finally
+    Seek.Free;
+    Ear.Free;
+  end;
+end;
+
+{ the track changes under a hand that holds the bar: letting go changes nothing }
+procedure TTestWaveSeek.ADragEndsWithoutAChange;
+var
+  Seek: TSeekAccess;
+  Ear: TSeekEar;
+begin
+  Seek := TSeekAccess.Create(nil);
+  Ear := TSeekEar.Create;
+  try
+    Seek.SetBounds(0, 0, 622, 26);
+    Seek.SetRange(0, 1);
+    Seek.FocusOnClick := False;
+    Seek.OnChange := @Ear.Moved;
+    Seek.OnChangeEnd := @Ear.Ended;
+    Seek.MouseDown(mbLeft, [ssLeft], 311, 13);
+    Seek.MouseMove([ssLeft], 400, 13);
+    AssertTrue(Seek.Dragging);
+    AssertEquals(2, Ear.Moves);
+    Seek.CancelDrag;
+    AssertFalse(Seek.Dragging);
+    Seek.Position := 0.1;
+    AssertEquals('the position follows again', 0.1, Seek.Position, 0.0001);
+    Seek.MouseMove([ssLeft], 500, 13);
+    Seek.MouseUp(mbLeft, [], 500, 13);
+    AssertEquals('nothing moved', 0.1, Seek.Position, 0.0001);
+    AssertEquals(2, Ear.Moves);
+    AssertEquals('and no seek', 0, Ear.Ends);
+    Seek.MouseDown(mbLeft, [ssLeft], 311, 13);
+    Seek.MouseUp(mbLeft, [], 311, 13);
+    AssertEquals('the next press works', 1, Ear.Ends);
+  finally
+    Seek.Free;
+    Ear.Free;
+  end;
 end;
 
 { A bar 600 px wide over a shape whose first half is loud and whose second

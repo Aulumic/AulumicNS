@@ -381,6 +381,54 @@ end;
 // rule. Plain text, which is nearly all of a western library, never gets
 // that far. The Greek capital sigma has two small forms (the one at the end
 // of a word is its own letter): both count as the same.
+// Typographic marks as the plain ones a keyboard has: apostrophes, quotation
+// marks, hyphens and dashes, the three dots
+function PlainMarks(const S: string): string;
+var
+  I, J, N, L: Integer;
+  C: Char;
+begin
+  L := Length(S);
+  SetLength(Result, L);
+  I := 1;
+  N := 0;
+  while I <= L do
+  begin
+    C := #0;
+    // U+2010 .. U+2033: E2 80 xx
+    if (S[I] = #$E2) and (I + 2 <= L) and (S[I + 1] = #$80) then
+      case S[I + 2] of
+        #$90..#$94:        C := '-';
+        #$98..#$9B, #$B2:  C := '''';
+        #$9C..#$9F, #$B3:  C := '"';
+        #$A6:              C := '.';
+      end;
+    if C <> #0 then
+    begin
+      // (the three dots take the place of the mark's three bytes)
+      for J := 1 to IfThen(C = '.', 3, 1) do
+      begin
+        Inc(N);
+        Result[N] := C;
+      end;
+      Inc(I, 3);
+      Continue;
+    end;
+    // U+02BC and U+00B4, used as an apostrophe
+    if (I < L) and (((S[I] = #$CA) and (S[I + 1] = #$BC)) or ((S[I] = #$C2) and (S[I + 1] = #$B4))) then
+    begin
+      Inc(N);
+      Result[N] := '''';
+      Inc(I, 2);
+      Continue;
+    end;
+    Inc(N);
+    Result[N] := S[I];
+    Inc(I);
+  end;
+  SetLength(Result, N);
+end;
+
 function SearchForm(const S: string): string;
 var
   I: Integer;
@@ -389,7 +437,7 @@ begin
   for I := 1 to Length(Result) do
     if Ord(Result[I]) > 127 then
     begin
-      Result := StringReplace(UTF8LowerCase(Result), #$CF#$82, #$CF#$83, [rfReplaceAll]);
+      Result := StringReplace(UTF8LowerCase(PlainMarks(Result)), #$CF#$82, #$CF#$83, [rfReplaceAll]);
       Exit;
     end;
 end;

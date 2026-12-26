@@ -7,8 +7,8 @@ unit ACAbout;
 
   The About window: the logo with the converter's mark, the version and the
   build date as the program file carries them, the project's page as a link,
-  and on a second tab the notices of the work of others in the program (the
-  file that is shipped with it, built in as a resource).
+  and on a second tab the licence and the notices of the work of others in the
+  program (the file that is shipped with it, built in as a resource).
   =============================================================================}
 
 {$mode objfpc}{$H+}
@@ -34,7 +34,6 @@ uses
 
 const
   ABOUT_W   = 600;
-  ABOUT_H   = 520;
   MARGIN    = 28;
   LOGO      = 84;
   ROW_H     = 26;
@@ -44,6 +43,8 @@ const
   PAGE_TOP  = TABS_TOP + TABS_H;   // where the content of a tab begins
   ROWS_TOP  = PAGE_TOP + 140;
   ROW_COUNT = 6;
+  BTN_TOP   = ROWS_TOP + ROW_COUNT * ROW_H + 24;
+  ABOUT_H   = BTN_TOP + 54;        // the window ends below its buttons
 
   PRODUCT = 'Aulumic Converter';
   { the website, and the project's page on GitHub: the releases, the source,
@@ -53,17 +54,18 @@ const
   PROJECT_PAGE_URL  = 'https://github.com/Aulumic/AulumicNS';
   PROJECT_PAGE_TEXT = 'github.com/Aulumic/AulumicNS';
 
-  TAGLINE = 'Converts music files to FLAC, WAV, AIFF, DSF and APE';
-  CREDITS =
-    'Aulumic Converter comes with Aulumic and uses its decoders, its resampler and its tag ' +
-    'code. The work of others in this program, with its copyrights and licences, is listed ' +
-    'on the Licences tab.' +
+  TAGLINE = 'Converts music files to FLAC, APE, ALAC, WAV, AIFF and DSF';
+  { the head of the Licences tab, in front of the notices }
+  LICENCE_INTRO =
+    'Aulumic Converter is free software under the GNU General Public License, version 3: it ' +
+    'may be used, shared and changed. It comes without any warranty. The source code is on ' +
+    'GitHub.' +
     LineEnding + LineEnding +
-    'It is free software under the GNU General Public License, version 3: it may be used, ' +
-    'shared and changed. It comes without any warranty. The source code is on GitHub.';
+    'It comes with Aulumic and uses its decoders, its resampler and its tag code. The work ' +
+    'of others in this program is listed below, with its copyrights and licences.';
 
 type
-  { the background: the logo and the two thin lines around the facts }
+  { the background: the logo and the thin line above the facts }
   TAboutArt = class(TAuControl)
   protected
     procedure DoPaint(G: TGfx); override;
@@ -90,8 +92,6 @@ begin
   G.FillRect(0, 0, Width, Height, EffBack);
   DrawAppLogo(G, S(MARGIN), S(PAGE_TOP + 24), S(LOGO));
   Y := S(ROWS_TOP - 14);
-  G.FillRect(S(MARGIN), Y, Width - 2 * S(MARGIN), 1, clBorder);
-  Y := S(ROWS_TOP + ROW_COUNT * ROW_H + 10);
   G.FillRect(S(MARGIN), Y, Width - 2 * S(MARGIN), 1, clBorder);
 end;
 
@@ -174,7 +174,7 @@ var
   Art: TAboutArt;
   L: TAuLabel;
   B: TAuButton;
-  TX, Y: Integer;
+  TX: Integer;
   Copyright: string;
 begin
   CreateAu(AOwner, 'About ' + PRODUCT, ABOUT_W, ABOUT_H);
@@ -225,19 +225,12 @@ begin
   L.ShowHint := True;
   L.OnClick := @SourceClick;
   L.FitWidth;
-  Row(5, 'Copyright', Copyright);
-
-  Y := ROWS_TOP + ROW_COUNT * ROW_H + 24;
-  L := AddLabel(Self, CREDITS, MARGIN, Y, ABOUT_W - 2 * MARGIN, True);
-  L.WordWrap := True;
-  L.VAlign := 0;
-  L.FontSize := 12;
-  L.Height := S(ABOUT_H - 64 - Y - 8);
+  Row(5, 'Copyright', Copyright + ', free software (GNU GPL, version 3)');
 
   { the tabs, and the Licences tab over everything between them and the buttons }
   FTabs := TAuTabs.Create(Self);
   FTabs.Parent := Body;
-  FTabs.SetBounds(S(MARGIN), S(TABS_TOP), S(260), S(TABS_H));
+  FTabs.SetBounds(S(MARGIN), S(TABS_TOP), S(ABOUT_W - 2 * MARGIN), S(TABS_H));
   FTabs.AddTab('About');
   FTabs.AddTab('Licences');
   FTabs.OnChange := @TabChange;
@@ -245,8 +238,8 @@ begin
   FNotices := TAuMemo.Create(Self);
   FNotices.Parent := Body;
   FNotices.ReadOnly := True;
-  FNotices.SetBounds(S(MARGIN), S(PAGE_TOP + 12), S(ABOUT_W - 2 * MARGIN), S(ABOUT_H - 64 - PAGE_TOP - 12 - 8));
-  FNotices.Text := NoticesText;
+  FNotices.SetBounds(S(MARGIN), S(PAGE_TOP + 12), S(ABOUT_W - 2 * MARGIN), S(BTN_TOP - PAGE_TOP - 12 - 18));
+  FNotices.Text := LICENCE_INTRO + LineEnding + LineEnding + NoticesText;
   FNotices.Hint := 'Select text and press Ctrl+C to copy it.';
   FNotices.ShowHint := True;
   FNotices.Visible := False;
@@ -256,10 +249,10 @@ begin
     TabChange(nil);
   end;
 
-  B := AddButton(Self, 'Copy info', MARGIN, ABOUT_H - 54, 120, bkNormal, @CopyClick);
+  B := AddButton(Self, 'Copy info', MARGIN, BTN_TOP, 120, bkNormal, @CopyClick);
   B.Hint := 'Copy the version and build of this program, for a problem report.';
   B.ShowHint := True;
-  B := AddButton(Self, 'Close', ABOUT_W - MARGIN - 110, ABOUT_H - 54, 110, bkPrimary);
+  B := AddButton(Self, 'Close', ABOUT_W - MARGIN - 110, BTN_TOP, 110, bkPrimary);
   B.ModalResult := mrOK;
   DefaultButton := B;
   ActiveControl := B;

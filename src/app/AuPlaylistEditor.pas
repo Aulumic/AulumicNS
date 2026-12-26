@@ -133,6 +133,8 @@ var
   B: TAuButton;
   Bar: TAuPanel;
   Title: string;
+  L: TAuLabel;
+  HintH: Integer;
 begin
   FAuto := AAuto;
   if AAuto then DlgH := 700 else DlgH := 400;      // the first guess; set to the content below
@@ -239,15 +241,11 @@ begin
     FRuleList.OnSelChange := @RuleSel;
     FRuleList.OnKeyDown := @RuleKey;
     Inc(Y, RULES_H + 8);
-    with AddLabel(FContent, 'A track must match all rules. Use OR (in capitals) for alternatives, e.g. Rock OR Jazz; ' +
-      'dates as 14d, 2w, 1m or 1y.', X0, Y, RW - 230) do
-    begin
-      FontSize := 12;
-      WordWrap := True;
-      VAlign := 0;
-      Height := S(36);
-      TextRole := crTextFaint;
-    end;
+    L := AddLabel(FContent, 'A track must match all rules. Use OR (in capitals) for alternatives, e.g. Rock OR Jazz; ' +
+      'dates as 14d, 2w, 1m or 1y.', X0, Y, RW - 230);
+    L.FontSize := 12;
+    L.TextRole := crTextFaint;
+    HintH := FitHeight(L, 36);
     FBtnRemove := AddButton(FContent, 'Remove', X0 + RW - 92 - 8 - 112, Y, 112, bkNormal, @RemoveClick);
     FBtnRemove.Icon := icTrash;
     FBtnRemove.Hint := 'Remove the selected rule (Del).';
@@ -260,7 +258,7 @@ begin
     FTemplate.OnChange := @TemplateChange;
     if TemplateIdx = 0 then FCustomCache := AQuery;
     TemplateChange(nil);
-    Inc(Y, 36);
+    Inc(Y, HintH);
   end;
 
   { the height follows the content; on a small screen the content of an

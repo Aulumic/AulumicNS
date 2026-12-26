@@ -6,6 +6,88 @@ Coming in the next version
 -------------------------------------------------------------------------------
 
 
+Version 1.1.0.38 (26 December 2026)
+-------------------------------------------------------------------------------
+
+General
+  - The About windows are now shorter. The licence text is on their
+    Licences tab.
+  - Fixed: two quick clicks on a button, such as Next, now count as two.
+  - Fixed: two quick clicks on a switch or a check box now count as two.
+  - In the help, the groups in the topic list now stay open until they
+    are closed.
+  - Fixed: some texts were cut off with a larger text size.
+
+Playback
+  - Fixed: the mouse wheel or an arrow key on the seek bar jumped to the
+    start or the end of the track. It now moves 5 seconds.
+  - Fixed: Next and Previous after Stop now go on from the track that was
+    stopped.
+  - Fixed: a change to the playlist or to shuffle while a track was being
+    opened could stop it from playing.
+  - Fixed: Space right after Next went back to the selected track.
+  - The media keys of a keyboard now also work while another program is in
+    front. Windows now shows the playing track, with its cover and buttons.
+  - A track that cannot be played is now skipped, with a note in the status
+    line.
+  - Some small improvements in shuffle and the seek bar.
+
+Library
+  - Fixed: a folder selected together with its tracks added those tracks
+    twice.
+  - Fixed: with two library folders of the same name, the selection could
+    jump to the other one.
+  - Fixed: tracks in a closed folder could stay selected without being
+    seen.
+  - Fixed: Show in tree now shows the album's folder for an album found by
+    a search.
+  - A search now also finds names with curly apostrophes, curly quotation
+    marks and long dashes.
+  - Down and Enter in the library's search bar now go to what was found.
+    Escape in the list now ends the search.
+  - A space in a name typed to find a row no longer starts playback.
+  - Some small improvements in the library tree and tiles.
+
+Playlists
+  - Fixed: a track dragged within its album always went to the end of the
+    album. It now goes where it is dropped.
+  - Fixed: pressing Del a few times could remove a whole album. After a
+    track is removed, the next track is now selected.
+  - Fixed: a selection across an album header included the whole album. Now
+    only the marked tracks are selected.
+  - Fixed: tracks added to the playing playlist while another playlist was
+    shown were not played.
+  - Fixed: with the same track twice in a playlist, playback could jump to
+    the other one after a change of view.
+  - Fixed: the playlist lost its place when the text size or Compact rows
+    was changed.
+  - A click on an album header now marks all its tracks.
+  - Clear the playlist now asks first.
+  - When the playing track is removed, Next now continues with the track
+    after it.
+  - Some small improvements in selecting tracks and albums.
+
+Output
+  - The setting Silence at a new sample rate is now called Silence when
+    playback starts. It now also works when a track is started by hand, for
+    a DAC that misses the first note. Tracks of the same sample rate stay
+    gapless.
+
+Preferences
+  - Every change on the Appearance page is now shown at once. Cancel puts
+    it back.
+  - Fixed: the arrow keys and the mouse wheel moved the slider of the
+    custom colour to one of its ends.
+  - Fixed: the right mouse button could change a setting.
+  - Fixed: Reset this page could mean another page than the one shown.
+  - Fixed: texts were cut off after Apply with a larger text size.
+  - A number outside the allowed range is now corrected in its box.
+  - Taking a folder out of the library now asks first, also with OK and
+    Apply.
+  - A DAC that is switched on while Preferences is open now appears in the
+    list of devices.
+
+
 Version 1.1.0.37 (25 December 2026)
 -------------------------------------------------------------------------------
 

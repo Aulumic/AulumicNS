@@ -36,14 +36,9 @@ type
     // When the last stream closed (Stop: the thread's
     // ClosedTick); Play gives the next one SETTLE_MS when that is recent
     FLastCloseTick      : QWord;
-    // The silence before the music at a new rate (TPlayThreadConfig.
-    // LeadSilenceMs): the setting, what the device played last, on which
-    // device that was and which device the stream of now plays on
+    // The silence before the music (TPlayThreadConfig.LeadSilenceMs)
     FLeadSilenceMs      : Integer;
     FDeemphasis         : Boolean;
-    FLastOutKey         : Int64;
-    FLastOutDevice      : string;
-    FPlayDevice         : string;
     // Changes on every Play; a source prepared for an earlier play
     // thread (TPreparedNext.StreamId) is never handed to a newer one
     FStreamId           : integer;
@@ -179,6 +174,8 @@ type
     function GetFailedSampleRate: Integer;
     // Technical details of an unexpected engine exception ('' if none)
     function GetErrorDetail    : string;
+    // the error is that the file could not be opened, not the device's
+    function ErrorIsTheFile    : Boolean;
 
     function GetAppliedReplayGain : double;
     function GetBitDepth          : integer;
@@ -207,8 +204,8 @@ type
     property DsdLowPassFilter: boolean read FDsdLowPassFilter write FDsdLowPassFilter;
     property TargetSampleRate: integer read FTargetSampleRate write FTargetSampleRate;
     property BufferSizeMs: integer read FBufferMs write FBufferMs;
-    // > 0: so much silence before the music whenever the device is opened at
-    // another rate or mode than it played last (see TPlayThreadConfig)
+    // > 0: so much silence before the music whenever the device is opened
+    // (see TPlayThreadConfig)
     property LeadSilenceMs: Integer read FLeadSilenceMs write FLeadSilenceMs;
     // A file marked as recorded with pre-emphasis plays through the
     // de-emphasis filter (see TPlayThreadConfig); on unless switched off
@@ -570,6 +567,11 @@ begin
     Result := '';
 end;
 
+function TAudioEngine.ErrorIsTheFile: Boolean;
+begin
+  Result := Assigned(FCurrentThread) and FCurrentThread.ErrorIsTheFile;
+end;
+
 procedure TAudioEngine.Play(const FileName, DeviceId: string);
 var
   Config: TPlayThreadConfig;
@@ -592,13 +594,9 @@ begin
   Config.TargetSampleRate   := FTargetSampleRate;
   Config.ResampleQuality    := FResampleQuality;
   Config.BufferMs           := FBufferMs;
-  // (another device has played nothing yet)
-  FPlayDevice               := IntToStr(Ord(FOutputApi)) + '|' + DeviceId;
   Config.LeadSilenceMs      := FLeadSilenceMs;
   Config.SeekFadeIn         := True;
   Config.Deemphasis         := FDeemphasis;
-  if FLastOutDevice = FPlayDevice then
-    Config.LastOutKey       := FLastOutKey;
   Config.RateMaps           := FRateMaps;
   Config.ReplayGainMode     := FReplayGainMode;
   Config.RGTrackTags        := FRGTrackTags;
@@ -673,15 +671,11 @@ begin
     begin
       if OldThread.ClosedTick <> 0 then
         FLastCloseTick := OldThread.ClosedTick;
-      // what the device played last, for the next stream
-      FLastOutKey    := OldThread.LastOutKey;
-      FLastOutDevice := FPlayDevice;
       OldThread.Free;
     end
     else
     begin
       FLastCloseTick := GetTickCount64;   // still closing: the device is busy
-      FLastOutKey    := 0;                // and what it plays is not known
       if not Assigned(RetiredThreads) then
         RetiredThreads := TList.Create;
       RetiredThreads.Add(OldThread);

@@ -55,6 +55,17 @@ type
     procedure AnItemTwiceInTheNewListIsKeptOnce;
     procedure AnItemHandedOverAgainStays;
     procedure APlayingTrackThatLeftAnAutoPlaylistPlaysOn;
+    procedure TheCopyThatPlaysIsFoundAgain;
+    procedure NextGoesOnAfterTheRemovedTrack;
+    procedure NextGoesOnInTheShuffledOrder;
+    // Stopped: the queue keeps its place
+    procedure NextAndPreviousGoOnFromTheTrackThatWasStopped;
+    procedure NextGoesOnAfterStopAfterCurrent;
+    procedure TheStoppedPlaceSurvivesAListBuiltAgain;
+    procedure ANewShuffledRoundDoesNotBeginWithTheLastTrack;
+    // A track is being opened
+    procedure PlayPauseWhileATrackIsOpened;
+    procedure AChangeOfTheListLeavesATrackThatIsOpened;
     // "Stop after current track"
     procedure NothingFollowsWhileStopAfterIsOn;
     procedure StopAfterStopsAtTheEndOfTheTrackOnce;
@@ -71,6 +82,7 @@ type
     procedure StopAfterChanged(Sender: TObject);
     procedure StoppedAfter(ANextTrackId: Integer);
     function NewList(ASkipId: Integer): TList;
+    procedure SyncWithout(const ASkip: array of Integer);
     // the library of AQueueRowNamesTheTrackAsTheLibraryKnowsIt
     function OneTrackLibrary(const APath: string; out ATrack: TTrackInfo): Boolean;
   end;
@@ -94,9 +106,38 @@ type
     procedure TheIOWorkerLeavesABusyFileAlone;
   end;
 
+  { TTestUnplayableTracks: files that are not there or hold no music, in a
+    queue that plays into the memory output }
+  TTestUnplayableTracks = class(TTestCase)
+  private
+    FManager: TPlaybackManager;
+    FRecorder: TMemoryOutputRecorder;
+    FDir: string;
+    FTold: TStringList;
+    FSkipsSeen: Integer;
+    FPlayed: string;
+    procedure Tell(const AMessage: string);
+    procedure Skipped(const AFilePath: string; ACount: Integer);
+    procedure StateChanged(NewState: TPlaybackState);
+    { one letter a track: m = music, x = not there, n = no music }
+    procedure Fill(const AKinds: string);
+    procedure PumpToTheEnd(AMs: Cardinal = 9000);
+  protected
+    procedure SetUp; override;
+    procedure TearDown; override;
+  published
+    procedure TheMusicGoesOnPastAFileThatIsNotThere;
+    procedure TheMusicGoesOnPastAFileThatHoldsNoMusic;
+    procedure ATrackAskedForThatIsNotThereIsSaid;
+    procedure NothingPlayableStopsWithAMessage;
+    procedure NextGoesPastATrackThatCouldNotBePlayed;
+    procedure ATrackThatRepeatsIsNotLeft;
+    procedure ADeviceThatFailsIsNoReasonToGoOn;
+  end;
+
   { TTestLeadSilenceAcrossStreams: tracks started one by one through the
-    manager (each a stream of its own): the silence at a new sample rate
-    knows what the device played in the stream before }
+    manager (each a stream of its own): each begins with the silence, at the
+    rate of the track before as well as at another }
   TTestLeadSilenceAcrossStreams = class(TTestCase)
   private
     FManager: TPlaybackManager;
@@ -108,7 +149,7 @@ type
     procedure SetUp; override;
     procedure TearDown; override;
   published
-    procedure ATrackStartedByHandHasSilenceOnlyAtANewRate;
+    procedure ATrackStartedByHandBeginsWithTheSilence;
   end;
 
   { The parametric equalizer through the playback manager: it takes the
@@ -150,6 +191,9 @@ type
 
 implementation
 
+uses
+  Forms, Controls, ALAudioOutput;
+
 const
   BUSY_TEST_FRAMES = 4096 * 6;   // the length of each track of TTestGaplessBusyFile
 
@@ -179,6 +223,205 @@ procedure TTestPlaybackQueue.StoppedAfter(ANextTrackId: Integer);
 begin
   Inc(FStoppedAfterCalls);
   FStoppedAfterNext := ANextTrackId;
+end;
+
+procedure TTestPlaybackQueue.NextAndPreviousGoOnFromTheTrackThatWasStopped;
+var
+  Order: TStringList;
+begin
+  FillQueue(2, 3);
+  FManager.AssumePaused(2);
+  FManager.Stop;
+  AssertTrue('nothing is current', FManager.GetCurrentItem = nil);
+  AssertEquals('the place is kept', 3, FManager.PlaceItem^.TrackId);
+  FManager.PlayNext(True);
+  AssertEquals('Next', 4, FManager.GetCurrentItem^.TrackId);
+  FManager.Stop;
+  FManager.Stop;
+  FManager.PlayPrev;
+  AssertEquals('stopped twice, Previous', 3, FManager.GetCurrentItem^.TrackId);
+
+  FManager.AssumePaused(5);
+  FManager.Stop;
+  FManager.PlayNext(True);
+  AssertTrue('nothing follows the last one', FManager.GetCurrentItem = nil);
+  FManager.PlayNext(True);
+  AssertEquals('and then from the top', 1, FManager.GetCurrentItem^.TrackId);
+
+  FManager.AssumePaused(0);
+  FManager.Stop;
+  FManager.PlayPrev;
+  AssertEquals('Previous on the first: the first', 1, FManager.GetCurrentItem^.TrackId);
+
+  { shuffled: the track after it in that order, never the same one again }
+  SetShuffle(smTrack);
+  FManager.AssumePaused(3);
+  Order := PlayOrder;
+  try
+    FManager.Stop;
+    FManager.PlayNext(True);
+    AssertEquals('shuffled', Order[4], ExtractFileName(FManager.GetCurrentItem^.FilePath));
+  finally
+    Order.Free;
+  end;
+  { shuffle switched off while stopped }
+  FManager.AssumePaused(0);
+  FManager.Stop;
+  SetShuffle(smOff);
+  FManager.AssumePaused(1);
+  FManager.Stop;
+  SetShuffle(smTrack);
+  SetShuffle(smOff);
+  FManager.PlayNext(True);
+  AssertEquals('shuffle on and off while stopped', 3, FManager.GetCurrentItem^.TrackId);
+  FManager.Stop;
+end;
+
+procedure TTestPlaybackQueue.NextGoesOnAfterStopAfterCurrent;
+var
+  I: Integer;
+begin
+  FillQueue(2, 3);
+  FManager.AssumePaused(1);
+  FManager.StopAfterCurrent := True;
+  FManager.TrackEnded;
+  FManager.PlayNext(True);
+  AssertEquals('Next starts the track that would have followed', 3, FManager.GetCurrentItem^.TrackId);
+
+  FManager.AssumePaused(1);
+  FManager.StopAfterCurrent := True;
+  FManager.TrackEnded;
+  FManager.PlayPrev;
+  AssertEquals('Previous the one that has played', 2, FManager.GetCurrentItem^.TrackId);
+
+  FManager.AssumePaused(5);
+  FManager.StopAfterCurrent := True;
+  FManager.TrackEnded;
+  FManager.PlayNext(True);
+  AssertEquals('after the last one: from the top', 1, FManager.GetCurrentItem^.TrackId);
+
+  for I := 1 to 3 do
+    if FManager.RepeatMode <> rmOne then FManager.ToggleRepeat;
+  FManager.AssumePaused(1);
+  FManager.StopAfterCurrent := True;
+  FManager.TrackEnded;
+  FManager.PlayNext(True);
+  AssertEquals('a track that repeats: Next leaves it', 3, FManager.GetCurrentItem^.TrackId);
+  FManager.Stop;
+end;
+
+procedure TTestPlaybackQueue.TheStoppedPlaceSurvivesAListBuiltAgain;
+var
+  L: TList;
+begin
+  FillQueue(2, 3);
+  FManager.AssumePaused(2);
+  FManager.Stop;
+  L := NewList(0);
+  try
+    FManager.RenumberCurrent(FManager.PlaceItem^.FilePath, 103);
+    PQueueItem(L[2])^.TrackId := 103;
+    FManager.SyncQueue(L);
+  finally
+    L.Free;
+  end;
+  FManager.PlayNext(True);
+  AssertEquals('the one after it', 104, FManager.GetCurrentItem^.TrackId);
+
+  { that track removed while stopped: the one after it, not the one behind that }
+  FManager.Stop;
+  FManager.ClearQueue;
+  FillQueue(2, 3);
+  FManager.AssumePaused(3);
+  FManager.Stop;
+  SyncWithout([4]);
+  FManager.PlayNext(True);
+  AssertEquals('the stopped track removed', 5, FManager.GetCurrentItem^.TrackId);
+  FManager.Stop;
+end;
+
+procedure TTestPlaybackQueue.ANewShuffledRoundDoesNotBeginWithTheLastTrack;
+var
+  Mode: TShuffleMode;
+  I, Last, LastAlbum: Integer;
+begin
+  FillQueue(3, 2);
+  for I := 1 to 3 do
+    if FManager.RepeatMode <> rmAll then FManager.ToggleRepeat;
+  for Mode := smTrack to smAlbum do
+  begin
+    SetShuffle(Mode);
+    for I := 1 to 200 do
+    begin
+      FManager.AssumePaused(5);
+      Last := FManager.GetCurrentItem^.TrackId;
+      LastAlbum := (Last - 1) div 2;
+      FManager.PlayNext(I mod 2 = 0);
+      AssertEquals('a new round begins', 0, FManager.CurrentIndex);
+      AssertTrue('not the same track again', FManager.GetCurrentItem^.TrackId <> Last);
+      if Mode = smAlbum then
+        AssertTrue('nor the same album', (FManager.GetCurrentItem^.TrackId - 1) div 2 <> LastAlbum);
+    end;
+  end;
+  FManager.Stop;
+end;
+
+procedure TTestPlaybackQueue.PlayPauseWhileATrackIsOpened;
+begin
+  FillQueue(2, 3);
+  AssertFalse('nothing is on its way', FManager.PlayPauseOpening);
+
+  FManager.StartQueue(1);
+  AssertTrue(FManager.IsOpening);
+  AssertFalse('started from a stop: the caller goes by the selection', FManager.PlayPauseOpening);
+  AssertFalse(FManager.WillPlay);
+  FManager.Stop;
+
+  FManager.AssumePaused(1);
+  FManager.Resume;
+  FManager.PlayNext(True);
+  AssertTrue('the third track is on its way', FManager.IsOpening);
+  AssertTrue('and will play', FManager.WillPlay);
+  AssertTrue('Pause', FManager.PlayPauseOpening);
+  AssertFalse('it starts paused', FManager.WillPlay);
+  AssertEquals('it is still that track', 3, FManager.GetCurrentItem^.TrackId);
+  AssertTrue('and Play', FManager.PlayPauseOpening);
+  AssertTrue('it plays after all', FManager.WillPlay);
+  AssertTrue('Pause once more', FManager.PlayPauseOpening);
+  AssertFalse(FManager.WillPlay);
+  FManager.PlayNext(True);
+  AssertTrue('Next: the one after it plays', FManager.WillPlay);
+  AssertTrue('Play while it is on its way', FManager.PlayPauseOpening);
+  AssertTrue('changes nothing after a pause', FManager.WillPlay);
+  FManager.Stop;
+
+  FManager.AssumePaused(1);
+  FManager.PlayNext(True);
+  AssertTrue('paused, Next, Play', FManager.PlayPauseOpening);
+  AssertTrue('it plays', FManager.WillPlay);
+  FManager.Stop;
+  AssertFalse(FManager.WillPlay);
+end;
+
+procedure TTestPlaybackQueue.AChangeOfTheListLeavesATrackThatIsOpened;
+begin
+  FillQueue(2, 3);
+  FManager.StartQueue(1);
+  SyncWithout([5]);
+  AssertTrue('a track removed: still on its way', FManager.IsOpening);
+  AssertEquals('the same one', 2, FManager.GetCurrentItem^.TrackId);
+  SetShuffle(smTrack);
+  AssertEquals('shuffled: the same one', 2, FManager.GetCurrentItem^.TrackId);
+  SyncWithout([5, 6]);
+  AssertEquals('removed while shuffled', 2, FManager.GetCurrentItem^.TrackId);
+  SetShuffle(smOff);
+  AssertEquals('shuffle off', 2, FManager.GetCurrentItem^.TrackId);
+  AssertTrue('and still on its way', FManager.IsOpening);
+  SyncWithout([2, 5, 6]);
+  AssertFalse('that track itself removed: it is not opened', FManager.IsOpening);
+  FManager.PlayNext(True);
+  AssertEquals('Next goes on after it', 3, FManager.GetCurrentItem^.TrackId);
+  FManager.Stop;
 end;
 
 procedure TTestPlaybackQueue.NothingFollowsWhileStopAfterIsOn;
@@ -604,6 +847,143 @@ begin
     end;
 end;
 
+{ a file that is in the queue twice, the list built again with new numbers: the
+  copy that plays is told by RenumberCurrent }
+procedure TTestPlaybackQueue.TheCopyThatPlaysIsFoundAgain;
+var
+  L: TList;
+  Mode, I, J, Wanted: Integer;
+begin
+  for Mode := 0 to 1 do
+  begin
+    FManager.Stop;
+    FManager.ClearQueue;
+    FillQueue(2, 3);
+    FManager.AddToQueue('D:\Music\Album 1\' + TrackFileName(1, 2), 'Album 1', 7, 'Test Playlist');
+    FManager.AddToQueue('D:\Music\Album 1\' + TrackFileName(1, 2), 'Album 1', 8, 'Test Playlist');
+    if Mode = 1 then SetShuffle(smTrack) else FManager.AssumePaused(0);
+    for I := 0 to FManager.QueueCount - 1 do
+      if FManager.QueueItemAt(I)^.TrackId = 7 then FManager.AssumePaused(I);
+    AssertEquals('the second of three', 1, FManager.CurrentCopy);
+    L := NewList(0);
+    try
+      for J := 7 to 8 do
+      begin
+        L.Add(New(PQueueItem));
+        PQueueItem(L[J - 1])^ := PQueueItem(L[1])^;
+        PQueueItem(L[J - 1])^.TrackId := 100 + J;
+      end;
+      Wanted := 107;
+      FManager.RenumberCurrent('D:\Music\another.flac', 1);
+      AssertEquals('another file: nothing', 7, FManager.GetCurrentItem^.TrackId);
+      FManager.RenumberCurrent(PQueueItem(L[1])^.FilePath, Wanted);
+      FManager.SyncQueue(L);
+    finally
+      L.Free;
+    end;
+    AssertEquals('it plays on', Wanted, FManager.GetCurrentItem^.TrackId);
+    AssertEquals('8 tracks', 8, FManager.QueueCount);
+  end;
+end;
+
+{ the tracks of FillQueue(2, 3) with their numbers, without some of them: a
+  list tracks were removed from }
+procedure TTestPlaybackQueue.SyncWithout(const ASkip: array of Integer);
+var
+  L: TList;
+  I, J: Integer;
+begin
+  L := NewList(0);
+  try
+    for I := L.Count - 1 downto 0 do
+    begin
+      Dec(PQueueItem(L[I])^.TrackId, 100);
+      for J := 0 to High(ASkip) do
+        if PQueueItem(L[I])^.TrackId = ASkip[J] then
+        begin
+          Dispose(PQueueItem(L[I]));
+          L.Delete(I);
+          Break;
+        end;
+    end;
+    FManager.SyncQueue(L);
+  finally
+    L.Free;
+  end;
+end;
+
+procedure TTestPlaybackQueue.NextGoesOnAfterTheRemovedTrack;
+var
+  L: TList;
+
+  procedure PlayThird;
+  begin
+    FManager.Stop;
+    FManager.ClearQueue;
+    FillQueue(2, 3);
+    FManager.AssumePaused(2);
+  end;
+
+begin
+  PlayThird;
+  SyncWithout([3]);
+  AssertTrue('stopped', FManager.State = psStopped);
+  FManager.PlayNext(True);
+  AssertEquals('Next: the one after it', 4, FManager.GetCurrentItem^.TrackId);
+
+  PlayThird;
+  SyncWithout([3]);
+  FManager.PlayPrev;
+  AssertEquals('Previous: the one before it', 2, FManager.GetCurrentItem^.TrackId);
+
+  PlayThird;
+  SyncWithout([3, 4]);
+  SyncWithout([3, 4, 5]);
+  FManager.PlayNext(True);
+  AssertEquals('those after it removed as well', 6, FManager.GetCurrentItem^.TrackId);
+
+  PlayThird;
+  SyncWithout([3, 4, 5, 6]);
+  FManager.PlayNext(True);
+  AssertEquals('none after it: from the start', 1, FManager.GetCurrentItem^.TrackId);
+
+  { the list built again meanwhile, with new numbers }
+  PlayThird;
+  SyncWithout([3]);
+  AssertEquals(4, FManager.PlaceItem^.TrackId);
+  L := NewList(3);
+  try
+    FManager.RenumberCurrent(FManager.PlaceItem^.FilePath, 104);
+    FManager.SyncQueue(L);
+  finally
+    L.Free;
+  end;
+  FManager.PlayNext(True);
+  AssertEquals('the same track by its new number', 104, FManager.GetCurrentItem^.TrackId);
+
+  PlayThird;
+  SyncWithout([3]);
+  FManager.Stop;
+  FManager.PlayNext(True);
+  AssertEquals('stopped by hand as well: the same place', 4, FManager.GetCurrentItem^.TrackId);
+  FManager.Stop;
+end;
+
+procedure TTestPlaybackQueue.NextGoesOnInTheShuffledOrder;
+var
+  Removed, After: Integer;
+begin
+  FillQueue(2, 3);
+  SetShuffle(smTrack);
+  FManager.AssumePaused(2);
+  Removed := FManager.QueueItemAt(2)^.TrackId;
+  After := FManager.QueueItemAt(3)^.TrackId;
+  SyncWithout([Removed]);
+  FManager.PlayNext(True);
+  AssertEquals(After, FManager.GetCurrentItem^.TrackId);
+  FManager.Stop;
+end;
+
 procedure TTestPlaybackQueue.APlayingTrackThatIsStillInTheListPlaysOn;
 var
   L: TList;
@@ -929,7 +1309,7 @@ begin
       if AData[I] <> 0 then Exit(False);
 end;
 
-procedure TTestLeadSilenceAcrossStreams.ATrackStartedByHandHasSilenceOnlyAtANewRate;
+procedure TTestLeadSilenceAcrossStreams.ATrackStartedByHandBeginsWithTheSilence;
 const
   FRAMES = 4096 * 6;
   LEAD_MS = 250;
@@ -966,9 +1346,11 @@ begin
   Lead48 := Int64(48000) * LEAD_MS div 1000 * 8;
   AssertTrue('The first stream begins with the silence', ZeroBytes(D, A, A + Lead44));
   AssertFalse('and its music follows it', ZeroBytes(D, A + Lead44, B));
-  { started by hand at the rate the device played last: the music at once }
-  AssertFalse('A track at the same rate begins with its music', ZeroBytes(D, B, B + 882 * 8));
-  { started by hand at another rate: silence again }
+  { started by hand at the rate of the track before: the device was closed
+    and opened again }
+  AssertTrue('A track at the same rate begins with the silence', ZeroBytes(D, B, B + Lead44));
+  AssertFalse('and its music follows it', ZeroBytes(D, B + Lead44, CC));
+  { and at another rate }
   AssertTrue('A track at another rate begins with the silence', ZeroBytes(D, CC, CC + Lead48));
   AssertFalse('and its music follows it', ZeroBytes(D, CC + Lead48, Length(D)));
 end;
@@ -1090,6 +1472,199 @@ begin
 end;
 
 { TTestGaplessBusyFile }
+{ TTestUnplayableTracks }
+
+procedure TTestUnplayableTracks.SetUp;
+var
+  C: TManagerConfig;
+begin
+  FDir      := CreateTestDir;
+  FTold     := TStringList.Create;
+  FRecorder := TMemoryOutputRecorder.Create;
+  FManager  := TPlaybackManager.Create;
+  FManager.Engine.OutputFactory := @FRecorder.CreateOutput;
+  C := FManager.Config;
+  C.PCMBufferMs  := 20;
+  C.ToneBassHz   := 100;
+  C.ToneMidHz    := 1000;
+  C.ToneTrebleHz := 10000;
+  FManager.Config := C;
+  FManager.OnTrackSkipped := @Skipped;
+  FManager.OnStateChange  := @StateChanged;
+  PlaybackErrorTell := @Tell;
+end;
+
+procedure TTestUnplayableTracks.TearDown;
+begin
+  PlaybackErrorTell := nil;
+  FreeAndNil(FManager);
+  FreeAndNil(FRecorder);
+  FreeAndNil(FTold);
+  RemoveTestTree(FDir);
+end;
+
+procedure TTestUnplayableTracks.Tell(const AMessage: string);
+begin
+  FTold.Add(AMessage);
+end;
+
+procedure TTestUnplayableTracks.Skipped(const AFilePath: string; ACount: Integer);
+begin
+  FSkipsSeen := ACount;
+end;
+
+{ what was started (a file with no music in it too: that shows afterwards) }
+procedure TTestUnplayableTracks.StateChanged(NewState: TPlaybackState);
+begin
+  if NewState = psPlaying then
+    FPlayed := FPlayed + IntToStr(FManager.GetCurrentItem^.TrackId) + ' ';
+end;
+
+procedure TTestUnplayableTracks.Fill(const AKinds: string);
+var
+  I: Integer;
+  F: string;
+  L: TStringList;
+begin
+  FManager.Stop;
+  FManager.ClearQueue;
+  FTold.Clear;
+  FSkipsSeen := 0;
+  FPlayed := '';
+  for I := 1 to Length(AKinds) do
+  begin
+    F := FDir + IntToStr(I) + AKinds[I] + '.flac';
+    if AKinds[I] = 'm' then
+      WritePatternFlac(F, 4410)
+    else if AKinds[I] = 'n' then
+    begin
+      L := TStringList.Create;
+      L.Text := 'this is no music';
+      L.SaveToFile(F);
+      L.Free;
+    end;
+    FManager.AddToQueue(F, 'Album', I, 'Test Playlist');
+  end;
+end;
+
+procedure TTestUnplayableTracks.PumpToTheEnd(AMs: Cardinal);
+var
+  T: QWord;
+begin
+  T := GetTickCount64;
+  repeat
+    FManager.Update;
+    Application.ProcessMessages;
+    Sleep(2);
+  until ((FManager.State = psStopped) and not FManager.IsOpening) or (GetTickCount64 - T > AMs);
+  Application.ProcessMessages;
+  AssertTrue('it came to an end', (FManager.State = psStopped) and not FManager.IsOpening);
+end;
+
+procedure TTestUnplayableTracks.TheMusicGoesOnPastAFileThatIsNotThere;
+begin
+  Fill('mxxm');
+  FManager.StartQueue(0);
+  PumpToTheEnd;
+  AssertEquals('the tracks that played', '1 4 ', FPlayed);
+  AssertEquals('two were passed over', 2, FSkipsSeen);
+  AssertEquals('without a message', '', Trim(FTold.Text));
+
+  { the last one is not there: the end of the queue, and it is said }
+  Fill('mx');
+  FManager.StartQueue(0);
+  PumpToTheEnd;
+  AssertEquals('1 ', FPlayed);
+  AssertEquals('nothing to go on with', 1, FTold.Count);
+  AssertTrue('the file is named: ' + FTold.Text, Pos('2x.flac', FTold.Text) > 0);
+end;
+
+procedure TTestUnplayableTracks.TheMusicGoesOnPastAFileThatHoldsNoMusic;
+begin
+  Fill('mnm');
+  FManager.StartQueue(0);
+  PumpToTheEnd;
+  AssertEquals('the third plays', '1 2 3 ', FPlayed);
+  AssertEquals(1, FSkipsSeen);
+  AssertEquals('without a message', '', Trim(FTold.Text));
+end;
+
+procedure TTestUnplayableTracks.ATrackAskedForThatIsNotThereIsSaid;
+begin
+  Fill('mxm');
+  FManager.StartQueue(1);
+  PumpToTheEnd;
+  AssertEquals('nothing plays', '', FPlayed);
+  AssertEquals('one message', 1, FTold.Count);
+  AssertEquals('nothing passed over', 0, FSkipsSeen);
+
+  Fill('mnm');
+  FManager.StartQueue(1);
+  PumpToTheEnd;
+  AssertEquals('no music in it: one message', 1, FTold.Count);
+  AssertEquals(0, FSkipsSeen);
+  AssertEquals('the third does not play', 0, Pos('3 ', FPlayed));
+end;
+
+procedure TTestUnplayableTracks.NothingPlayableStopsWithAMessage;
+var
+  I: Integer;
+begin
+  Fill('mxxx');
+  for I := 1 to 3 do
+    if FManager.RepeatMode <> rmAll then FManager.ToggleRepeat;
+  FManager.StartQueue(1);
+  PumpToTheEnd;
+  FTold.Clear;
+  SysUtils.DeleteFile(FDir + '1m.flac');
+  FManager.PlayNext(True);
+  PumpToTheEnd(20000);
+  AssertEquals('repeat all, none is there: it ends', 1, FTold.Count);
+  AssertEquals('after one round', 3, FSkipsSeen);
+end;
+
+procedure TTestUnplayableTracks.NextGoesPastATrackThatCouldNotBePlayed;
+begin
+  Fill('mxm');
+  FManager.StartQueue(1);
+  PumpToTheEnd;
+  FManager.PlayNext(True);
+  PumpToTheEnd;
+  AssertEquals('Next: the one after it', '3 ', FPlayed);
+end;
+
+procedure TTestUnplayableTracks.ATrackThatRepeatsIsNotLeft;
+var
+  I: Integer;
+begin
+  Fill('mm');
+  for I := 1 to 3 do
+    if FManager.RepeatMode <> rmOne then FManager.ToggleRepeat;
+  FManager.AssumePaused(0);
+  SysUtils.DeleteFile(FDir + '1m.flac');
+  FManager.PlayNext(False);
+  PumpToTheEnd;
+  AssertEquals('it is said', 1, FTold.Count);
+  AssertEquals('and the other one does not play', '', FPlayed);
+  { asked to go on by hand it does }
+  FManager.PlayNext(True);
+  FManager.ToggleRepeat;
+  PumpToTheEnd;
+  AssertEquals('2 ', FPlayed);
+end;
+
+procedure TTestUnplayableTracks.ADeviceThatFailsIsNoReasonToGoOn;
+begin
+  Fill('mmm');
+  FManager.AssumePaused(0);
+  FRecorder.FailNextOpens([oorFailed]);
+  FManager.PlayNext(True);
+  PumpToTheEnd(20000);
+  AssertEquals('nothing is passed over', 0, FSkipsSeen);
+  AssertEquals('it is said', 1, FTold.Count);
+  AssertEquals('the third was not tried', 0, Pos('3 ', FPlayed));
+end;
+
 procedure TTestGaplessBusyFile.SetUp;
 begin
   FDir      := CreateTestDir;
@@ -1271,6 +1846,7 @@ end;
 initialization
   RegisterTest(TTestPlaybackQueue);
   RegisterTest(TTestGaplessBusyFile);
+  RegisterTest(TTestUnplayableTracks);
   RegisterTest(TTestLeadSilenceAcrossStreams);
   RegisterTest(TTestEqualizerInManager);
   RegisterTest(TTestSampleRateFamily);

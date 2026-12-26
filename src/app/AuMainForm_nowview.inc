@@ -39,15 +39,64 @@ begin
   if Q <> nil then Result.NextText := QueueTrackText(Q^.FilePath, @LibLookup);
 end;
 
+{ The media controls of Windows show what plays. They begin with the first
+  track that plays; the tool modes leave them alone. }
+procedure TMainForm.UpdateMediaControls;
+var
+  Info: TNowInfo;
+  S: TMediaState;
+begin
+  if FShuttingDown or (FPlayback = nil) then Exit;
+  if ErrorBoxesOff {$IFDEF DEBUG} and not (Application.HasOption('test-media') or FCloseTest){$ENDIF} then Exit;
+  if FPlayback.WillPlay then S := msPlaying
+  else if (FPlayback.State = psPaused) or FPlayback.IsOpening then S := msPaused
+  else S := msStopped;
+  if FMedia = nil then
+  begin
+    if S <> msPlaying then Exit;
+    FMedia := TMediaControls.Create;
+    FMedia.OnButton := @MediaButton;
+  end;
+  if FMedia.Error <> '' then Exit;
+  Info := NowInfo;
+  FMedia.Show(S, Info.HasTrack, Info.Title, Info.Artist, Info.Album, Info.Cover);
+  if FMedia.Error <> '' then AddLog(SafeFormat(FMT_LOG_MEDIA_CONTROLS, [FMedia.Error]));
+end;
+
+{ a media key, or a button of a headset or of Windows' own controls }
+procedure TMainForm.MediaButton(AButton: TMediaButton);
+begin
+  if FShuttingDown or (FPlayback = nil) or InputBlocked then Exit;
+  case AButton of
+    mbPlay, mbPause:
+      if MediaButtonSwitches(AButton, FPlayback.WillPlay, GetTickCount64 - FMediaSwitched) then
+      begin
+        PlayPause;
+        FMediaSwitched := GetTickCount64;
+      end;
+    mbStop: StopPlayback;
+    mbNext: NextTrack;
+    mbPrevious: PrevTrack;
+  end;
+end;
+
+{ Windows hands the media keys over: a window of the program that gets the same
+  key as a normal key leaves it, or it would act twice }
+function TMainForm.MediaKeysTaken: Boolean;
+begin
+  Result := (FMedia <> nil) and FMedia.Active;
+end;
+
 procedure TMainForm.UpdateNowViews;
 var
   Info: TNowInfo;
   Playing: Boolean;
 begin
+  UpdateMediaControls;
   if (FFull = nil) and (FMini = nil) then Exit;
   if FShuttingDown or (FPlayback = nil) then Exit;
   Info := NowInfo;
-  Playing := FPlayback.State = psPlaying;
+  Playing := FPlayback.WillPlay;
   if FFull <> nil then
   begin
     FFull.SetInfo(Info);
@@ -71,6 +120,7 @@ begin
   PosText := ZERO_TIME;
   TotalText := ZERO_TIME;
   CanSeek := False;
+  Dur := 0;
   if (FPlayback <> nil) and (FPlayback.State in [psPlaying, psPaused]) then
   begin
     Prog := FPlayback.GetProgress;
@@ -82,6 +132,8 @@ begin
       TotalText := TotalTimeText(Prog, Dur);
     end;
   end;
+  if FFull <> nil then FFull.Seek.Seconds := Dur;
+  if FMini <> nil then FMini.Seek.Seconds := Dur;
   if FFull <> nil then FFull.SetPosition(Prog, PosText, TotalText, CanSeek);
   if FMini <> nil then FMini.SetPosition(Prog, PosText, TotalText, CanSeek);
 end;
@@ -204,7 +256,8 @@ end;
 
 procedure TMainForm.NowViewSeek(Sender: TObject; APos: Double; AFinal: Boolean);
 begin
-  if (not AFinal) or (FPlayback = nil) or not (FPlayback.State in [psPlaying, psPaused]) then Exit;
+  if (not AFinal) or (FPlayback = nil) or not (FPlayback.State in [psPlaying, psPaused]) or
+    SeekIsStale then Exit;
   FPlayback.Seek(EnsureRange(APos, 0, 0.999));
   FLastPlaySec := -2;
 end;
@@ -232,7 +285,7 @@ begin
     else
       Result := False;
     end
-  else if Shift = [] then
+  else if (Shift = []) and not ((Key in [VK_MEDIA_NEXT_TRACK..VK_MEDIA_PLAY_PAUSE]) and MediaKeysTaken) then
     case Key of
       VK_SPACE, VK_MEDIA_PLAY_PAUSE: PlayPause;
       VK_MEDIA_STOP: StopPlayback;

@@ -66,6 +66,7 @@ begin
   FMute.Hint := 'Mute (Ctrl+M)';
   FMute.ShowHint := True;
   FMute.OnClick := @MuteClick;
+  FMute.EveryClick := True;
   FSlider := TAuSlider.Create(Self);
   FSlider.Parent := Bg;
   FSlider.SetBounds(S(50), S(14), S(190), S(32));

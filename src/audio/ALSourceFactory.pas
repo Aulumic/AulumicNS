@@ -90,10 +90,10 @@ type
     // for about 0.7 s after native DSD over ASIO) and for a refused format.
     // 0 = a missing device or a refused format is reported at once.
     SettleMs          : integer;
-    // > 0 = so much silence before the music whenever the device was opened
-    // at another rate or mode than it played last: a DAC that needs a moment
-    // to lock onto a new rate would not play the first note. The silence is
-    // sent in whole device buffers, in the stream's own format.
+    // > 0 = so much silence before the music whenever the device was opened:
+    // a DAC that needs a moment for a new stream, at the rate it played
+    // before too, would not play the first note. The silence is sent in
+    // whole device buffers, in the stream's own format.
     LeadSilenceMs     : integer;
     // The music comes in over a few milliseconds after a seek: a stream that
     // begins in the middle of a wave is a step, which a DAC plays as a click
@@ -102,9 +102,6 @@ type
     // the flag of its track in a cue sheet) plays through the de-emphasis
     // filter
     Deemphasis        : boolean;
-    // What the device played last on this engine (OutputKey; 0 = nothing
-    // yet, or another device)
-    LastOutKey        : Int64;
 
     FToneState        : TToneState;
 
@@ -158,10 +155,6 @@ type
 
 // The output sample rate of a track: its entry in RateMaps, else
 // TargetSampleRate (0 = the input rate)
-// The rate and mode a device runs at as one number (never 0): what
-// TPlayThreadConfig.LastOutKey holds. ARate: the rate of the stream that is
-// opened; ADsd: it carries DSD.
-function  OutputKey(ARate: Cardinal; ADsd: Boolean): Int64;
 function  CalcTargetRate(const ACfg: TPlayThreadConfig; AInputRate: integer): integer;
 // The DSD rate a PCM file of AInputRate is converted to (a multiple of
 // 44.1 kHz; 0 = it stays PCM): PcmToDsd48 for the multiples of 48 kHz,
@@ -240,12 +233,6 @@ uses
 // playback I/O worker (PrepareNextSource). The TPlayThread methods
 // CalculateRGFactor, CalculateReplayGainForFile and CreateSource call these.
 // =============================================================================
-
-function OutputKey(ARate: Cardinal; ADsd: Boolean): Int64;
-begin
-  Result := Int64(ARate) or (Int64(1) shl 40);
-  if ADsd then Result := Result or (Int64(1) shl 41);
-end;
 
 function CalcTargetRate(const ACfg: TPlayThreadConfig; AInputRate: integer): integer;
 var

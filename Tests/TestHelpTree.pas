@@ -6,9 +6,10 @@ unit TestHelpTree;
   Licensed under the GNU General Public License, version 3 (see LICENSE).
 
   The topic list of the help as a tree: the group lines of the help text, the
-  rows the list shows for an open group and the topic being read, and the
+  rows the list shows for the open groups and the topic being read, and the
   help text itself - every topic in one of its eight groups, and the list
-  short enough to be seen whole whichever topic is read.
+  short enough to be seen whole while the group of the topic read is the only
+  one open.
   =============================================================================}
 
 {$mode objfpc}{$H+}
@@ -19,23 +20,26 @@ uses
   Classes, SysUtils, fpcunit, testregistry, AuHelp;
 
 type
+  TOpenGroups = set of 0..31;
+
   TTestHelpTree = class(TTestCase)
   private
     FView: TMdView;
-    function RowsText(AOpen, ACur: Integer): string;
+    function RowsOf(AOpen: TOpenGroups; ACur: Integer): THelpRows;
+    function RowsText(AOpen: TOpenGroups; ACur: Integer): string;
     function IndexOf(const ATitle: string): Integer;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
   published
     procedure AGroupLineNamesTheGroupOfTheTopicsThatFollow;
-    procedure OnlyTheOpenGroupShowsItsTopics;
+    procedure TheOpenGroupsShowTheirTopics;
     procedure OnlyTheTopicBeingReadShowsItsSections;
     procedure AGroupOfOneTopicWithItsNameStandsForIt;
     procedure ATextWithoutGroupsListsEverything;
     procedure ARowIsFoundForWhatIsShown;
     procedure TheHelpHasItsEightGroups;
-    procedure TheListIsSeenWholeAtEveryTopic;
+    procedure TheListIsSeenWholeWithOneGroupOpen;
   end;
 
 implementation
@@ -80,15 +84,25 @@ begin
   Result := -1;
 end;
 
+function TTestHelpTree.RowsOf(AOpen: TOpenGroups; ACur: Integer): THelpRows;
+var
+  O: array of Boolean;
+  I: Integer;
+begin
+  SetLength(O, Length(FView.Groups));
+  for I := 0 to High(O) do O[I] := I in AOpen;
+  Result := HelpListRows(FView.Topics, FView.Groups, O, ACur);
+end;
+
 { the rows as text: "[Group]" for a group, the title with a dot in front for
   each level of indent }
-function TTestHelpTree.RowsText(AOpen, ACur: Integer): string;
+function TTestHelpTree.RowsText(AOpen: TOpenGroups; ACur: Integer): string;
 var
   R: THelpRows;
   I: Integer;
 begin
   Result := '';
-  R := HelpListRows(FView.Topics, FView.Groups, AOpen, ACur);
+  R := RowsOf(AOpen, ACur);
   for I := 0 to High(R) do
   begin
     if I > 0 then Result := Result + ' | ';
@@ -115,23 +129,27 @@ begin
   AssertEquals('Out of range', -1, HelpTopicOf(FView.Topics, 99));
 end;
 
-procedure TTestHelpTree.OnlyTheOpenGroupShowsItsTopics;
+procedure TTestHelpTree.TheOpenGroupsShowTheirTopics;
 begin
-  AssertEquals('Every group closed', 'Before | [First] | [Solo] | [Last]', RowsText(-1, -1));
-  AssertEquals('The first open', 'Before | [First] | .Alpha | .Beta | [Solo] | [Last]', RowsText(0, -1));
-  AssertEquals('The last open', 'Before | [First] | [Solo] | [Last] | .Gamma', RowsText(2, -1));
+  AssertEquals('Every group closed', 'Before | [First] | [Solo] | [Last]', RowsText([], -1));
+  AssertEquals('The first open', 'Before | [First] | .Alpha | .Beta | [Solo] | [Last]', RowsText([0], -1));
+  AssertEquals('The last open', 'Before | [First] | [Solo] | [Last] | .Gamma', RowsText([2], -1));
+  AssertEquals('Two open', 'Before | [First] | .Alpha | .Beta | [Solo] | [Last] | .Gamma', RowsText([0, 2], -1));
+  AssertEquals('Every group open, one topic read: its sections alone',
+    'Before | [First] | .Alpha | .Beta | [Solo] | .Solo one | .Solo two | [Last] | .Gamma | ..Gamma one',
+    RowsText([0, 1, 2], IndexOf('Gamma')));
 end;
 
 procedure TTestHelpTree.OnlyTheTopicBeingReadShowsItsSections;
 begin
   AssertEquals('Alpha is read', 'Before | [First] | .Alpha | ..Alpha one | ..Alpha two | .Beta | [Solo] | [Last]',
-    RowsText(0, IndexOf('Alpha')));
+    RowsText([0], IndexOf('Alpha')));
   AssertEquals('Beta is read: no sections of Alpha', 'Before | [First] | .Alpha | .Beta | [Solo] | [Last]',
-    RowsText(0, IndexOf('Beta')));
+    RowsText([0], IndexOf('Beta')));
   AssertEquals('Its group closed: the sections go with it', 'Before | [First] | [Solo] | [Last]',
-    RowsText(-1, IndexOf('Alpha')));
+    RowsText([], IndexOf('Alpha')));
   AssertEquals('The topic in front of the groups', 'Before | .Before part | [First] | [Solo] | [Last]',
-    RowsText(-1, IndexOf('Before')));
+    RowsText([], IndexOf('Before')));
 end;
 
 procedure TTestHelpTree.AGroupOfOneTopicWithItsNameStandsForIt;
@@ -141,8 +159,8 @@ begin
   AssertEquals('One topic of another name', -1, HelpSoloTopic(FView.Topics, FView.Groups, 2));
   AssertEquals('No such group', -1, HelpSoloTopic(FView.Topics, FView.Groups, 7));
   AssertEquals('Open: its sections right under it, no row of the topic, whichever topic is read',
-    'Before | [First] | [Solo] | .Solo one | .Solo two | [Last]', RowsText(1, -1));
-  AssertEquals('Before | [First] | [Solo] | .Solo one | .Solo two | [Last]', RowsText(1, IndexOf('Solo')));
+    'Before | [First] | [Solo] | .Solo one | .Solo two | [Last]', RowsText([1], -1));
+  AssertEquals('Before | [First] | [Solo] | .Solo one | .Solo two | [Last]', RowsText([1], IndexOf('Solo')));
 end;
 
 procedure TTestHelpTree.ATextWithoutGroupsListsEverything;
@@ -154,7 +172,7 @@ begin
   try
     V.LoadMarkdown('# One' + LF + 'text' + LF + '## One a' + LF + 'text' + LF + '# Two' + LF + 'text' + LF);
     AssertEquals(0, Length(V.Groups));
-    R := HelpListRows(V.Topics, V.Groups, -1, -1);
+    R := HelpListRows(V.Topics, V.Groups, [], -1);
     AssertEquals('Every topic and section', 3, Length(R));
     AssertEquals('A topic at the edge', 0, R[0].Level);
     AssertEquals('A section indented', 1, R[1].Level);
@@ -168,7 +186,7 @@ procedure TTestHelpTree.ARowIsFoundForWhatIsShown;
 var
   R: THelpRows;
 begin
-  R := HelpListRows(FView.Topics, FView.Groups, 0, IndexOf('Alpha'));
+  R := RowsOf([0], IndexOf('Alpha'));
   AssertEquals('A topic of the open group', 2, HelpRowOf(R, FView.Topics, FView.Groups, IndexOf('Alpha')));
   AssertEquals('A section of the topic being read', 4, HelpRowOf(R, FView.Topics, FView.Groups, IndexOf('Alpha two')));
   AssertEquals('A topic of a closed group', -1, HelpRowOf(R, FView.Topics, FView.Groups, IndexOf('Gamma')));
@@ -229,7 +247,7 @@ begin
   AssertEquals(-1, IndexOf('Third-party acknowledgements'));
 end;
 
-procedure TTestHelpTree.TheListIsSeenWholeAtEveryTopic;
+procedure TTestHelpTree.TheListIsSeenWholeWithOneGroupOpen;
 var
   SL: TStringList;
   I, H1, Most: Integer;
@@ -246,7 +264,7 @@ begin
   for I := 0 to High(FView.Topics) do
   begin
     H1 := HelpTopicOf(FView.Topics, I);
-    R := HelpListRows(FView.Topics, FView.Groups, FView.Topics[H1].Group, H1);
+    R := RowsOf([FView.Topics[H1].Group], H1);
     if Length(R) > Most then Most := Length(R);
     AssertTrue(Format('"%s": %d rows, %d fit', [FView.Topics[I].Title, Length(R), ROWS_IN_VIEW]),
       Length(R) <= ROWS_IN_VIEW);

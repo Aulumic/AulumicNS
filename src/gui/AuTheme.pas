@@ -184,6 +184,9 @@ var
     normal one: 1 = normal, ROW_DENSITY_COMPACT = compact rows }
   RowDensity: Single = 1.0;
 
+{ how much wider a place must be for its text at a larger text size than the
+  normal one (never narrower: 1 up to the normal size) }
+function TextGrowth: Single;
 function UIFont(Size: Single = 13; Bold: Boolean = False): TGfxFont;
 { the title of a track or an album where it stands large or as a heading: the
   font Book has a font of its own for it }
@@ -856,6 +859,11 @@ begin
   if ASize < 12.5 then Result := foSmall
   else if ASize < 20 then Result := foText
   else Result := foDisplay;
+end;
+
+function TextGrowth: Single;
+begin
+  if FontScale > 1 then Result := FontScale else Result := 1;
 end;
 
 function UIFont(Size: Single; Bold: Boolean): TGfxFont;

@@ -89,9 +89,14 @@ type
     procedure FreeTileNodes;
     function TileActionNodes: TAuTreeNodeArray;
     function SearchQuery: string;
+    procedure FoundInTile(Index: Integer; APaths: TStringList);
+    procedure ShowFolderInTree(const Dir: string; AFound: TStringList);
     procedure TopResize(Sender: TObject);
     procedure SearchChange(Sender: TObject);
     procedure SearchTimer(Sender: TObject);
+    procedure SearchKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ListKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FocusFirstFound;
     procedure TreeExpanding(Sender: TObject; Node: TAuTreeNode);
     function AddNode(AParent: TAuTreeNode; AType: TLibNodeType; const ACaption, AText, APath: string;
       AIcon: TAuIcon; AHasChildren: Boolean): TAuTreeNode;
@@ -131,12 +136,14 @@ type
     { rebuilds the tree from the library, keeping the opened nodes, the
       selection and the scroll position; a search shown is made again }
     procedure RefreshLibrary;
-    { F5: a folder node is filled again from the library, else RefreshLibrary }
+    { F5: a folder node is filled again from the library (one that is closed
+      stays closed), else RefreshLibrary }
     procedure RefreshCurrentFolder;
     procedure PerformSearch;
     procedure ClearSearch;
     { copies of the tracks of the nodes, in library order per node; virtual
-      folders give the tracks of their targets }
+      folders give the tracks of their targets. A track that several of the
+      nodes hold (a folder and what is in it) comes once. }
     procedure CollectTracks(const ANodes: TAuTreeNodeArray; AList: TTrackList);
     { the selected nodes (the focused one when nothing is selected); with
       the tiles shown: a track node for every track of the selected tiles }
@@ -158,8 +165,8 @@ type
       group that is open and has the focus already the place is kept }
     procedure GoToGroup(AGroup: TLibCategory);
     procedure FocusList;
-    { back to the tree, at the folder of this tile (during a search: at what
-      was found) }
+    { back to the tree, at the folder of this tile. A search is left; of an
+      album found by some of its tracks those are selected. }
     procedure ShowTileInTree(Index: Integer);
     function TileFolder(Index: Integer): string;
     { the controls above the tree in the order the Tab key visits them
@@ -227,6 +234,7 @@ begin
   Search.Search := True;
   Search.Placeholder := 'Search the library (Ctrl+F)';
   Search.OnChange := @SearchChange;
+  Search.OnKeyDown := @SearchKeyDown;
   BtnRail := TAuIconButton.Create(Self);
   BtnRail.Parent := FTop;
   BtnRail.Icon := icSidebar;
@@ -254,6 +262,7 @@ begin
   BtnTiles.Hint := 'Switch between the tree and the album tiles (Ctrl+G)';
   BtnTiles.ShowHint := True;
   BtnTiles.OnClick := @TilesBtnClick;
+  BtnTiles.EveryClick := True;
   FTileNodes := TFPList.Create;
   Tiles := TLibraryTiles.Create(Self);
   Tiles.Parent := Self;
@@ -262,9 +271,11 @@ begin
   Tiles.OnSortChange := @TileSortChange;
   Tiles.OnClearScope := @TileClearScope;
   Tiles.OnCrumbClick := @TileCrumbClick;
+  Tiles.Grid.OnKeyDown := @ListKeyDown;
   Tiles.OnOffline := @TileOffline;
   Tree := TAuTreeView.Create(Self);
   Tree.Parent := Self;
+  Tree.OnKeyDown := @ListKeyDown;
   Tree.Align := alClient;
   Tree.BorderSpacing.Left := S(4);
   Tree.BorderSpacing.Bottom := S(4);
@@ -316,14 +327,15 @@ begin
   Search.SetBounds(X, S(10), Math.Max(S(40), Right - S(6) - X), S(32));
 end;
 
-{ a node's path for the settings file: its captions joined by '|' (a '|' or
-  '%' inside a caption is written as %7C / %25) }
+{ a node's path for the settings file: its parts joined by '|' (a '|' or '%'
+  inside a part is written as %7C / %25, the #2 of NodePath as %02) }
 function PathToText(const APath: string): string;
 begin
   Result := StringReplace(APath, '%', '%25', [rfReplaceAll]);
   Result := StringReplace(Result, '|', '%7C', [rfReplaceAll]);
   Result := StringReplace(Result, #13, ' ', [rfReplaceAll]);
   Result := StringReplace(Result, #10, ' ', [rfReplaceAll]);
+  Result := StringReplace(Result, #2, '%02', [rfReplaceAll]);
   Result := StringReplace(Result, #1, '|', [rfReplaceAll]);
 end;
 
@@ -331,6 +343,7 @@ function TextToPath(const AText: string): string;
 begin
   Result := StringReplace(AText, '|', #1, [rfReplaceAll]);
   Result := StringReplace(Result, '%7C', '|', [rfReplaceAll]);
+  Result := StringReplace(Result, '%02', #2, [rfReplaceAll]);
   Result := StringReplace(Result, '%25', '%', [rfReplaceAll]);
 end;
 
@@ -864,6 +877,8 @@ procedure TLibraryPane.RefreshLibrary;
 var
   State: TLibTreeState;
   Q: string;
+  Closed: TStringList;
+  I: Integer;
 begin
   State := TakeTreeState;
   if FSearchActive then
@@ -873,7 +888,17 @@ begin
     if Length(Q) < 2 then LeaveSearch
     else
     begin
-      SearchTree(Q);
+      { a search opens its groups: those that were closed close again }
+      Closed := TStringList.Create;
+      try
+        for I := 0 to Tree.RootCount - 1 do
+          if not Tree.Roots(I).Expanded then Closed.Add(Tree.Roots(I).Caption);
+        SearchTree(Q);
+        for I := 0 to Tree.RootCount - 1 do
+          if Closed.IndexOf(Tree.Roots(I).Caption) >= 0 then Tree.Collapse(Tree.Roots(I));
+      finally
+        Closed.Free;
+      end;
       PutTreeState(State);
     end;
   end
@@ -893,19 +918,21 @@ procedure TLibraryPane.RefreshCurrentFolder;
 var
   N: TAuTreeNode;
   State: TLibTreeState;
+  WasOpen: Boolean;
 begin
   N := Tree.FocusedNode;
   if (N <> nil) and (NodeType(N) = lntFolder) and not FSearchActive then
   begin
     { the folders opened inside it open again }
     State := TakeTreeState;
+    WasOpen := N.Expanded;
     Tree.BeginUpdate;
     try
       N.Expanded := False;
       N.DeleteChildren;
       N.ChildrenLoaded := False;
       N.HasChildren := True;
-      N.Expanded := True;
+      if WasOpen then N.Expanded := True;
     finally
       Tree.EndUpdate;
     end;
@@ -927,6 +954,51 @@ procedure TLibraryPane.SearchTimer(Sender: TObject);
 begin
   FSearchTimer.Enabled := False;
   PerformSearch;
+end;
+
+{ the first thing a search found, for the keyboard: where nothing has the
+  focus yet }
+procedure TLibraryPane.FocusFirstFound;
+var
+  N: TAuTreeNode;
+begin
+  if FTileMode then
+  begin
+    if (Tiles.Grid.SelCount = 0) and (Tiles.Grid.FocusIndex >= 0) then Tiles.Grid.SelectOnly(Tiles.Grid.FocusIndex);
+    Exit;
+  end;
+  if (Tree.FocusedNode <> nil) or (Tree.RootCount = 0) then Exit;
+  N := Tree.Roots(0);
+  if N.Expanded and (N.Count > 0) then N := N[0];
+  Tree.SelectNode(N);
+end;
+
+{ Down and Enter in the search box: to what was found (a search that is
+  still waiting is made first); nothing found: the box keeps the focus }
+procedure TLibraryPane.SearchKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if (Shift <> []) or not (Key in [VK_DOWN, VK_RETURN]) then Exit;
+  Key := 0;
+  if FSearchTimer.Enabled then
+  begin
+    FSearchTimer.Enabled := False;
+    PerformSearch;
+  end;
+  if FTileMode then
+  begin
+    if Tiles.TileCount = 0 then Exit;
+  end
+  else if Tree.RootCount = 0 then Exit;
+  FocusFirstFound;
+  FocusList;
+end;
+
+{ Escape in the tree or the tiles ends a search, as it does in the box }
+procedure TLibraryPane.ListKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if (Key <> VK_ESCAPE) or (Shift <> []) or (Search.Text = '') then Exit;
+  Key := 0;
+  ClearSearch;
 end;
 
 procedure TLibraryPane.ClearSearch;
@@ -1006,7 +1078,9 @@ begin
             ExcludeTrailingPathDelimiter(MFld[I]), icFolder, True);
         Cat.Expanded := True;
       end;
-      if MArt.Count > 0 then
+      { artists, composers, albums and genres only as far as the tree shows
+        their group }
+      if AppSettings.Data.ShowLibArtist and (MArt.Count > 0) then
       begin
         Cat := AddCategory(NODE_ARTISTS, lcArtists, icArtist);
         Cat.ChildrenLoaded := True;
@@ -1014,7 +1088,6 @@ begin
           AddNode(Cat, lntArtist, CleanNodeText(MArt[I]), MArt[I], '', icArtist, True);
         Cat.Expanded := True;
       end;
-      { the composers of the tracks found, when the Composers group is shown }
       if AppSettings.Data.ShowLibComposer then
       begin
         MCmp := TStringList.Create;
@@ -1032,7 +1105,7 @@ begin
           MCmp.Free;
         end;
       end;
-      if MAlb.Count > 0 then
+      if AppSettings.Data.ShowLibAlbum and (MAlb.Count > 0) then
       begin
         Cat := AddCategory(NODE_ALBUMS, lcAlbums, icAlbum);
         Cat.ChildrenLoaded := True;
@@ -1040,7 +1113,7 @@ begin
           AddNode(Cat, lntAlbum, CleanNodeText(MAlb[I]), MAlb[I], '', icAlbum, True);
         Cat.Expanded := True;
       end;
-      if MGen.Count > 0 then
+      if AppSettings.Data.ShowLibGenre and (MGen.Count > 0) then
       begin
         Cat := AddCategory(NODE_GENRES, lcGenres, icGenre);
         Cat.ChildrenLoaded := True;
@@ -1129,6 +1202,7 @@ begin
         Part.Sort(@SortTracks_ByAlbum);
       AList.AddList(Part);
     end;
+    if Length(ANodes) > 1 then AList.DropRepeats;
   finally
     Part.Free;
   end;
@@ -1281,9 +1355,9 @@ procedure TLibraryPane.FocusList;
 begin
   if FTileMode then
   begin
-    if Tiles.Grid.CanFocus then Tiles.Grid.SetFocus;
+    if Tiles.Grid.CanSetFocus then Tiles.Grid.SetFocus;
   end
-  else if Tree.CanFocus then Tree.SetFocus;
+  else if Tree.CanSetFocus then Tree.SetFocus;
 end;
 
 { what the search box asks for ('' below two characters) }
@@ -1477,8 +1551,8 @@ begin
         SetLength(A, 1);
         A[0] := N;
         CollectTracks(A, L);
-        Crumb := Tree.NodePath(N);
-        Place := Crumb;
+        Place := Tree.NodePath(N);
+        Crumb := PathCaptions(Place);
         CanClear := True;
       end;
       if FLib.GetTrackCount = 0 then EmptyText := LIB_EMPTY_TEXT
@@ -1501,15 +1575,62 @@ end;
 procedure TLibraryPane.ShowTileInTree(Index: Integer);
 var
   Dir: string;
-  I: Integer;
-  N, C, Hit: TAuTreeNode;
-  Searching: Boolean;
+  Found: TStringList;
 begin
   Dir := ExcludeTrailingPathDelimiter(TileFolder(Index));
   if Dir = '' then Exit;
-  Searching := SearchQuery <> '';
-  SetTileMode(False, True);
-  if Searching then Exit;
+  Found := TStringList.Create;
+  try
+    FoundInTile(Index, Found);
+    Found.Sorted := True;
+    { a search is left before the tree comes back, or it would show that }
+    FSearchTimer.Enabled := False;
+    Search.Text := '';
+    FSearchTimer.Enabled := False;
+    SetTileMode(False, True);
+    ShowFolderInTree(Dir, Found);
+  finally
+    Found.Free;
+  end;
+end;
+
+{ the tracks a search found, for a tile of which it did not find all }
+procedure TLibraryPane.FoundInTile(Index: Integer; APaths: TStringList);
+var
+  T: PLibTile;
+  MArt, MAlb, MGen, MFld: TStringList;
+  MTrk: TTrackList;
+  I: Integer;
+begin
+  APaths.UseLocale := False;
+  APaths.CaseSensitive := True;
+  T := Tiles.Tile(Index);
+  if (FLib = nil) or (T = nil) or (SearchQuery = '') or (T^.Found = 0) or (T^.Found >= T^.PathCount) then Exit;
+  MArt := TStringList.Create;
+  MAlb := TStringList.Create;
+  MGen := TStringList.Create;
+  MFld := TStringList.Create;
+  MTrk := TTrackList.Create;
+  try
+    FLib.SearchLibrary(SearchQuery, MArt, MAlb, MGen, MFld, MTrk);
+    for I := 0 to MTrk.Count - 1 do APaths.Add(MTrk[I]^.FilePath);
+  finally
+    MTrk.Free;
+    MFld.Free;
+    MGen.Free;
+    MAlb.Free;
+    MArt.Free;
+  end;
+end;
+
+{ the tree at the folder Dir, opened; the tracks of AFound in it are
+  selected (none: the folder) }
+procedure TLibraryPane.ShowFolderInTree(const Dir: string; AFound: TStringList);
+var
+  I, At: Integer;
+  N, C, Hit: TAuTreeNode;
+  First: Boolean;
+begin
   N := nil;
   for I := 0 to Tree.RootCount - 1 do
     if Category(Tree.Roots(I)) = lcFolders then N := Tree.Roots(I);
@@ -1543,6 +1664,14 @@ begin
   Tree.SelectNode(N);
   Tree.Expand(N);
   Tree.MakeVisible(N);
+  First := True;
+  for I := 0 to N.Count - 1 do
+  begin
+    C := N[I];
+    if (NodeType(C) <> lntTrack) or not AFound.Find(C.Path, At) then Continue;
+    if First then Tree.SelectNode(C) else C.Selected := True;
+    First := False;
+  end;
   FocusList;
 end;
 

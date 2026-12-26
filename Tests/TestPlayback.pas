@@ -78,7 +78,6 @@ type
     FLeadMs   : Integer;    // TPlayThreadConfig.LeadSilenceMs of Play (0 = none)
     FSeekFade : Boolean;    // TPlayThreadConfig.SeekFadeIn of Play
     FDeemph   : Boolean;    // TPlayThreadConfig.Deemphasis of Play
-    FLastOutKey: Int64;     // TPlayThreadConfig.LastOutKey of Play (0 = the device played nothing yet)
     procedure SetUp; override;
     procedure TearDown; override;
     // Starts a play thread on AFile that plays into FRecorder's output
@@ -114,6 +113,7 @@ type
     procedure NextTrackAtAnotherRateReopens;
     procedure SilenceComesBeforeTheMusicAtANewRate;
     procedure NoSilenceWhereTheDeviceGoesOn;
+    procedure SilenceComesAgainAfterALostDevice;
     procedure SeekContinuesAtTheTarget;
     procedure PauseHoldsTheBuffersAndResumes;
     procedure RefusedRateIsReported;
@@ -290,7 +290,6 @@ begin
   FLeadMs    := 0;
   FSeekFade  := False;
   FDeemph    := False;
-  FLastOutKey := 0;
 end;
 
 procedure TPlaybackTestBase.TearDown;
@@ -320,7 +319,6 @@ begin
   C.LeadSilenceMs := FLeadMs;
   C.SeekFadeIn   := FSeekFade;
   C.Deemphasis   := FDeemph;
-  C.LastOutKey   := FLastOutKey;
   C.AutoHeadroom := FHeadroom;
   C.ToneTrebleDB := FTrebleDB;
   C.EqOn         := FEqOn;
@@ -658,7 +656,6 @@ begin
   CheckSilence('After the second track', D, StartB + Int64(LEAD_B + FRAMES_B) * 8, Length(D));
   AssertTrue('Still bit-perfect', FThread.IsBitPerfect);
   AssertEquals('Progress at the end', 1.0, FThread.Progress, 0.0001);
-  AssertTrue('The thread knows what the device played last', FThread.LastOutKey <> 0);
 end;
 
 procedure TTestPlayback.NoSilenceWhereTheDeviceGoesOn;
@@ -668,7 +665,6 @@ const
   FIRST_B  = 100000;
 var
   D: TBytes;
-  Key: Int64;
 begin
   WritePatternWav(FDir + 'a.wav', FRAMES_A, 44100, 0);
   WritePatternWav(FDir + 'b.wav', FRAMES_B, 44100, FIRST_B);
@@ -687,26 +683,43 @@ begin
   CheckSilence('Silence at the very start', D, 0, 2 * FRAMES_44 * 8);
   CheckPattern('The first track', D, 32, 16, 2 * FRAMES_44, 0, FRAMES_A);
   CheckPattern('The second right behind it', D, 32, 16, 2 * FRAMES_44 + FRAMES_A, FIRST_B, FRAMES_B);
-  Key := FThread.LastOutKey;
-
-  { the device is opened again at the rate it played last: no silence }
-  Restart;
-  FLastOutKey := Key;
-  Play(FDir + 'a.wav');
-  AssertTrue('Second play ends', WaitForEnd(END_WAIT_MS));
-  CheckNoError;
-  D := FRecorder.Data;
-  CheckPattern('The track from the first frame of the stream', D, 32, 16, 0, 0, FRAMES_A);
 
   { and without the setting nothing is added anywhere }
   Restart;
   FLeadMs := 0;
-  FLastOutKey := 0;
   Play(FDir + 'a.wav');
-  AssertTrue('Third play ends', WaitForEnd(END_WAIT_MS));
+  AssertTrue('Second play ends', WaitForEnd(END_WAIT_MS));
   CheckNoError;
   D := FRecorder.Data;
   CheckPattern('Switched off: the track from the first frame', D, 32, 16, 0, 0, FRAMES_A);
+end;
+
+{ a device that was gone for a moment is opened again in the middle of the
+  track, at the same rate: silence, then the music from where it was }
+procedure TTestPlayback.SilenceComesAgainAfterALostDevice;
+const
+  FRAMES = 50000;
+  LEAD   = 2 * FRAMES_44;     // 100 ms in buffers of 50 ms
+  LOST   = 6;                 // two buffers of silence, three of music, then this one
+var
+  D: TBytes;
+  Again, Played: Int64;
+begin
+  WritePatternWav(FDir + 'a.wav', FRAMES);
+  FLeadMs := 100;
+  FRecorder.LoseBuffer(LOST);
+  Play(FDir + 'a.wav');
+  AssertTrue('Ends', WaitForEnd(END_WAIT_MS));
+  CheckNoError;
+  AssertEquals('Opened again', 2, FRecorder.OpenCount);
+  D := FRecorder.Data;
+  Again := FRecorder.Opens(1).DataStart div 8;
+  Played := Again - LEAD;
+  AssertTrue('Some music before the loss', Played > 0);
+  CheckSilence('Silence at the start', D, 0, LEAD * 8);
+  CheckPattern('The music until the loss', D, 32, 16, LEAD, 0, Played);
+  CheckSilence('Silence again', D, Again * 8, (Again + LEAD) * 8);
+  CheckPattern('The rest of the music', D, 32, 16, Again + LEAD, Played, FRAMES - Played);
 end;
 
 procedure TTestPlayback.SeekContinuesAtTheTarget;const

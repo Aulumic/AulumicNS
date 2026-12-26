@@ -46,7 +46,7 @@ function SignalRateLine(const AInfo: TSignalInfo): string;
   the device refused (ADsdCap: 0 nothing refused, 1 DSD as a whole, else the
   DSD rate that plays + 1; ADsdCapFresh: a moment ago). '' : nothing. }
 function StatusWarnText(const ASaveNote: string; ADrops: Integer; ADropsFresh: Boolean; ADsdCap: Integer;
-  ADsdCapFresh: Boolean): string;
+  ADsdCapFresh: Boolean; ASkipped: Integer = 0): string;
 
 implementation
 
@@ -61,10 +61,14 @@ begin
 end;
 
 function StatusWarnText(const ASaveNote: string; ADrops: Integer; ADropsFresh: Boolean; ADsdCap: Integer;
-  ADsdCapFresh: Boolean): string;
+  ADsdCapFresh: Boolean; ASkipped: Integer = 0): string;
 begin
   if ASaveNote <> '' then
     Result := ASaveNote
+  else if ASkipped = 1 then
+    Result := 'Skipped a track that cannot be played'
+  else if ASkipped > 1 then
+    Result := Format('Skipped %d tracks that cannot be played', [ASkipped])
   else if (ADrops > 0) and ADropsFresh then
   begin
     if ADrops = 1 then Result := 'Sound interrupted'

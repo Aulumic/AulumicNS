@@ -387,7 +387,7 @@ begin
     First := FPl.EntryCount;
     FPl.AddTracks(L);             // OnChange: stored, the queue follows
     if FPl.LastAddedIndex >= 0 then First := FPl.LastAddedIndex;
-    FToast.ShowToast(SafeFormat('%d tracks added', [L.Count]), FPl.BtnPlaylist.Caption, icPlaylist, 1800);
+    FToast.ShowToast(TracksAddedText(L.Count), FPl.BtnPlaylist.Caption, icPlaylist, 1800);
     if First < FPl.EntryCount then FPl.List.EnsureVisible(FPl.RowOfEntry(First));
   finally
     EndBusy;
@@ -511,7 +511,7 @@ begin
   FCtxMenu.Add('Refresh', @MnRefresh, icRefresh, 'F5');
   FCtxMenu.AddSeparator;
   It := FCtxMenu.Add('Properties...', @MnLibProperties, icTag, 'Alt+Enter');
-  It.Enabled := Node <> nil;
+  It.Enabled := (Node <> nil) and not IsRoot;
 end;
 
 { ---- the tiles of the library pane ---- }

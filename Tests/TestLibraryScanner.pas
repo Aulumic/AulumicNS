@@ -61,6 +61,7 @@ type
     procedure ARebuildKeepsAKnownFileThatCannotBeOpened;
     procedure ALibraryFolderEmptiedLetsItsTracksLeave;
     procedure AMovedFileKeepsItsDateAdded;
+    procedure ANameChangedInCapitalsIsTaken;
     procedure ADamagedThumbnailIsMadeAgainByARefreshScan;
     procedure ARefreshScanClearsThumbnailsNoAlbumHas;
     procedure AWatchedFolderThatGoesLeavesTheOthersWatched;
@@ -763,6 +764,35 @@ end;
 
 { One of the library folders goes away (a USB disk unplugged, the folder
   deleted): the others are still watched }
+{ a folder and a file whose names differ in capitals only are the same track:
+  it takes the new names and keeps the rest }
+procedure TTestLibraryScanner.ANameChangedInCapitalsIsTaken;
+var
+  T: TTrackInfo;
+begin
+  RunScan;
+  AgeLibrary(1300000000);
+  RunScan;
+  AssertFalse('Nothing changed', FLastChange);
+  AssertTrue(FLib.TryGetTrack(FMusic + '\Album A\01 - One.wav', T));
+  AssertEquals('Listed by its file name', '01 - One', T.Title);
+  AssertTrue(RenameFile(FMusic + '\Album A', FMusic + '\ALBUM a'));
+  AssertTrue(RenameFile(FMusic + '\Album A\01 - One.wav', FMusic + '\Album A\01 - ONE.wav'));
+  RunScan;
+  AssertTrue('A change', FLastChange);
+  AssertEquals('No track more or less', 3, FLib.GetTrackCount);
+  AssertTrue(FLib.TryGetTrack(FMusic + '\Album A\01 - One.wav', T));
+  AssertEquals('The path', FMusic + '\ALBUM a\01 - ONE.wav', T.FilePath);
+  AssertEquals('The folder', FMusic + '\ALBUM a', T.FolderDir);
+  AssertEquals('The file name', '01 - ONE.wav', T.FileNameOnly);
+  AssertEquals('The title that is the file name', '01 - ONE', T.Title);
+  AssertEquals('The date it was added stays', 1300000000, T.DateAdded div 10000 * 10000);
+  AssertTrue(FLib.TryGetTrack(FMusic + '\Album A\02 - Two.wav', T));
+  AssertEquals('The other track of the folder', FMusic + '\ALBUM a\02 - Two.wav', T.FilePath);
+  RunScan;
+  AssertFalse('The next scan finds no change', FLastChange);
+end;
+
 procedure TTestLibraryScanner.AWatchedFolderThatGoesLeavesTheOthersWatched;
 var
   A, B: string;

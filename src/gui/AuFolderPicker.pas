@@ -145,6 +145,7 @@ begin
   FBtnUp.IconSize := 16;
   FBtnUp.Hint := 'Up one folder (Backspace)';
   FBtnUp.OnClick := @UpClick;
+  FBtnUp.EveryClick := True;
   FBtnHome := TAuIconButton.Create(Self);
   FBtnHome.Parent := Body;
   FBtnHome.Icon := icHome;

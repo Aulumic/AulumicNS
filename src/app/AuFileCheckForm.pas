@@ -316,9 +316,9 @@ begin
   FSub := AddLabel(Self, '', 24, 0, RES_W - 48);
   FList := TAuListView.Create(Self);
   FList.Parent := Body;
-  FList.AddColumn('Finding', 330);
+  FList.AddColumn('Finding', Round(330 * TextGrowth));
   FList.AddColumn('File', 300, 0, True);
-  FList.AddColumn('Folder', 300);
+  FList.AddColumn('Folder', Round(300 / TextGrowth));
   FList.AutoFit := True;
   FList.MultiSelect := True;
   FList.RowMenu := False;

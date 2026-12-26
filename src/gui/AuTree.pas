@@ -123,6 +123,8 @@ type
     procedure NodeExpandChanged(N: TAuTreeNode);
     procedure NodeRemoved(N: TAuTreeNode);
     procedure CollapseSiblings(N: TAuTreeNode);
+    function TakeOver(N: TAuTreeNode): Boolean;
+    function PathPart(N: TAuTreeNode): string;
   protected
     procedure DoPaint(G: TGfx); override;
     procedure Resize; override;
@@ -137,6 +139,7 @@ type
     function PanBy(DX, DY: Integer): Boolean; override;   // touch
   public
     function ScrollOffset: Integer; override;
+    function TypingText: Boolean; override;
   protected
     procedure ScaleCached(K: Double); override;
   public
@@ -165,9 +168,15 @@ type
     procedure ClearSelection;
     function SelectedNodes: TAuTreeNodeArray;
     function SelCount: Integer;
-    { the captions from the root to the node, joined by #1 (to restore the
-      selection after a restart) }
+    { the parts from the root to the node, joined by #1 (to restore the
+      selection after a restart). A part is the node's caption; where its
+      folder or file does not follow from the parent's, that comes behind it
+      after a #2, so that two nodes of one caption are told apart. For a text
+      to show: PathCaptions. }
     function NodePath(N: TAuTreeNode): string;
+    { the node of this path, or of the last part of it that is there. A part
+      with a folder or file is the node of that, whatever its caption is now;
+      where there is none, the first node with its caption. }
     function FindPath(const APath: string; LoadChildren: Boolean): TAuTreeNode;
     { the node of exactly this path (NodePath), nil when it is gone - FindPath
       gives the last part it finds }
@@ -196,7 +205,30 @@ type
     property OnNodeContext: TAuTreeContextEvent read FOnNodeContext write FOnNodeContext;
   end;
 
+{ the captions alone of a path made by NodePath, joined by #1 }
+function PathCaptions(const APath: string): string;
+
 implementation
+
+function PathCaptions(const APath: string): string;
+var
+  I, N: Integer;
+  Skip: Boolean;
+begin
+  Result := APath;
+  if Pos(#2, APath) = 0 then Exit;
+  N := 0;
+  Skip := False;
+  for I := 1 to Length(APath) do
+  begin
+    if APath[I] = #1 then Skip := False
+    else if APath[I] = #2 then Skip := True;
+    if Skip then Continue;
+    Inc(N);
+    Result[N] := APath[I];
+  end;
+  SetLength(Result, N);
+end;
 
 { ---- TAuTreeNode ---- }
 
@@ -533,19 +565,62 @@ begin
   end;
 end;
 
+{ N is closed: it takes over the selection and the focus of the nodes in it,
+  which are out of sight then (what works on the selection must be what is
+  seen). True: something moved. }
+function TAuTreeView.TakeOver(N: TAuTreeNode): Boolean;
+
+  function Unselect(P: TAuTreeNode): Boolean;
+  var
+    I: Integer;
+  begin
+    Result := False;
+    for I := 0 to P.Count - 1 do
+    begin
+      if P.Children[I].Selected then
+      begin
+        P.Children[I].Selected := False;
+        Result := True;
+      end;
+      if Unselect(P.Children[I]) then Result := True;
+    end;
+  end;
+
+  function Inside(P: TAuTreeNode): Boolean;
+  begin
+    if P = N then Exit(False);
+    while (P <> nil) and (P <> N) do P := P.Parent;
+    Result := P <> nil;
+  end;
+
+begin
+  Result := Unselect(N);
+  if Result then N.Selected := True;
+  if Inside(FFocus) then
+  begin
+    FFocus := N;
+    Result := True;
+  end;
+  if Inside(FAnchor) then FAnchor := N;
+end;
+
 procedure TAuTreeView.CollapseSiblings(N: TAuTreeNode);
 var
   P: TAuTreeNode;
   I: Integer;
+  Moved: Boolean;
 begin
   P := N.Parent;
   if P = nil then Exit;
+  Moved := False;
   for I := 0 to P.Count - 1 do
     if (P.Children[I] <> N) and P.Children[I].FExpanded then
     begin
       P.Children[I].FExpanded := False;
+      if TakeOver(P.Children[I]) then Moved := True;
       if Assigned(FOnCollapsed) then FOnCollapsed(Self, P.Children[I]);
     end;
+  if Moved then DoSelChange;
 end;
 
 procedure TAuTreeView.Expand(N: TAuTreeNode);
@@ -582,16 +657,14 @@ end;
 
 procedure TAuTreeView.Collapse(N: TAuTreeNode);
 var
-  P: TAuTreeNode;
+  Moved: Boolean;
 begin
   if (N = nil) or not N.FExpanded then Exit;
   N.FExpanded := False;
-  { a selected / focused node inside the collapsed branch moves to N }
-  P := FFocus;
-  while (P <> nil) and (P <> N) do P := P.Parent;
-  if (P = N) and (FFocus <> N) then FFocus := N;
+  Moved := TakeOver(N);
   NodeExpandChanged(N);
   if Assigned(FOnCollapsed) then FOnCollapsed(Self, N);
+  if Moved then DoSelChange;
 end;
 
 procedure TAuTreeView.Toggle(N: TAuTreeNode);
@@ -613,9 +686,17 @@ procedure TAuTreeView.CollapseAll;
     end;
   end;
 
+var
+  I: Integer;
+  Moved: Boolean;
 begin
   Walk(FRoot);
+  Moved := False;
+  for I := 0 to FRoot.Count - 1 do
+    if TakeOver(FRoot.Children[I]) then Moved := True;
   Changed;
+  if FFocus <> nil then MakeVisible(FFocus);
+  if Moved then DoSelChange;
 end;
 
 procedure TAuTreeView.MakeVisible(N: TAuTreeNode);
@@ -767,12 +848,22 @@ begin
   DoSelChange;
 end;
 
+{ a node's part of its path (see NodePath) }
+function TAuTreeView.PathPart(N: TAuTreeNode): string;
+begin
+  Result := N.Caption;
+  if N.Path = '' then Exit;
+  if (N.Parent <> nil) and (N.Parent.Path <> '') and
+     (IncludeTrailingPathDelimiter(N.Parent.Path) + N.Caption = N.Path) then Exit;
+  Result := Result + #2 + N.Path;
+end;
+
 function TAuTreeView.NodePath(N: TAuTreeNode): string;
 begin
   Result := '';
   while (N <> nil) and (N <> FRoot) do
   begin
-    if Result = '' then Result := N.Caption else Result := N.Caption + #1 + Result;
+    if Result = '' then Result := PathPart(N) else Result := PathPart(N) + #1 + Result;
     N := N.Parent;
   end;
 end;
@@ -785,39 +876,49 @@ end;
 
 function TAuTreeView.FindPath(const APath: string; LoadChildren: Boolean): TAuTreeNode;
 var
-  Parts: TStringList;
+  Part, Cap, Way: string;
   P, C: TAuTreeNode;
-  I, J: Integer;
+  From, Till, J: Integer;
 begin
   Result := nil;
   if APath = '' then Exit;
-  Parts := TStringList.Create;
-  try
-    Parts.Delimiter := #1;
-    Parts.StrictDelimiter := True;
-    Parts.DelimitedText := APath;
-    P := FRoot;
-    for I := 0 to Parts.Count - 1 do
+  P := FRoot;
+  From := 1;
+  while From <= Length(APath) + 1 do
+  begin
+    Till := From;
+    while (Till <= Length(APath)) and (APath[Till] <> #1) do Inc(Till);
+    Part := Copy(APath, From, Till - From);
+    From := Till + 1;
+    Cap := PathCaptions(Part);
+    Way := Copy(Part, Length(Cap) + 2, MaxInt);
+    if (P <> FRoot) and not P.ChildrenLoaded and LoadChildren then
     begin
-      if (P <> FRoot) and not P.ChildrenLoaded and LoadChildren then
+      if Assigned(FOnExpanding) then FOnExpanding(Self, P);
+      P.ChildrenLoaded := True;
+      FRowsDirty := True;
+    end;
+    { the node of this folder or file, or of this very part, else the first
+      with its caption }
+    C := nil;
+    for J := 0 to P.Count - 1 do
+      if (Way <> '') and (P.Children[J].Path = Way) then
       begin
-        if Assigned(FOnExpanding) then FOnExpanding(Self, P);
-        P.ChildrenLoaded := True;
-        FRowsDirty := True;
-      end;
-      C := nil;
-      for J := 0 to P.Count - 1 do
-        if P.Children[J].Caption = Parts[I] then
+        C := P.Children[J];
+        Break;
+      end
+      else if P.Children[J].Caption = Cap then
+      begin
+        if C = nil then C := P.Children[J];
+        if (Way = '') and (PathPart(P.Children[J]) = Part) then
         begin
           C := P.Children[J];
           Break;
         end;
-      if C = nil then Break;
-      P := C;
-      Result := C;
-    end;
-  finally
-    Parts.Free;
+      end;
+    if C = nil then Break;
+    P := C;
+    Result := C;
   end;
 end;
 
@@ -1066,6 +1167,9 @@ var
 begin
   inherited KeyDown(Key, Shift);
   if Key = 0 then Exit;
+  { a key that moves ends the name being typed }
+  if Key in [VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_HOME, VK_END, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE] then
+    FTypeText := '';
   R := RowOf(FFocus);
   case Key of
     VK_UP: MoveFocusRow(R - 1, Shift);
@@ -1122,7 +1226,7 @@ var
   I, Start, N: Integer;
   U: string;
 begin
-  if GetTickCount64 - FTypeTick > 900 then FTypeText := '';
+  if GetTickCount64 - FTypeTick > TYPE_AHEAD_MS then FTypeText := '';
   FTypeTick := GetTickCount64;
   FTypeText := FTypeText + Ch;
   U := UTF8LowerCase(FTypeText);
@@ -1138,10 +1242,17 @@ begin
     end;
 end;
 
+function TAuTreeView.TypingText: Boolean;
+begin
+  Result := (FTypeText <> '') and (GetTickCount64 - FTypeTick <= TYPE_AHEAD_MS);
+end;
+
 procedure TAuTreeView.UTF8KeyPress(var UTF8Key: TUTF8Char);
 begin
   inherited UTF8KeyPress(UTF8Key);
-  if (UTF8Key <> '') and (UTF8Key[1] >= ' ') and not ((Length(UTF8Key) = 1) and (UTF8Key[1] in ['+', '-'])) then
+  { a space only within a name being typed (alone it is Play / Pause) }
+  if (UTF8Key <> '') and (UTF8Key[1] >= ' ') and not ((Length(UTF8Key) = 1) and (UTF8Key[1] in ['+', '-'])) and
+     not ((UTF8Key = ' ') and not TypingText) then
   begin
     TypeAhead(UTF8Key);
     UTF8Key := '';

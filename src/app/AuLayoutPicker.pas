@@ -110,6 +110,7 @@ end;
 constructor TLayoutPicker.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
+  EnterIsDefault := True;
   Height := S(LayoutPickerHeight);
   FHoverIdx := -1;
   TabStop := True;

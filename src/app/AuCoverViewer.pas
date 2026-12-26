@@ -158,12 +158,14 @@ begin
   FPrev.Hint := HINT_COVER_PREV;
   FPrev.ShowHint := True;
   FPrev.OnClick := @PrevClick;
+  FPrev.EveryClick := True;
   FNext := TAuIconButton.Create(Self);
   FNext.Parent := Body;
   FNext.Icon := icChevronRight;
   FNext.Hint := HINT_COVER_NEXT;
   FNext.ShowHint := True;
   FNext.OnClick := @NextClick;
+  FNext.EveryClick := True;
   FInfo := AddLabel(Self, '', 20, 0, 600);
   FInfo.FontSize := 12;
   FInfo.HAlign := 1;

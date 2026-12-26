@@ -835,8 +835,9 @@ begin
   FFocusRow := N;
   if (ssShift in Shift) and FMultiSelect and (FAnchorRow >= 0) then
     SelectRange(FAnchorRow, N, ssCtrl in Shift)
-  else if not (ssCtrl in Shift) then
+  else if not ((ssCtrl in Shift) and FMultiSelect) then
   begin
+    { (in a list of one choice the row with the frame is the chosen one) }
     SelectRange(N, N, False);
     FAnchorRow := N;
   end;
@@ -1125,7 +1126,7 @@ begin
     VK_LEFT: FHScroll.Position := FHScroll.Position - S(40);
     VK_RIGHT: FHScroll.Position := FHScroll.Position + S(40);
     VK_SPACE:
-      if (ssCtrl in Shift) and (FFocusRow >= 0) then
+      if (ssCtrl in Shift) and FMultiSelect and (FFocusRow >= 0) then
       begin
         SetSelected(FFocusRow, not FSel[FFocusRow]);
         DoSelChange;

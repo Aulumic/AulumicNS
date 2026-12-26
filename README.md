@@ -17,6 +17,7 @@ Aulumic is one program file, `AulumicNS.exe` (NS stands for Native Sound). It ne
 - Lossless, Ogg Vorbis and Opus files with more than two channels (5.1, for example) play as a stereo mix.
 - Cue files (.cue): an album stored as one file plays as its tracks, and never shows twice. The cue sheet may also be a tag inside a FLAC or APE file. Cue files of older rips in Cyrillic, Japanese, Chinese, Korean or other code pages are recognized.
 - Gapless playback, and Stop after current track.
+- The media keys of a keyboard work while another program is in front, and Windows shows the playing track with its cover and buttons.
 - De-emphasis for CDs made with pre-emphasis: tracks marked in their cue sheet or by a tag play through the matching filter.
 - A resampler you can leave off, or set up in detail (quality, phase, bandwidth, anti-aliasing).
 - PCM to DSD, for a DAC that treats DSD differently from PCM: all music can go out as DSD64 to DSD512.

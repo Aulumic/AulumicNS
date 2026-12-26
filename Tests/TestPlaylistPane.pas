@@ -32,6 +32,13 @@ type
     FChanges: Integer;
     function Lookup(const APath: string; out ATrack: TTrackInfo): Boolean;
     procedure PaneChanged(Sender: TObject);
+    procedure TwoAlbums(AFirst, ASecond: Integer);
+    procedure Pick(const AEntries: array of Integer);
+    function TitleOrder: string;
+    function DropOn(ARow: Integer; AUpper: Boolean): string;
+    function Picked: string;
+    function LitTracks: string;
+    procedure ClickRow(ARow: Integer; AShift: TShiftState);
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -67,15 +74,29 @@ type
     procedure ALineUpOnMostTracksIsNotShownAGuestIs;
     procedure TagsReadAgainWithoutAChangeChangeNothing;
     procedure EntriesRemovedByIdAreTheOnesMeant;
+    procedure ATrackDraggedInItsAlbumGoesWhereItIsDropped;
+    procedure SeveralTracksOfAnAlbumMoveTogether;
+    procedure AnAlbumIsNotSplitByWhatComesFromOutside;
+    procedure ADropOnThePinnedHeaderGoesUnderIt;
+    procedure ADropOnItsOwnPlaceChangesNothing;
+    procedure RemovingSelectsTheTrackAfterTheGap;
+    procedure RemovingATrackNeverSelectsAnAlbum;
+    procedure AShiftRangeHoldsWhatIsLit;
+    procedure ACtrlClickTakesATrackOutOfItsAlbum;
+    procedure ClosedAlbumsKeepTheSelectionOnTheirHeaders;
+    procedure AnAlbumStaysSelectedInAnotherView;
+    procedure ACopyIsKnownInEveryOrder;
+    procedure OneTrackIsOneTrackInTheTexts;
   end;
 
 implementation
 
 uses
-  Types, LCLType, DateUtils, uAppConsts, uSignalText, AuTheme, AuControls, uSettingsManager, AuPrefs;
+  Types, LCLType, Controls, DateUtils, uAppConsts, uSignalText, AuTheme, AuControls, uSettingsManager, AuPrefs;
 
 type
   TOpenPanel = class(TAuPanel);   // to call its protected AdjustClientRect
+  TOpenList = class(TAuGroupList);   // its protected key and mouse routines
 
 const
   ADDED_UNIX = 1500000000;   // 14 Jul 2017
@@ -100,9 +121,465 @@ begin
   Inc(FChanges);
 end;
 
+{ ---- dragging in a playlist grouped by album ---- }
+
+{ two albums, their tracks named A, B, C ... through both }
+procedure TTestPlaylistPane.TwoAlbums(AFirst, ASecond: Integer);
+var
+  I, A: Integer;
+  T: TTrackInfo;
+begin
+  FTracks.Clear;
+  for I := 0 to AFirst + ASecond - 1 do
+  begin
+    A := Ord(I >= AFirst);
+    T := Default(TTrackInfo);
+    T.FilePath := Format('C:\Music\%d\%.2d.flac', [A, I]);
+    T.FolderDir := ExtractFileDir(T.FilePath);
+    T.Title := Chr(Ord('A') + I);
+    T.Artist := 'An Artist';
+    T.AlbumArtist := 'An Artist';
+    T.Album := Format('Album %d', [A]);
+    FTracks.Add(T);
+  end;
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False, psAdded);
+  FPane.Clear;
+  FPane.AddTracks(FTracks);
+end;
+
+{ these entries selected, as before a drag }
+procedure TTestPlaylistPane.Pick(const AEntries: array of Integer);
+var
+  R, I: Integer;
+begin
+  FPane.List.ClearSelection;
+  for R := 0 to FPane.List.RowCount - 1 do
+    if FPane.List.Kind[R] = rkItem then
+      for I := 0 to High(AEntries) do
+        if FPane.List.Data[R] = AEntries[I] then FPane.List.Selected[R] := True;
+end;
+
+function TTestPlaylistPane.TitleOrder: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to FPane.EntryCount - 1 do Result := Result + FPane.Entry(I).Title;
+end;
+
+{ the selected tracks dropped on the upper or lower half of row ARow; the
+  order after it }
+function TTestPlaylistPane.DropOn(ARow: Integer; AUpper: Boolean): string;
+var
+  R: TRect;
+  Y, At, MarkRow: Integer;
+  MarkAbove: Boolean;
+begin
+  R := FPane.List.RowRect(ARow);
+  if AUpper then Y := R.Top + 2 else Y := R.Bottom - 3;
+  At := FPane.InsertIndexAt(Y, MarkRow, MarkAbove, True);
+  FPane.MoveEntries(FPane.SelectedEntries, At);
+  Result := TitleOrder;
+end;
+
+{ rows: 0 the first album's header, 1 .. 5 A .. E, 6 the second one's, 7 .. 9 F .. H }
+procedure TTestPlaylistPane.ATrackDraggedInItsAlbumGoesWhereItIsDropped;
+var
+  R: TRect;
+  MarkRow: Integer;
+  MarkAbove: Boolean;
+begin
+  TwoAlbums(5, 3);
+  Pick([4]);
+  AssertEquals('E before B', 'AEBCDFGH', DropOn(2, True));
+  AssertEquals('It stays selected', 1, Length(FPane.SelectedEntries));
+  AssertEquals('at its new place', 1, FPane.SelectedEntries[0]);
+  AssertEquals('One album still, and the other', 10, FPane.List.RowCount);
+  AssertEquals('And back behind D', 'ABCDEFGH', DropOn(5, False));
+  Pick([0]);
+  AssertEquals('A behind C', 'BCADEFGH', DropOn(3, False));
+  AssertEquals('Back before B', 'ABCDEFGH', DropOn(1, True));
+  Pick([2]);
+  AssertEquals('C on the header: the first of its album', 'CABDEFGH', DropOn(0, False));
+  AssertEquals('and back', 'ABCDEFGH', DropOn(3, False));
+  Pick([2]);
+  AssertEquals('The upper half of its header too', 'CABDEFGH', DropOn(0, True));
+  AssertEquals('and back', 'ABCDEFGH', DropOn(3, False));
+  AssertEquals('Stored in the new order', 'C', FPane.ToEntries[2].Title);
+
+  { in the last album, and the marker at the place it goes to }
+  Pick([7]);
+  R := FPane.List.RowRect(7);
+  AssertEquals('Where H goes', 5, FPane.InsertIndexAt(R.Top + 2, MarkRow, MarkAbove, True));
+  AssertEquals('The marker at F', 7, MarkRow);
+  AssertTrue('above it', MarkAbove);
+  AssertEquals('H before F', 'ABCDEHFG', DropOn(7, True));
+end;
+
+procedure TTestPlaylistPane.SeveralTracksOfAnAlbumMoveTogether;
+begin
+  TwoAlbums(5, 3);
+  Pick([0, 2]);
+  AssertEquals('A and C behind D', 'BDACEFGH', DropOn(4, False));
+  AssertEquals('Both selected', 2, Length(FPane.SelectedEntries));
+  AssertEquals('The first of them', 2, FPane.SelectedEntries[0]);
+  AssertEquals('To the top', 'ACBDEFGH', DropOn(1, True));
+end;
+
+procedure TTestPlaylistPane.AnAlbumIsNotSplitByWhatComesFromOutside;
+var
+  R: TRect;
+  MarkRow: Integer;
+  MarkAbove: Boolean;
+begin
+  { a track of the other album }
+  TwoAlbums(5, 3);
+  Pick([4]);
+  AssertEquals('E on G: behind the album', 'ABCDFGHE', DropOn(8, True));
+  { tracks of both }
+  TwoAlbums(5, 3);
+  Pick([0, 6]);
+  AssertEquals('A and G on C: behind the album', 'BCDEAGFH', DropOn(3, True));
+  { a whole album }
+  TwoAlbums(5, 3);
+  Pick([5, 6, 7]);
+  AssertEquals('The second album on B', 'ABCDEFGH', DropOn(2, True));
+  AssertEquals('and on the first one''s header', 'FGHABCDE', DropOn(0, True));
+  { music from the library or from Explorer, whatever is selected }
+  TwoAlbums(5, 3);
+  Pick([4]);
+  R := FPane.List.RowRect(2);
+  AssertEquals('Behind the album', 5, FPane.InsertIndexAt(R.Top + 2, MarkRow, MarkAbove));
+  AssertEquals('The marker under its last track', 5, MarkRow);
+  AssertFalse('below it', MarkAbove);
+end;
+
+{ in a long album that was scrolled its header covers the top of the list:
+  a drop on it goes to the place just under it, where the marker is, not to
+  the album's first track out of sight }
+procedure TTestPlaylistPane.ADropOnThePinnedHeaderGoesUnderIt;
+var
+  R: TRect;
+  Header, At, MarkRow, First, Scroll: Integer;
+  MarkAbove: Boolean;
+begin
+  FPane.SetBounds(0, 0, 800, 260);
+  TwoAlbums(20, 3);
+  FPane.List.StickyHeaders := True;
+  FPane.List.ScrollTo(FPane.List.RowRect(9).Top - FPane.List.RowRect(0).Top);
+  Header := FPane.List.RowAtPoint(100, 4);
+  AssertEquals('The header is pinned', 0, Header);
+  R := FPane.List.RowRect(Header);
+  First := FPane.List.Data[FPane.List.RowAtPoint(100, R.Bottom + 2)];
+  AssertTrue('Scrolled into the album', First > 3);
+  Pick([15]);
+  At := FPane.InsertIndexAt(R.Top + 3, MarkRow, MarkAbove, True);
+  AssertTrue(Format('Under the header: %d, first seen %d', [At, First]), (At = First) or (At = First + 1));
+  AssertEquals('The marker at the header', 0, MarkRow);
+  AssertFalse('under it', MarkAbove);
+  Scroll := FPane.List.ScrollOffset;
+  FPane.MoveEntries(FPane.SelectedEntries, At);
+  AssertEquals('P is there', 'P', FPane.Entry(At).Title);
+  AssertEquals('The list stays where it was', Scroll, FPane.List.ScrollOffset);
+end;
+
+{ a click with a small movement is a drag that ends where it began }
+procedure TTestPlaylistPane.ADropOnItsOwnPlaceChangesNothing;
+begin
+  TwoAlbums(5, 3);
+  FPane.OnChange := @PaneChanged;
+  FChanges := 0;
+  Pick([1]);
+  AssertEquals('B on itself', 'ABCDEFGH', DropOn(2, True));
+  AssertEquals('B on its lower half', 'ABCDEFGH', DropOn(2, False));
+  AssertEquals('B behind A', 'ABCDEFGH', DropOn(1, False));
+  AssertEquals('Nothing is stored', 0, FChanges);
+  AssertEquals('B is still selected', 1, FPane.SelectedEntries[0]);
+  Pick([1, 2]);
+  AssertEquals('B and C on C', 'ABCDEFGH', DropOn(3, False));
+  AssertEquals('Nothing either', 0, FChanges);
+  AssertEquals('B and C behind D', 'ADBCEFGH', DropOn(4, False));
+  AssertEquals('Stored once', 1, FChanges);
+end;
+
 { F5, a finished tag batch: the entries again from the library. When no tag
   changed, the playlist has not changed - no save, no new play queue (which
   would shuffle again) }
+{ ---- selecting and removing in a playlist grouped by album ---- }
+
+{ the titles of the tracks an action on the selection works on }
+function TTestPlaylistPane.Picked: string;
+var
+  E: TIntArray;
+  I: Integer;
+begin
+  Result := '';
+  E := FPane.SelectedEntries;
+  for I := 0 to High(E) do Result := Result + FPane.Entry(E[I]).Title;
+end;
+
+{ the titles of the tracks that are lit in the list }
+function TTestPlaylistPane.LitTracks: string;
+var
+  R: Integer;
+begin
+  Result := '';
+  for R := 0 to FPane.List.RowCount - 1 do
+    if FPane.List.Selected[R] and (FPane.List.Kind[R] = rkItem) then
+      Result := Result + FPane.Entry(FPane.List.Data[R]).Title;
+end;
+
+procedure TTestPlaylistPane.ClickRow(ARow: Integer; AShift: TShiftState);
+var
+  R: TRect;
+begin
+  { the pane lays its list out when it is shown; here the list gets a size }
+  FForm.HandleNeeded;
+  if FPane.List.ClientHeight < 100 then
+  begin
+    FPane.List.SetBounds(0, 40, 800, 560);
+    FPane.List.HandleNeeded;
+  end;
+  AssertTrue('the list has its size', FPane.List.ClientHeight > 300);
+  FPane.List.FocusOnClick := False;
+  FPane.List.EnsureVisible(ARow);
+  R := FPane.List.RowRect(ARow);
+  TOpenList(FPane.List).MouseDown(mbLeft, AShift + [ssLeft], 300, (R.Top + R.Bottom) div 2);
+  TOpenList(FPane.List).MouseUp(mbLeft, AShift, 300, (R.Top + R.Bottom) div 2);
+end;
+
+{ rows: header, A .. E, header, F .. H }
+procedure TTestPlaylistPane.RemovingSelectsTheTrackAfterTheGap;
+begin
+  TwoAlbums(5, 3);
+  ClickRow(2, []);
+  ClickRow(4, [ssShift]);
+  AssertEquals('BCD', Picked);
+  FPane.RemoveSelection;
+  AssertEquals('AEFGH', TitleOrder);
+  AssertEquals('the first one behind the gap', 'E', Picked);
+
+  { selected from the last one up }
+  TwoAlbums(5, 3);
+  ClickRow(4, []);
+  ClickRow(2, [ssShift]);
+  FPane.RemoveSelection;
+  AssertEquals('E', Picked);
+
+  { the last tracks of the playlist: the one before them }
+  TwoAlbums(5, 3);
+  ClickRow(8, []);
+  ClickRow(9, [ssShift]);
+  FPane.RemoveSelection;
+  AssertEquals('ABCDEF', TitleOrder);
+  AssertEquals('F', Picked);
+
+  { all of them }
+  FPane.List.SelectAll;
+  FPane.RemoveSelection;
+  AssertEquals(0, FPane.EntryCount);
+  FPane.RemoveSelection;
+end;
+
+procedure TTestPlaylistPane.RemovingATrackNeverSelectsAnAlbum;
+var
+  G: TGroupingMode;
+begin
+  for G := gmAlbum to gmFolder do
+  begin
+    TwoAlbums(2, 3);
+    FPane.SetView(G, '%album%', '%title%', '', False, psAdded);
+    FPane.Rebuild;
+    ClickRow(2, []);
+    AssertEquals('B', Picked);
+    FPane.RemoveSelection;
+    AssertEquals('the first track of the next album', 'C', Picked);
+    FPane.RemoveSelection;
+    AssertEquals('one track went', 'ADE', TitleOrder);
+    AssertEquals('D', Picked);
+  end;
+
+  { the next album is closed: the track before }
+  TwoAlbums(3, 3);
+  FPane.List.Collapsed[4] := True;
+  ClickRow(3, []);
+  FPane.RemoveSelection;
+  AssertEquals('B', Picked);
+  FPane.RemoveSelection;
+  FPane.RemoveSelection;
+  AssertEquals('the open album is gone', 'DEF', TitleOrder);
+  AssertEquals('and the closed one is not selected', '', Picked);
+  FPane.RemoveSelection;
+  AssertEquals('DEF', TitleOrder);
+
+  { an album was removed by its header: the next header }
+  TwoAlbums(3, 3);
+  ClickRow(0, []);
+  AssertEquals('ABC', Picked);
+  FPane.RemoveSelection;
+  AssertEquals('DEF', Picked);
+  AssertTrue(FPane.List.Selected[0]);
+end;
+
+procedure TTestPlaylistPane.AShiftRangeHoldsWhatIsLit;
+var
+  K: Word;
+begin
+  TwoAlbums(3, 3);
+  ClickRow(2, []);
+  ClickRow(5, [ssShift]);
+  AssertEquals('BCD', Picked);
+  AssertEquals('BCD', LitTracks);
+  AssertFalse('the header in between', FPane.List.Selected[4]);
+  ClickRow(7, [ssShift]);
+  AssertEquals('to the end', 'BCDEF', Picked);
+  AssertTrue('the whole album: its header too', FPane.List.Selected[4]);
+  AssertFalse('not the album that begins in front', FPane.List.Selected[0]);
+  { from a header into its album }
+  ClickRow(4, []);
+  AssertEquals('DEF', Picked);
+  ClickRow(6, [ssShift]);
+  AssertEquals('DE', Picked);
+  { a header that is clicked always brings its whole album, the lit rows too }
+  ClickRow(6, []);
+  ClickRow(4, [ssShift]);
+  AssertEquals('DEF', Picked);
+  AssertEquals('DEF', LitTracks);
+  ClickRow(2, []);
+  ClickRow(4, [ssShift]);
+  AssertEquals('BCDEF', LitTracks);
+  ClickRow(5, []);
+  ClickRow(0, [ssShift]);
+  AssertEquals('ABCD', LitTracks);
+  { from header to header: both albums }
+  ClickRow(0, []);
+  ClickRow(4, [ssShift]);
+  AssertEquals('ABCDEF', Picked);
+  { the same with the keys }
+  ClickRow(3, []);
+  K := VK_DOWN;
+  TOpenList(FPane.List).KeyDown(K, [ssShift]);
+  AssertEquals('on the header: its album', 'CDEF', Picked);
+  K := VK_DOWN;
+  TOpenList(FPane.List).KeyDown(K, [ssShift]);
+  AssertEquals('CD', Picked);
+  { closed albums }
+  FPane.CollapseAll;
+  ClickRow(0, []);
+  ClickRow(4, [ssShift]);
+  AssertEquals('ABCDEF', Picked);
+end;
+
+procedure TTestPlaylistPane.ACtrlClickTakesATrackOutOfItsAlbum;
+begin
+  TwoAlbums(3, 3);
+  ClickRow(0, []);
+  AssertEquals('a header lights its tracks', 'ABC', LitTracks);
+  AssertEquals('one album counts as one', 1, FPane.List.SelCount);
+  { a press on one of them may begin a drag of all; let go, it is the one }
+  ClickRow(2, []);
+  AssertEquals('B', LitTracks);
+  ClickRow(0, []);
+  ClickRow(2, [ssCtrl]);
+  AssertEquals('AC', Picked);
+  AssertEquals('AC', LitTracks);
+  ClickRow(2, [ssCtrl]);
+  AssertEquals('ABC', Picked);
+  { the header takes its tracks with it }
+  ClickRow(0, [ssCtrl]);
+  AssertEquals('ABC', Picked);
+  ClickRow(0, [ssCtrl]);
+  AssertEquals('', Picked);
+  FPane.List.SelectAll;
+  ClickRow(6, [ssCtrl]);
+  AssertEquals('ABCDF', Picked);
+end;
+
+procedure TTestPlaylistPane.ClosedAlbumsKeepTheSelectionOnTheirHeaders;
+begin
+  TwoAlbums(3, 3);
+  ClickRow(6, []);
+  FPane.CollapseAll;
+  AssertTrue('the header of its album', FPane.List.Selected[4]);
+  AssertFalse('not the other', FPane.List.Selected[0]);
+  AssertEquals('DEF', Picked);
+  AssertEquals('', LitTracks);
+  FPane.ExpandAll;
+  AssertEquals('DEF', Picked);
+  AssertEquals('DEF', LitTracks);
+  { nothing was selected: nothing is }
+  FPane.List.ClearSelection;
+  FPane.CollapseAll;
+  AssertEquals(0, FPane.List.SelCount);
+end;
+
+procedure TTestPlaylistPane.AnAlbumStaysSelectedInAnotherView;
+var
+  Kept: TPlSelection;
+
+  procedure Show_(G: TGroupingMode);
+  begin
+    Kept := FPane.TakeSelection;
+    FPane.SetView(G, '%album%', '%title%', '', False, psAdded);
+    FPane.Rebuild;
+    FPane.PutSelection(Kept);
+  end;
+
+begin
+  FForm.HandleNeeded;
+  TwoAlbums(3, 3);
+  ClickRow(4, []);
+  AssertEquals('DEF', Picked);
+  Show_(gmFolder);
+  AssertEquals('by folder', 'DEF', Picked);
+  AssertTrue('by its header', FPane.List.Selected[4]);
+  Show_(gmFlat);
+  AssertEquals('in a flat list', 'DEF', Picked);
+  AssertEquals('DEF', LitTracks);
+  Show_(gmAlbum);
+  AssertEquals('by album again', 'DEF', Picked);
+end;
+
+{ a file that is in the playlist twice: the number of a copy goes by the order
+  added, whatever order is shown }
+procedure TTestPlaylistPane.ACopyIsKnownInEveryOrder;
+var
+  Path: string;
+  Id, E: Integer;
+begin
+  TwoAlbums(3, 1);
+  FTracks.Add(FTracks[1]^);
+  FPane.Clear;
+  FPane.AddTracks(FTracks);
+  AssertEquals('ABCDB', TitleOrder);
+  Path := FPane.Entry(1).FilePath;
+  AssertEquals(0, FPane.CopyOfEntry(1));
+  AssertEquals(1, FPane.CopyOfEntry(4));
+  AssertEquals(1, FPane.IndexOfCopy(Path, 0));
+  AssertEquals(4, FPane.IndexOfCopy(Path, 1));
+  AssertEquals('no such copy: the last', 4, FPane.IndexOfCopy(Path, 5));
+  AssertEquals('not in the list', -1, FPane.IndexOfCopy('C:\none.flac', 0));
+  Id := FPane.Entry(4).Id;
+  FPane.SetView(gmAlbum, '%album%', '%title%', '', False, psAdded, True);
+  FPane.Resort;
+  AssertEquals('the last album first', 'BDABC', TitleOrder);
+  E := FPane.IndexOfId(Id);
+  AssertEquals(0, E);
+  AssertEquals('still the second copy', 1, FPane.CopyOfEntry(E));
+  AssertEquals(E, FPane.IndexOfCopy(Path, 1));
+  AssertEquals('as shown: the first', E, FPane.IndexOfCopy(Path, 0, True));
+end;
+
+procedure TTestPlaylistPane.OneTrackIsOneTrackInTheTexts;
+begin
+  AssertEquals('1 track added', TracksAddedText(1));
+  AssertEquals('12 tracks added', TracksAddedText(12));
+  AssertEquals('1 dead item removed', DeadItemsRemovedText(1));
+  AssertEquals('3 dead items removed', DeadItemsRemovedText(3));
+  AssertTrue(Pos('Remove the only track of "100 % %s"?', ClearPlaylistQuestion(1, '100 % %s')) = 1);
+  AssertTrue(Pos('Remove all 7 tracks from "100 % %s"?', ClearPlaylistQuestion(7, '100 % %s')) = 1);
+end;
+
 procedure TTestPlaylistPane.TagsReadAgainWithoutAChangeChangeNothing;
 begin
   FPane.SetView(gmAlbum, '%album%', '%title%', '', False);
@@ -618,6 +1095,10 @@ begin
     StatusWarnText('', 0, False, 129, True));
   AssertEquals('no DSD at all', 'The device refused DSD: playing PCM', StatusWarnText('', 0, False, 1, True));
   AssertEquals('said for a while only', '', StatusWarnText('', 0, False, 129, False));
+  AssertEquals('a track passed over', 'Skipped a track that cannot be played', StatusWarnText('', 0, False, 0, False, 1));
+  AssertEquals('several, before an interruption', 'Skipped 4 tracks that cannot be played',
+    StatusWarnText('', 1, True, 129, True, 4));
+  AssertEquals('a save that failed comes first', 'note', StatusWarnText('note', 0, False, 0, False, 4));
   AssertEquals('nothing refused', '', StatusWarnText('', 0, False, 0, True));
   AssertEquals('an interruption before the DSD rate', 'Sound interrupted', StatusWarnText('', 1, True, 129, True));
   AssertEquals('an old interruption lets the DSD rate through', 'The device refused the DSD rate: playing DSD64',

@@ -66,6 +66,9 @@ type
     FTop: Integer;                // scroll position in pixels
     FTextSize: Single;
     FItemH: Integer;
+    { while the rows get another height: the row that was at the top
+      (KEEP_NOTHING: not asked yet; -1: the list was at its start) }
+    FKeepRow: Integer;
     FFocus, FAnchor, FHoverRow, FDownRow: Integer;
     FHot: TAuHotFade;                  // the hover highlight fading from row to row
     FHoverMenu, FDownOnSelected, FDragArmed: Boolean;
@@ -89,6 +92,8 @@ type
     procedure ScrollChanged(Sender: TObject);
     procedure SetTextSize(V: Single);
     procedure UpdateItemH;
+    procedure NoteTopRow;
+    procedure BackToTopRow;
     procedure Rebuild;
     procedure NeedVis;
     function RowH(R: Integer): Integer;
@@ -105,6 +110,10 @@ type
     function InExpander(R, X: Integer): Boolean;
     procedure UpdateScroll;
     procedure SelectVisRange(A, B: Integer; Add: Boolean);
+    function GroupItems(R: Integer): Integer;
+    procedure ToggleRow(R: Integer);
+    procedure SelectGroup(R: Integer; V: Boolean);
+    function LitRows: Integer;
     procedure ClearSelQuiet;
     procedure MoveFocusVis(V: Integer; Shift: TShiftState);
     procedure DoSelChange;
@@ -131,10 +140,12 @@ type
     function PanBy(DX, DY: Integer): Boolean; override;   // touch
   public
     function ScrollOffset: Integer; override;
+    function TypingText: Boolean; override;
   protected
     procedure ScaleCached(K: Double); override;
   public
     constructor Create(AOwner: TComponent); override;
+    procedure DpiChanging; override;
     procedure DpiChanged; override;
     procedure BeginUpdate;
     procedure EndUpdate;
@@ -170,6 +181,7 @@ type
     procedure SelectAll;
     procedure ClearSelection;
     function SelectedRows: TAuRowArray;
+    { a group selected by its header counts as one }
     function SelCount: Integer;
     { the items of a group (header row index) }
     function GroupItems(H: Integer): TAuRowArray;
@@ -207,6 +219,9 @@ type
 
 implementation
 
+const
+  KEEP_NOTHING = -2;
+
 constructor TAuGroupList.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
@@ -214,6 +229,7 @@ begin
   FWantKeys := True;
   TabStop := True;
   FTextSize := 13;
+  FKeepRow := KEEP_NOTHING;
   FFocus := -1;
   FAnchor := -1;
   FHoverRow := -1;
@@ -241,9 +257,28 @@ procedure TAuGroupList.SetTextSize(V: Single);
 begin
   V := EnsureRange(V, 8, 28);
   if V = FTextSize then Exit;
+  NoteTopRow;
   FTextSize := V;
   UpdateItemH;
   Changed;
+  BackToTopRow;
+end;
+
+{ Other row heights, the same place: the row at the top stays there. (The
+  position in pixels alone would show other rows.) }
+procedure TAuGroupList.NoteTopRow;
+begin
+  if FKeepRow <> KEEP_NOTHING then Exit;
+  if FTop > 0 then FKeepRow := TopRow else FKeepRow := -1;
+end;
+
+procedure TAuGroupList.BackToTopRow;
+var
+  R: Integer;
+begin
+  R := FKeepRow;
+  FKeepRow := KEEP_NOTHING;
+  if (R >= 0) and (R < FCount) then ScrollRowToTop(R);
 end;
 
 procedure TAuGroupList.ScaleCached(K: Double);
@@ -251,10 +286,18 @@ begin
   UpdateItemH;
 end;
 
+procedure TAuGroupList.DpiChanging;
+begin
+  NoteTopRow;
+  inherited DpiChanging;
+end;
+
 procedure TAuGroupList.DpiChanged;
 begin
+  NoteTopRow;
   UpdateItemH;
   inherited DpiChanged;
+  BackToTopRow;
 end;
 
 function TAuGroupList.HeaderHeight(ALines: Integer): Integer;
@@ -628,21 +671,32 @@ end;
 procedure TAuGroupList.SetCollapsed(I: Integer; V: Boolean);
 var
   J: Integer;
+  Moved: Boolean;
 begin
+  Moved := False;
   if (I < 0) or (I >= FCount) or (FRows[I].Kind <> rkHeader) or (FRows[I].Collapsed = V) then Exit;
   FRows[I].Collapsed := V;
   if V then
   begin
-    { hidden items lose the selection and the focus moves to the header }
+    { hidden items hand the selection and the focus to their header }
     J := I + 1;
     while (J < FCount) and (FRows[J].Kind = rkItem) do
     begin
-      FRows[J].Selected := False;
+      if FRows[J].Selected then
+      begin
+        FRows[J].Selected := False;
+        FRows[I].Selected := True;
+        Moved := True;
+      end;
       if FFocus = J then FFocus := I;
+      if FAnchor = J then FAnchor := I;
       Inc(J);
     end;
   end;
+  { an album that is selected and opened shows its tracks selected }
+  if (not V) and FRows[I].Selected then SelectGroup(I, True);
   Changed;
+  if Moved then DoSelChange;
   { a header collapsed while it was pinned: back into view at its own place }
   if V and (FUpdating = 0) then
   begin
@@ -660,7 +714,7 @@ end;
 procedure TAuGroupList.SetSelected(I: Integer; V: Boolean);
 begin
   if (I < 0) or (I >= FCount) or (FRows[I].Selected = V) then Exit;
-  FRows[I].Selected := V;
+  if FRows[I].Kind = rkHeader then SelectGroup(I, V) else FRows[I].Selected := V;
   Invalidate;
 end;
 
@@ -731,7 +785,7 @@ begin
     { an item of a collapsed group: open the group first }
     if (FRows[R].Kind = rkItem) and (FRows[R].Group >= 0) and FRows[FRows[R].Group].Collapsed then
       SetCollapsed(FRows[R].Group, False);
-    FRows[R].Selected := True;
+    if FRows[R].Kind = rkHeader then SelectGroup(R, True) else FRows[R].Selected := True;
     FFocus := R;
     FAnchor := R;
     EnsureVisible(R);
@@ -754,7 +808,9 @@ begin
   ClearSelQuiet;
   { hidden items are never selected, and the focus is on their header }
   for I := 0 to High(ARows) do
-    if (ARows[I] >= 0) and (ARows[I] < FCount) and not Hidden(ARows[I]) then FRows[ARows[I]].Selected := True;
+    if (ARows[I] >= 0) and (ARows[I] < FCount) and not Hidden(ARows[I]) then
+      if FRows[ARows[I]].Kind = rkHeader then SelectGroup(ARows[I], True)
+      else FRows[ARows[I]].Selected := True;
   if (AFocus >= 0) and (AFocus < FCount) then
   begin
     if Hidden(AFocus) then AFocus := FRows[AFocus].Group;
@@ -791,7 +847,18 @@ var
   I: Integer;
 begin
   Result := 0;
-  for I := 0 to FCount - 1 do if FRows[I].Selected then Inc(Result);
+  for I := 0 to FCount - 1 do
+    if FRows[I].Selected and
+       ((FRows[I].Kind = rkHeader) or (FRows[I].Group < 0) or not FRows[FRows[I].Group].Selected) then Inc(Result);
+end;
+
+function TAuGroupList.LitRows: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to FCount - 1 do
+    if FRows[I].Selected then Inc(Result);
 end;
 
 function TAuGroupList.GroupItems(H: Integer): TAuRowArray;
@@ -813,13 +880,60 @@ end;
 
 procedure TAuGroupList.SelectVisRange(A, B: Integer; Add: Boolean);
 var
-  I, T: Integer;
+  I, T, Clicked: Integer;
 begin
   NeedVis;
   if not Add then ClearSelQuiet;
+  Clicked := B;
   if A > B then begin T := A; A := B; B := T; end;
-  if A < 0 then A := 0;
-  for I := A to Math.Min(B, FVisCount - 1) do FRows[FVis[I]].Selected := True;
+  A := Math.Max(0, A);
+  B := Math.Min(B, FVisCount - 1);
+  for I := A to B do
+  begin
+    if FRows[FVis[I]].Kind = rkHeader then
+    begin
+      { a header stands for its whole group. The one that is clicked always
+        does; one on the way is left out when the range holds only a part of
+        the group's items. }
+      T := GroupItems(FVis[I]);
+      if (I <> Clicked) and (not FRows[FVis[I]].Collapsed) and (I < B) and (I + T > B) then Continue;
+      SelectGroup(FVis[I], True);
+    end
+    else
+      FRows[FVis[I]].Selected := True;
+  end;
+end;
+
+{ a header with the items of its group: what is selected is what is lit }
+procedure TAuGroupList.SelectGroup(R: Integer; V: Boolean);
+var
+  I: Integer;
+begin
+  FRows[R].Selected := V;
+  for I := R + 1 to R + GroupItems(R) do FRows[I].Selected := V and not FRows[R].Collapsed;
+end;
+
+{ how many items the group of the header in row R has }
+function TAuGroupList.GroupItems(R: Integer): Integer;
+begin
+  Result := 0;
+  while (R + Result + 1 < FCount) and (FRows[R + Result + 1].Kind = rkItem) do Inc(Result);
+end;
+
+{ Ctrl + click: a header with its items; an item taken out of a selected group
+  leaves the others selected, and the header no longer is }
+procedure TAuGroupList.ToggleRow(R: Integer);
+var
+  Hd: Integer;
+begin
+  if FRows[R].Kind = rkHeader then
+  begin
+    SelectGroup(R, not FRows[R].Selected);
+    Exit;
+  end;
+  FRows[R].Selected := not FRows[R].Selected;
+  Hd := FRows[R].Group;
+  if Hd >= 0 then FRows[Hd].Selected := False;
 end;
 
 procedure TAuGroupList.DoSelChange;
@@ -1052,10 +1166,10 @@ begin
     SelectVisRange(VisIndexOf(FAnchor), V, ssCtrl in Shift)
   else if (ssCtrl in Shift) and FMultiSelect then
   begin
-    FRows[R].Selected := not FRows[R].Selected;
+    ToggleRow(R);
     FAnchor := R;
   end
-  else if FRows[R].Selected and (SelCount > 1) then
+  else if FRows[R].Selected and (LitRows > 1) then
     FDownOnSelected := True
   else
   begin
@@ -1143,6 +1257,9 @@ var
 begin
   inherited KeyDown(Key, Shift);
   if Key = 0 then Exit;
+  { a key that moves ends the name being typed }
+  if Key in [VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_HOME, VK_END, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE] then
+    FTypeText := '';
   NeedVis;
   V := VisIndexOf(FFocus);
   case Key of
@@ -1189,7 +1306,7 @@ var
   U: string;
 begin
   if not Assigned(FOnRowText) then Exit;
-  if GetTickCount64 - FTypeTick > 900 then FTypeText := '';
+  if GetTickCount64 - FTypeTick > TYPE_AHEAD_MS then FTypeText := '';
   FTypeTick := GetTickCount64;
   FTypeText := FTypeText + Ch;
   U := UTF8LowerCase(FTypeText);
@@ -1208,12 +1325,17 @@ begin
   end;
 end;
 
+function TAuGroupList.TypingText: Boolean;
+begin
+  Result := (FTypeText <> '') and (GetTickCount64 - FTypeTick <= TYPE_AHEAD_MS);
+end;
+
 procedure TAuGroupList.UTF8KeyPress(var UTF8Key: TUTF8Char);
 begin
   inherited UTF8KeyPress(UTF8Key);
   { a space only within a search (alone it is Play / Pause) }
   if Assigned(FOnRowText) and (UTF8Key <> '') and (UTF8Key[1] >= ' ') and
-     not ((UTF8Key = ' ') and ((FTypeText = '') or (GetTickCount64 - FTypeTick > 900))) then
+     not ((UTF8Key = ' ') and not TypingText) then
   begin
     TypeAhead(UTF8Key);
     UTF8Key := '';

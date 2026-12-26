@@ -449,7 +449,7 @@ begin
   Key := '';
   if Info.HasTrack then
   begin
-    N.Playing := FPlayback.State = psPlaying;
+    N.Playing := FPlayback.WillPlay;
     N.Title := Info.Title;
     if N.Title = '' then N.Title := ExtractFileName(CueRealFile(FPlayingPath));
     N.Artist := Info.Artist;

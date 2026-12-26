@@ -115,6 +115,7 @@ type
     procedure MarkExistingTaken(const APath: string);
     procedure CarryOverExistingUnder(const ADir: string; IncludeSubDirs: Boolean);
     procedure CarryOverSingle(const APath: string);
+    function  TakeDiskNames(ATrack: PTrackInfo; const APath, AFolderDir: string): Boolean;
     procedure AddLinkLocal(const ALinkPath: string);
     procedure NoteAside(const APath: string; AKind: Integer);
     function  PutBackAside(const ADir, AName: string; out ARealName: string): Boolean;
@@ -961,6 +962,26 @@ end;
 
 // Keeps the existing record of one file that vanished or could
 // not be read during the scan
+// The record of a known file whose name or folder differs from the one on the
+// disk (in capitals and small letters only: it was found by its path) takes
+// the names of the disk. True: it was changed.
+function TLibraryScannerThread.TakeDiskNames(ATrack: PTrackInfo; const APath, AFolderDir: string): Boolean;
+begin
+  Result := ATrack^.FilePath <> APath;
+  if not Result then
+    Exit;
+  // a track without a title tag is listed by its file name
+  if ATrack^.Title = ChangeFileExt(ExtractFileName(ATrack^.FilePath), '') then
+    ATrack^.Title := ChangeFileExt(ExtractFileName(APath), '')
+  else if ATrack^.Title = ExtractFileName(ATrack^.FilePath) then
+    ATrack^.Title := ExtractFileName(APath);
+  ATrack^.FilePath     := APath;
+  ATrack^.FolderDir    := ExcludeTrailingPathDelimiter(AFolderDir);
+  ATrack^.FileNameOnly := ExtractFileName(APath);
+  FHasChanges := True;
+  Inc(FTracksModified);
+end;
+
 procedure TLibraryScannerThread.CarryOverSingle(const APath: string);
 var
   Idx: integer;
@@ -1126,6 +1147,7 @@ var
             end;
             if Clone <> nil then
             begin
+              TakeDiskNames(Clone, VPath, CleanDir);
               FScannedTracks.Add(Clone);
               Clone := nil;
               if DictIdx <= High(FExistingTaken) then
@@ -1380,6 +1402,7 @@ begin
                         FHasChanges           := True;
                         Inc(FTracksModified);
                       end;
+                      TakeDiskNames(ClonedTrack, FullPath, CleanDir);
 
                       FScannedTracks.Add(ClonedTrack);
                       // Now owned by FScannedTracks: keep using it via AddedTrack,

@@ -196,11 +196,11 @@ From top to bottom; the numbers are those in the picture:
   - **Remembered:** Each playlist keeps its own columns, widths and sort. As with the album sort, the order in which the music was added is kept, and tracks can't be dragged while a column sort is on. The track format isn't used in a flat list.
 - **Works:** The movements of a classical work are grouped under the name of the work; see Works further down.
 
-Drag tracks or folders here from the library or from Windows Explorer; they are inserted where they are dropped, and an album is never split. Drag tracks inside the playlist to change the order. Hold Ctrl while dropping from Explorer to replace the playlist and start playing.
+Drag tracks or folders here from the library or from Windows Explorer. Music dropped on an album goes after it, so an album is never split. Drag tracks inside the playlist to change the order: within its own album, a track goes exactly where it is dropped. Hold Ctrl while dropping from Explorer to replace the playlist and start playing.
 
 Remove dead items (right-click menu) takes out the tracks whose files are gone. Tracks on a drive that isn't connected, or on a NAS that doesn't answer, are kept.
 
-{13} **Transport controls:** Shuffle, Stop, Previous, Play/Pause, Next, Jump to Now Playing and Repeat, with the seek bar above them. The seek bar shows the waveform of the playing track: it fills in from the left a moment after the track starts. Click or drag in it to go to another place. Right-click it for Stop after current track, Waveform in the seek bar and Show remaining time, which makes the time at its end count down.
+{13} **Transport controls:** Shuffle, Stop, Previous, Play/Pause, Next, Jump to Now Playing and Repeat, with the seek bar above them. The seek bar shows the waveform of the playing track: it fills in from the left a moment after the track starts. Click or drag in it to go to another place. The mouse wheel over it moves 5 seconds. Right-click it for Stop after current track, Waveform in the seek bar and Show remaining time, which makes the time at its end count down.
 
 **Output & audio controls:** Click the device name to choose the output device, the sliders icon to open the EQ (the arrow beside it chooses between off, the 5-band EQ and the parametric EQ's profiles), or the speaker icon to change or mute the volume.
 
@@ -218,7 +218,7 @@ While typing in the search bar, the library shows only what matches, with the al
 - **Buttons on a tile:** One plays the album, the one with the three dots opens the tile's menu. With several tiles selected, they act on all of them.
 - **Size:** Tile size in the right-click menu of a tile, `Ctrl + Plus` and `Ctrl + Minus`, or Preferences > Appearance > Fonts and sizes.
 - **Using a tile:** A tile stands for all tracks of its album. Double-click plays it (or shows it in the tree, as set for the double click in Preferences), drag it onto the playlist to add it, right-click for the menu: Play, Add to and Replace current playlist, Add to playlist, Open folder, Show in tree, Tools (ReplayGain, the tag consistency check and the conversion), Tile size and Properties. Several tiles can be selected with Ctrl and Shift.
-- **Search:** The search bar fills the tiles with the albums found. For an album found by some of its tracks, the menu entry Show in tree shows those tracks.
+- **Search:** The search bar fills the tiles with the albums found. For an album found by some of its tracks, the menu entry Show in tree opens its folder with those tracks selected.
 - **Typing a letter:** Jumps to the next tile that starts with it - the artist when the tiles are sorted by artist, the composer when sorted by composer, else the album.
 ![The works of a classical album in the playlist](12-playlist-works)
 
@@ -334,6 +334,7 @@ All shortcuts are also listed in Preferences > Shortcuts.
 - **Jump to Now Playing:** `Ctrl + J`
 - **Play selected item:** `Enter`
 - **Jump to a row:** Type the first letters of its name (library tree, album tiles and playlist)
+- **Media keys:** After the first track has started, they also work while another program is in front. Windows then shows the playing track, with its cover and buttons, in the quick settings and on the lock screen.
 - **Rate the selected playlist tracks:** `Ctrl + 1` ... `Ctrl + 5` (on a group header: the whole album); `Ctrl + 0` clears the rating
 - **Change text size of a pane:** `Ctrl + Plus` / `Ctrl + Minus`, for the pane that has the focus (album tiles: their size)
 
@@ -587,7 +588,7 @@ The Playlist Editor opens when a playlist is created or edited.
 
 ## General settings
 
-- {1} **Playlist name:** The name of the playlist. "Default" is reserved.
+- {1} **Playlist name:** The name of the playlist. "Default PlayList" is reserved.
 - {2} **Grouping:** By album, By folder or Flat list. The choice Use global preferences follows the setting in Preferences > Playlists.
 - {3} **Album header format:** The fields of the album headers, up to four, in the order of the line (only when grouped By album). With every box set to (nothing), the playlist uses the format from Preferences.
 - {4} **Track format:** The fields of the track lines, chosen the same way.
@@ -859,7 +860,7 @@ Open Preferences from the main menu, with the gear in the title bar, or with Ctr
 - {3} **Tabs:** Some pages have a row of tabs under their name. The first tab holds what is changed now and then, the others what is set once and then left alone.
 - {4} **OK:** Keeps the changes; Cancel (or Esc) drops them.
 - {5} **Apply:** Uses the changes at once and keeps Preferences open. What was applied stays, also after Cancel.
-- {6} **Reset this page:** Sets the settings of the page in view back to their defaults; nothing changes until OK or Apply. The output device, the library folders, the volume lock and the Last.fm key are kept.
+- {6} **Reset this page:** Sets the settings of the page in view back to their defaults. Nothing changes until OK or Apply, except on the Appearance page, where it is shown at once. The output device, the library folders, the volume lock and the Last.fm key are kept.
 - {7} **Help:** The question mark in the title bar, or F1, opens the help at the page shown.
 - **Related settings:** Some pages end with buttons that lead to a neighbouring subject, for example from Output to the Performance tab of the System page.
 
@@ -897,11 +898,11 @@ Three tabs: Folders, Tree and Cue files.
 
 ![Preferences: Appearance](24-prefs-1)
 
-Three tabs: Layout, Colours and Fonts and sizes.
+Three tabs: Layout, Colours and Fonts and sizes. Every choice on this page is shown at once; Cancel puts everything back.
 
 ### Layout tab
 
-- **Main window:** Where the parts of the window are: Classic, Cover column or Top bar (see Layouts in The main interface). OK or Apply puts it to work.
+- **Main window:** Where the parts of the window are: Classic, Cover column or Top bar (see Layouts in The main interface).
 - **Rounded panes:** The panes of a window have rounded corners, with some space between them.
 - **Library as a rail:** The library as a narrow strip of icons that opens over the playlist (see Library as a rail in The main interface).
 - **Meter:** Off, the peak meter or the spectrum, in the banner and in full screen. The peak meter's top block turns red for a moment when a sample was clipped. In the banner, the spectrum gets lower with the banner and isn't shown when there's no room for it.
@@ -942,7 +943,7 @@ Three tabs: Layout, Colours and Fonts and sizes.
 - **Output interface:** WASAPI exclusive (every DAC with a Windows driver) or ASIO (the DAC's own ASIO driver).
 - **Output device:** The DAC or sound card to play to. If this device is switched off or unplugged, it stays selected: playback stops with a message and never jumps to another device on its own. If the DAC drops out briefly while playing, Aulumic waits up to 20 seconds and then carries on.
 - **PCM buffer size:** How much PCM audio is buffered ahead, in milliseconds, over WASAPI and ASIO alike; DSD converted to PCM uses it too. Make it larger against stutters or dropouts. The price: volume and EQ changes are heard a little later.
-- **Silence at a new sample rate:** Some DACs need a moment to switch to another sample rate and miss the first note of the next track. With 0.25 s, 0.5 s or 1 s chosen, Aulumic plays that much silence first whenever the sample rate changes, also for the first track after the start. Tracks of the same sample rate still follow each other without a gap. Off is the default.
+- **Silence when playback starts:** Some DACs need a moment to start and miss the first note. With 0.25 s, 0.5 s or 1 s chosen, Aulumic plays that much silence first when a track is started by hand and when the next track has another sample rate. Tracks of the same sample rate still follow each other without a gap. Off is the default.
 - **De-emphasis:** Tracks marked as recorded with pre-emphasis (see Audio concepts) play through the matching filter; the output is then not bit-perfect. Tracks without the mark are not touched. On by default. After switching it, scan the ReplayGain of marked albums again.
 - **Related settings:** The DSD button opens the DSD page, and Performance opens that tab on the System page (priority, timer and CPU core of the audio thread, which matter when there are dropouts).
 
@@ -1071,7 +1072,7 @@ Aulumic keeps a log of each session: library scans, playback errors, files that 
 - **How much is shown:** The box above the list chooses between All (detailed), Normal, Warnings and errors, and Errors only. All (detailed) adds measurements: how well the buffer kept up for every stream, pauses, and how long the start and saving the library took. Copy copies the lines shown; a saved log always holds every line.
 - **Saved log:** At every exit the log of that session is saved as `AulumicNSLog.txt` in the Data folder, replacing the one before. A session in which errors were logged also keeps its own copy, `AulumicNSLog_errors_<date>_<time>.txt`; the last 10 of these are kept. Please include them when reporting a problem.
 - **Dropouts:** If the music cuts out for a moment, the Signal Path shows a Dropouts line with their number, and the log has a line "Dropout at about m:ss in the track". A larger buffer size (Preferences > Output for PCM, Preferences > DSD for DSD sent as DSD) helps. If the log shows no dropout, the cause lies outside Aulumic: the driver, USB or the DAC.
-- **A file that won't play:** The message says why. The usual cases: an HE-AAC file, a compressed AIFF file, a DFF file with DST compression, an APE file that is very old, 32 bit or has more than two channels, a WMA file that isn't WMA Lossless or is copy-protected, an Ogg file with FLAC or Speex inside, or a damaged file.
+- **A file that won't play:** The message says why. The usual cases: an HE-AAC file, a compressed AIFF file, a DFF file with DST compression, an APE file that is very old, 32 bit or has more than two channels, a WMA file that isn't WMA Lossless or is copy-protected, an Ogg file with FLAC or Speex inside, or a damaged file. When it comes up while a list is playing, the music goes on with the next track and the status line says so.
 - **Black or flickering areas in a window:** Turn off the setting Use the graphics card (Preferences > System), and please report the graphics card and its driver version.
 - **Debug Play Queue (Ctrl+D):** The tracks in the order they will play, also with shuffle on. A triangle marks the playing track and the next sign the track that follows. Useful when reporting a problem.
 - **ShutdownTraceLog.txt:** Only written next to the program when an error occurs while it closes. Please include it and the log when reporting a problem.

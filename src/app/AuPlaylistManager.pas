@@ -118,6 +118,7 @@ constructor TPlaylistManagerForm.CreateManager(AOwner: TComponent; AStore: TPlay
 var
   X, Y: Integer;
   B: TAuButton;
+  L: TAuLabel;
 
   function Btn(const ACaption, AHint: string; AIcon: TAuIcon; AClick: TNotifyEvent): TAuButton;
   begin
@@ -134,16 +135,12 @@ begin
   FStore := AStore;
   FNames := TStringList.Create;
   AddHeading(Self, 'Playlists', 24, 16, 300);
-  with AddLabel(Self, HINT_PLM_LIST, 24, 44, DLG_W - 48 - SIDE_W - 20) do
-  begin
-    FontSize := 12;
-    WordWrap := True;
-    VAlign := 0;
-    Height := S(36);
-  end;
+  L := AddLabel(Self, HINT_PLM_LIST, 24, 44, DLG_W - 48 - SIDE_W - 20);
+  L.FontSize := 12;
+  Y := 44 + FitHeight(L, 36) + 6;
   FList := TAuListView.Create(Self);
   FList.Parent := Body;
-  FList.SetBounds(S(24), S(86), S(DLG_W - 48 - SIDE_W - 20), S(DLG_H - 86 - 24));
+  FList.SetBounds(S(24), S(Y), S(DLG_W - 48 - SIDE_W - 20), S(DLG_H - Y - 24));
   FList.ShowHeader := False;
   FList.MultiSelect := True;
   FList.RowMenu := False;
@@ -158,7 +155,6 @@ begin
   FList.OnActivate := @ListActivate;
   FList.TabOrder := 0;
   X := DLG_W - 24 - SIDE_W;
-  Y := 86;
   FBtnNew := Btn('New playlist...', HINT_PLM_NEW, icPlus, @NewClick);
   FBtnNewAuto := Btn('New auto-playlist...', HINT_PLM_NEW_AUTO, icFunnel, @NewAutoClick);
   FBtnEdit := Btn('Edit...', HINT_PLM_EDIT, icEdit, @EditClick);
@@ -393,7 +389,7 @@ begin
     if Names.Count = 0 then Exit;
     if Names.Count = 1 then Msg := SafeFormat(FMT_CONFIRM_DELETE_ONE_PL, ['"' + Names[0] + '"'])
     else Msg := SafeFormat(FMT_CONFIRM_DELETE_MULTI_PL, [Names.Count]);
-    Msg := Msg + LineEnding + 'The music files are not deleted.';
+    Msg := Msg + LineEnding + MSG_MUSIC_FILES_STAY;
     if AuMessage(Msg, amWarning, abYesNo, TITLE_CONFIRM_DELETE) <> mrYes then Exit;
     for I := 0 to Names.Count - 1 do FStore.Delete(Names[I]);
   finally

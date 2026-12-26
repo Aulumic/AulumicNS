@@ -9,8 +9,9 @@ unit AuAbout;
 
   The About window (Main menu > About...): the logo, the name, the version and
   build of this program file (uVersionHelper: read from the file itself), the
-  data folder and the project's page as links, the credits. "Copy info" puts the facts on the clipboard for a
-  problem report. "Check for updates" asks GitHub for the latest release when
+  data folder and the project's page as links; on a second tab the licence and
+  the notices of the work of others. "Copy info" puts the facts on the
+  clipboard for a problem report. "Check for updates" asks GitHub for the latest release when
   it is clicked (uUpdateCheck) and says in the line beside it what it found;
   with a newer version there, the New version box comes up and the button
   opens the download page.
@@ -56,7 +57,6 @@ uses
 
 const
   ABOUT_W   = 580;
-  ABOUT_H   = 602;
   MARGIN    = 28;
   LOGO      = 84;
   ROW_H     = 26;
@@ -69,7 +69,8 @@ const
   CHECK_W   = 170;
   CHECK_POLL_MS = 100;
   ROW_COUNT = 7;
-
+  BTN_TOP   = ROWS_TOP + ROW_COUNT * ROW_H + 24;
+  ABOUT_H   = BTN_TOP + 54;        // the window ends below its buttons
 
   { the website, and the project's page on GitHub: the releases, the source,
     the README }
@@ -79,16 +80,17 @@ const
   PROJECT_PAGE_TEXT = 'github.com/Aulumic/AulumicNS';
 
   TAGLINE = 'Bit-perfect music player for Windows';
-  CREDITS =
-    'The FLAC and Apple Lossless decoders, the resampler, the EBU R128 loudness meter and ' +
-    'the user interface are own code. The work of others in this program, with its ' +
-    'copyrights and licences, is listed on the Licences tab.' +
-    LineEnding + LineEnding +
+  { the head of the Licences tab, in front of the notices }
+  LICENCE_INTRO =
     'Aulumic is free software under the GNU General Public License, version 3: it may be ' +
-    'used, shared and changed. It comes without any warranty. The source code is on GitHub.';
+    'used, shared and changed. It comes without any warranty. The source code is on GitHub.' +
+    LineEnding + LineEnding +
+    'The FLAC and Apple Lossless decoders, the resampler, the EBU R128 loudness meter and ' +
+    'the user interface are own code. The work of others in this program is listed below, ' +
+    'with its copyrights and licences.';
 
 type
-  { the background: the logo and the two thin lines around the facts }
+  { the background: the logo and the thin line above the facts }
   TAboutArt = class(TAuControl)
   protected
     procedure DoPaint(G: TGfx); override;
@@ -126,8 +128,6 @@ begin
   G.FillRect(0, 0, Width, Height, EffBack);
   DrawAppLogo(G, S(MARGIN), S(PAGE_TOP + 24), S(LOGO));
   Y := S(ROWS_TOP - 14);
-  G.FillRect(S(MARGIN), Y, Width - 2 * S(MARGIN), 1, clBorder);
-  Y := S(ROWS_TOP + ROW_COUNT * ROW_H + 10);
   G.FillRect(S(MARGIN), Y, Width - 2 * S(MARGIN), 1, clBorder);
 end;
 
@@ -211,7 +211,7 @@ var
   Art: TAboutArt;
   L: TAuLabel;
   B: TAuButton;
-  TX, Y: Integer;
+  TX: Integer;
   DataDir, Copyright: string;
 begin
   CreateAu(AOwner, 'About Aulumic', ABOUT_W, ABOUT_H);
@@ -282,14 +282,7 @@ begin
   L.ShowHint := True;
   L.OnClick := @SourceClick;
   L.FitWidth;
-  Row(6, 'Copyright', Copyright);
-
-  Y := ROWS_TOP + ROW_COUNT * ROW_H + 24;
-  L := AddLabel(Self, CREDITS, MARGIN, Y, ABOUT_W - 2 * MARGIN, True);
-  L.WordWrap := True;
-  L.VAlign := 0;
-  L.FontSize := 12;
-  L.Height := S(ABOUT_H - 64 - Y - 8);
+  Row(6, 'Copyright', Copyright + ', free software (GNU GPL, version 3)');
 
   { the tabs, and the Licences tab over everything between them and the
     buttons }
@@ -303,8 +296,8 @@ begin
   FNotices := TAuMemo.Create(Self);
   FNotices.Parent := Body;
   FNotices.ReadOnly := True;
-  FNotices.SetBounds(S(MARGIN), S(PAGE_TOP + 12), S(ABOUT_W - 2 * MARGIN), S(ABOUT_H - 64 - PAGE_TOP - 12 - 8));
-  FNotices.Text := NoticesText;
+  FNotices.SetBounds(S(MARGIN), S(PAGE_TOP + 12), S(ABOUT_W - 2 * MARGIN), S(BTN_TOP - PAGE_TOP - 12 - 18));
+  FNotices.Text := LICENCE_INTRO + LineEnding + LineEnding + NoticesText;
   FNotices.Hint := 'Select text and press Ctrl+C to copy it.';
   FNotices.ShowHint := True;
   FNotices.Visible := False;
@@ -314,10 +307,10 @@ begin
     TabChange(nil);
   end;
 
-  B := AddButton(Self, 'Copy info', MARGIN, ABOUT_H - 54, 120, bkNormal, @CopyClick);
+  B := AddButton(Self, 'Copy info', MARGIN, BTN_TOP, 120, bkNormal, @CopyClick);
   B.Hint := 'Copy the version and build of this program, for a problem report.';
   B.ShowHint := True;
-  B := AddButton(Self, 'Close', ABOUT_W - MARGIN - 110, ABOUT_H - 54, 110, bkPrimary);
+  B := AddButton(Self, 'Close', ABOUT_W - MARGIN - 110, BTN_TOP, 110, bkPrimary);
   B.ModalResult := mrOK;
   DefaultButton := B;
   ActiveControl := B;

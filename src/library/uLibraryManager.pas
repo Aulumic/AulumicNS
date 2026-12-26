@@ -3995,7 +3995,7 @@ begin
   Result := NewLinks.Count <> FLinks.Count;
   if not Result then
     for I := 0 to FLinks.Count - 1 do
-      if (not SameText(FLinks[I], NewLinks[I])) or
+      if (FLinks[I] <> NewLinks[I]) or
          (TStringList(FLinks.Objects[I]).Text <> TStringList(NewLinks.Objects[I]).Text) then
       begin
         Result := True;

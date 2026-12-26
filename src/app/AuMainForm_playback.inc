@@ -43,6 +43,7 @@ begin
   FPlayback.OnBackgroundRequest := @ManagerBackgroundRequest;
   FPlayback.OnStopAfterChange := @ManagerStopAfterChange;
   FPlayback.OnStoppedAfter := @ManagerStoppedAfter;
+  FPlayback.OnTrackSkipped := @ManagerTrackSkipped;
   if HandleAllocated then FPlayback.NotifyHandle := Handle;
   FEqStore := TEqStore.Create(AppEqDir);
   UpdateManagerConfig;
@@ -226,6 +227,7 @@ begin
     Prog := FPlayback.GetProgress;
     Dur := FPlayback.GetDuration;
     FTransport.Seek.Enabled := Dur > 0;
+    FTransport.Seek.Seconds := Dur;
     if FTransport.Seek.Dragging then Exit;
     FTransport.Seek.Position := Prog;
     if Dur > 0 then
@@ -625,7 +627,8 @@ begin
   end;
   FStatus.WarnText := StatusWarnText(SaveNote, Drops,
     (FDropTick <> 0) and (GetTickCount64 - FDropTick < DROPOUT_NOTE_MS),
-    FDsdCapSeen, GetTickCount64 - FDsdCapTick < DROPOUT_NOTE_MS);
+    FDsdCapSeen, GetTickCount64 - FDsdCapTick < DROPOUT_NOTE_MS,
+    IfThen((FSkipTick <> 0) and (GetTickCount64 - FSkipTick < DROPOUT_NOTE_MS), FSkipCount, 0));
 end;
 
 { the left end of the status line while nothing else is said there: what
@@ -1682,6 +1685,7 @@ end;
 
 procedure TMainForm.ManagerTrackChange(const Item: TQueueItem; const Meta: TAudioMetadata);
 begin
+  EndSeekDrags;
   { the track before counts as played (30 s or half of it) }
   CommitPlay;
   FCurrentMeta := Meta;
@@ -1734,6 +1738,7 @@ begin
     psStopped:
       begin
         if not FPlayback.IsOpening then EndOpeningUI(False);
+        EndSeekDrags;
         FTransport.SetPlaying(False);
         CommitPlay;
         FPlayingPath := '';
@@ -1884,6 +1889,13 @@ var
   E: Integer;
 begin
   if FPlayback = nil then Exit;
+  { the next track is on its way: it starts paused, or plays after all }
+  if FPlayback.PlayPauseOpening then
+  begin
+    FTransport.SetPlaying(FPlayback.WillPlay);
+    UpdateNowViews;
+    Exit;
+  end;
   case FPlayback.State of
     psPaused: FPlayback.Resume;
     psPlaying: FPlayback.Pause;
@@ -1939,6 +1951,32 @@ begin
   if E >= 0 then FPl.SelectEntry(E);
 end;
 
+{ a track was passed over because it cannot be played: said in the status line
+  for a while once the music goes on }
+procedure TMainForm.ManagerTrackSkipped(const AFilePath: string; ACount: Integer);
+begin
+  FSkipCount := ACount;
+  FSkipTick := GetTickCount64;
+end;
+
+{ a hand that holds a seek bar when the track changes or ends held a place in
+  the track that is over }
+procedure TMainForm.EndSeekDrags;
+begin
+  FTransport.Seek.CancelDrag;
+  if FFull <> nil then FFull.Seek.CancelDrag;
+  if FMini <> nil then FMini.Seek.CancelDrag;
+end;
+
+{ the engine is in another track already than the one the window shows }
+function TMainForm.SeekIsStale: Boolean;
+var
+  It: PQueueItem;
+begin
+  It := FPlayback.GetCurrentItem;
+  Result := (It <> nil) and (FPlayingPath <> '') and not SameText(It^.FilePath, FPlayingPath);
+end;
+
 procedure TMainForm.NextTrack;
 begin
   if FPlayback = nil then Exit;
@@ -1983,7 +2021,7 @@ end;
 
 procedure TMainForm.SeekEnd(Sender: TObject);
 begin
-  if (FPlayback = nil) or not (FPlayback.State in [psPlaying, psPaused]) then Exit;
+  if (FPlayback = nil) or not (FPlayback.State in [psPlaying, psPaused]) or SeekIsStale then Exit;
   FPlayback.Seek(EnsureRange(FTransport.Seek.Position, 0, 0.999));
   FLastPlaySec := -2;
 end;

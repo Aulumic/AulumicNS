@@ -284,6 +284,12 @@ begin
   end;
 end;
 
+{ in pixels; the lines are as long as the text size makes them }
+function SignalPathWidth: Integer;
+begin
+  Result := S(Round(SIGNAL_PATH_W * TextGrowth));
+end;
+
 procedure ShowSignalPath(X, Y, AboveY: Integer; AFill: TSignalPathFill);
 begin
   if GPopup <> nil then
@@ -297,7 +303,7 @@ begin
   with Screen.MonitorFromPoint(Point(X, Y)).WorkareaRect do
     GPopup.FPath.MaxHeight := Bottom - Top - S(16);
   if Assigned(AFill) then AFill(GPopup.FPath);
-  GPopup.ShowAt(X, Y, S(SIGNAL_PATH_W), GPopup.FPath.PreferredHeight, AboveY);
+  GPopup.ShowAt(X, Y, SignalPathWidth, GPopup.FPath.PreferredHeight, AboveY);
   GPopup.FTimer.Enabled := True;
 end;
 
@@ -700,7 +706,7 @@ begin
   P.Parent := Bg;
   P.Align := alClient;
   BuildDemoSignalPath(P);
-  Result.ClientWidth := S(SIGNAL_PATH_W);
+  Result.ClientWidth := SignalPathWidth;
   Result.ClientHeight := P.PreferredHeight;
 end;
 

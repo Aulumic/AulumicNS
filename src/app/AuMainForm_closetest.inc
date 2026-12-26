@@ -8,7 +8,8 @@
   puts the threads of the program to work and closes the main window in the
   middle of it, by the same message a click on the cross sends.
     --test-close-what=<letters>   s  a rebuild of the library
-                                  p  music, with seeks and other tracks
+                                  p  music, with seeks and other tracks, and the
+                                     media controls of Windows (no key is sent)
                                   g  spectrograms, one after the other
                                   c  Check files on the whole library
                                   r  a ReplayGain scan (it writes tags)
@@ -35,7 +36,7 @@
 
 {$IFDEF DEBUG}
 type
-  { takes the sound at ten times its speed and drops it }
+  { takes the sound at GSilentSpeed times its speed and drops it }
   TSilentOutput = class(TAudioOutput)
   private
     FFormat: TAudioOutputFormat;
@@ -56,6 +57,9 @@ type
     procedure Close; override;
   end;
 
+var
+  GSilentSpeed: Integer = 10;
+
 function TSilentOutput.Open(const ADeviceId: string; ARate: Cardinal; AChannels: Word;
   AIsDoP: Boolean; ABufferMs: Integer; out AError: HRESULT; out AErrorText: string): TOutputOpenResult;
 begin
@@ -68,7 +72,7 @@ begin
   FFormat.ValidBits := 32;
   FFormat.BlockAlign := AChannels * 4;
   SetLength(FBuffer, Integer(Int64(ARate) * ABufferMs div 1000) * FFormat.BlockAlign);
-  FWait := ABufferMs div 10;
+  FWait := ABufferMs div GSilentSpeed;
   Result := oorOK;
 end;
 

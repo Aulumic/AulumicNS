@@ -416,7 +416,8 @@ begin
   CreateAu(AOwner, CAP_TAG_EDITOR_PROPERTIES, DLG_W, DLG_H);
   BorderStyle := bsSizeable;
   BorderIcons := [biSystemMenu, biMaximize];
-  Constraints.MinWidth := S(MIN_W);
+  { with larger text the short fields need more room }
+  Constraints.MinWidth := S(Round(MIN_W + (TextGrowth - 1) * 350));
   Constraints.MinHeight := S(MIN_H);
   RememberToolWindow(Self, twProperties);
   HelpKeyword := 'Properties';
@@ -654,8 +655,8 @@ begin
   RH := FW - Half - 16;
   { in a narrow window the short fields keep the width their texts need (a
     full date in the year) and the composer gives way }
-  Small := Math.Max(SHORT_FIELD_MIN_W, (RH - 16) div 3);
-  RH := Math.Max(YEAR_FIELD_MIN_W, RH - 16 - 2 * Small) + 2 * Small + 16;
+  Small := Math.Max(Ceil(SHORT_FIELD_MIN_W * TextGrowth), (RH - 16) div 3);
+  RH := Math.Max(Ceil(YEAR_FIELD_MIN_W * TextGrowth), RH - 16 - 2 * Small) + 2 * Small + 16;
   PlaceField(tfComposer, 0, Y, FW - RH - 16);
   PlaceField(tfYear, FW - RH, Y, RH - 16 - 2 * Small);
   PlaceField(tfTrack, FW - 2 * Small - 8, Y, Small);

@@ -275,6 +275,26 @@
         <UnitName Value="TestDragEdges"/>
       </Unit>
       <Unit>
+        <Filename Value="TestMediaControls.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestMediaControls"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestLargeText.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestLargeText"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestInputControls.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestInputControls"/>
+      </Unit>
+      <Unit>
+        <Filename Value="TestQuickClicks.pas"/>
+        <IsPartOfProject Value="True"/>
+        <UnitName Value="TestQuickClicks"/>
+      </Unit>
+      <Unit>
         <Filename Value="TestSpectrogram.pas"/>
         <IsPartOfProject Value="True"/>
         <UnitName Value="TestSpectrogram"/>

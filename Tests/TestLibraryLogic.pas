@@ -59,6 +59,7 @@ type
     procedure EmptyQueryMatchesEverything;
     procedure HasFindsPartOfAWord;
     procedure HasIgnoresCaseAndAccents;
+    procedure TypographicMarksAreThePlainOnes;
     procedure IsNeedsTheWholeValue;
     procedure OrMatchesAnyAlternative;
     procedure NotHasExcludes;
@@ -98,6 +99,7 @@ type
     procedure AddStoresACopy;
     procedure AddListCopiesEveryTrack;
     procedure AddListOfItselfDoesNothing;
+    procedure DropRepeatsKeepsTheFirstOfEachFile;
     procedure SortOrdersTheCopies;
     procedure ListViewSeesTheSameItems;
     procedure ClearEmptiesTheList;
@@ -549,6 +551,23 @@ begin
     EvaluateTrack(ParseQuery('%artist% HAS Dvořák'), @T, nil));
 end;
 
+{ tags often hold the marks of printed text, which no keyboard has }
+procedure TTestTrackQuery.TypographicMarksAreThePlainOnes;
+var
+  T: TTrackInfo;
+begin
+  AssertEquals('Apostrophes', 'zebra''s ''n'' ''it'' o''neill', SearchForm('Zebra’s ‘n’ ‘it’ OʼNeill'));
+  AssertEquals('Quotation marks', '"heroes" 7" 5''', SearchForm('“Heroes” 7″ 5′'));
+  AssertEquals('Hyphens and dashes', 'a-ha 1970-1980 - live', SearchForm('A‐ha 1970–1980 — Live'));
+  AssertEquals('Three dots', 'wait...', SearchForm('Wait…'));
+  AssertEquals('Beside letters of another alphabet', #$D0#$BC''''#$D1#$8F, SearchForm('М’Я'));
+  T := MakeTrack('E:\M\01.flac', 'Zebra’s Song', 'Guns N’ Roses', 'X');
+  AssertTrue('A plain apostrophe finds it', EvaluateTrack(ParseQuery('%title% HAS zebra''s'), @T, nil));
+  AssertTrue('and so does the other', EvaluateTrack(ParseQuery('%title% HAS Zebra’s'), @T, nil));
+  AssertTrue('The whole value', EvaluateTrack(ParseQuery('%artist% IS Guns N'' Roses'), @T, nil));
+  AssertTrue('Words of a search line', FindWordsIn(FindWordsOf('zebra''s'), [FindForm(T.Title)]));
+end;
+
 procedure TTestTrackQuery.IsNeedsTheWholeValue;
 begin
   AssertTrue('Whole value', Matches('%genre% IS jazz'));
@@ -913,6 +932,37 @@ begin
   finally
     A.Free;
     B.Free;
+  end;
+end;
+
+procedure TTestTrackList.DropRepeatsKeepsTheFirstOfEachFile;
+var
+  L: TTrackList;
+  I: Integer;
+begin
+  L := TTrackList.Create;
+  try
+    L.DropRepeats;
+    AssertEquals('An empty list', 0, L.Count);
+    L.Add(MakeTrack('D:\M\1.flac', 'One', 'X', 'Y', 1));
+    L.Add(MakeTrack('D:\M\2.flac', 'Two', 'X', 'Y', 1));
+    L.Add(MakeTrack('d:\m\1.FLAC', 'One again', 'X', 'Y', 1));
+    L.Add(MakeTrack('D:\M\3.flac', 'Three', 'X', 'Y', 1));
+    L.Add(MakeTrack('D:\M\2.flac', 'Two again', 'X', 'Y', 1));
+    L.DropRepeats;
+    AssertEquals('Three files', 3, L.Count);
+    AssertEquals('One Two Three', L[0]^.Title + ' ' + L[1]^.Title + ' ' + L[2]^.Title);
+    { many: every file twice, the second time backwards }
+    L.Clear;
+    for I := 1 to 5000 do L.Add(MakeTrack(Format('D:\M\%d.flac', [I]), 'A', 'X', 'Y', 1));
+    for I := 5000 downto 1 do L.Add(MakeTrack(Format('D:\M\%d.flac', [I]), 'B', 'X', 'Y', 1));
+    L.DropRepeats;
+    AssertEquals('Each once', 5000, L.Count);
+    for I := 1 to 5000 do
+      if (L[I - 1]^.Title <> 'A') or (L[I - 1]^.FilePath <> Format('D:\M\%d.flac', [I])) then
+        Fail('Track ' + IntToStr(I) + ' is not in its place');
+  finally
+    L.Free;
   end;
 end;
 

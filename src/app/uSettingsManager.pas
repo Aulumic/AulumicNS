@@ -242,12 +242,15 @@ type
     FBaseline: TMemIniFile;     // ... and its values as this build writes them
     FSavedText: string;         // ValuesText of the settings as read or as saved last
     FSeenText: string;          // ValuesText at the last SaveWhenSettled
+    FHolding: Boolean;          // the looks in Data are a preview ...
+    FHeld: TAppSettingsData;    // ... and these are the ones that count
     function AtomicSaveIniFile: Boolean;
     procedure SanitizeValues;
     procedure LoadTonePresets;
     procedure ReadValues;
     procedure NoteLoaded;
     procedure WriteValues(AIni: TMemIniFile);
+    procedure WriteData(AIni: TMemIniFile);
     function ValuesText: string;
     procedure KeepNewerValues;
   public
@@ -288,6 +291,12 @@ type
     // settings are the defaults, and no save writes the file until
     // ReadFileAgain has read it
     property    FileInUse: Boolean read FInUse;
+    // Preferences shows the looks (CopyAppearance) in the window while they
+    // are chosen, so they are in Data before OK. From HoldAppearance on a save
+    // writes the ones Data had then, whatever it holds now; EndAppearance ends
+    // that and, without AKeep, puts them back into Data.
+    procedure   HoldAppearance;
+    procedure   EndAppearance(AKeep: Boolean);
     // Audio.OutputApi / DeviceID from OutputApi and the device
     // of that interface (WasapiDeviceID / AsioDriverID)
     procedure   SyncOutputDevice;
@@ -299,6 +308,10 @@ var
     settings file says which build wrote it; one of a later build keeps the
     values this build cannot take. }
   SettingsWriterBuild: Integer = 0;
+
+{ The settings of the page Appearance of Preferences from AFrom into ATo: how
+  the program looks. The one list of them. }
+procedure CopyAppearance(const AFrom: TAppSettingsData; var ATo: TAppSettingsData);
 
 implementation
 
@@ -1553,7 +1566,59 @@ end;
   not written here stay as they are - a later version's, which an earlier
   one must not drop - except the presets, whose section is written as a
   whole, and the keys that are no longer stored. }
+procedure CopyAppearance(const AFrom: TAppSettingsData; var ATo: TAppSettingsData);
+begin
+  ATo.ThemeMode := AFrom.ThemeMode;
+  ATo.DarkMode := AFrom.DarkMode;
+  ATo.Accent := AFrom.Accent;
+  ATo.AccentHue := AFrom.AccentHue;
+  ATo.ColourProfile := AFrom.ColourProfile;
+  ATo.UIFont := AFrom.UIFont;
+  ATo.UIFontSize := AFrom.UIFontSize;
+  ATo.CompactRows := AFrom.CompactRows;
+  ATo.WindowLayout := AFrom.WindowLayout;
+  ATo.FloatingCards := AFrom.FloatingCards;
+  ATo.LibraryRail := AFrom.LibraryRail;
+  ATo.LibraryFontSize := AFrom.LibraryFontSize;
+  ATo.PlayListFontSize := AFrom.PlayListFontSize;
+  ATo.LibraryTileSize := AFrom.LibraryTileSize;
+  ATo.ShowPeakmeter := AFrom.ShowPeakmeter;
+  ATo.MeterSpectrum := AFrom.MeterSpectrum;
+  ATo.WaveformSeekBar := AFrom.WaveformSeekBar;
+end;
+
+procedure TAppSettings.HoldAppearance;
+begin
+  FHeld := Data;
+  FHolding := True;
+end;
+
+procedure TAppSettings.EndAppearance(AKeep: Boolean);
+begin
+  if FHolding and not AKeep then CopyAppearance(FHeld, Data);
+  FHolding := False;
+end;
+
+{ Data as it is saved: without a preview of the looks }
 procedure TAppSettings.WriteValues(AIni: TMemIniFile);
+var
+  Shown: TAppSettingsData;
+begin
+  if not FHolding then
+  begin
+    WriteData(AIni);
+    Exit;
+  end;
+  Shown := Data;
+  try
+    CopyAppearance(FHeld, Data);
+    WriteData(AIni);
+  finally
+    CopyAppearance(Shown, Data);
+  end;
+end;
+
+procedure TAppSettings.WriteData(AIni: TMemIniFile);
 var
   I: Integer;
   TW: TToolWindow;

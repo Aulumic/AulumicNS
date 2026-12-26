@@ -1,6 +1,8 @@
 <#
-  Checks the help window with the real window: copies the debug build to a
-  scratch folder, runs it with --help-probe and prints the report.
+  Checks the help window with the real window: copies the debug build to
+  scratch folders, runs it with --help-probe and prints the reports. The work
+  is shared by six copies (--help-probe-part); the one that needs the mouse
+  comes first and the others start when it has let the mouse go.
 
   The probe (AuHelp.RunHelpProbe) scrolls through the whole help text down
   and up, by program and with the mouse wheel; goes to every topic; pulls the
@@ -10,8 +12,10 @@
   picture of the section at the top of the text is the one shown, that it is
   really on the screen, and that a topic's heading stands under the picture.
 
-  Real mouse input for a few seconds (the pointer moves); the help window is
-  in front for about two minutes. AulumicNS must not be running.
+  It opens and closes the groups of the topic list, too.
+
+  Real mouse input for a few seconds (the pointer moves); help windows are in
+  front for about a minute and a half. AulumicNS must not be running.
   Exit code = number of failed checks (100+ = the run itself failed).
   Run it after a change to AuHelp or to the help text's pictures.
 #>
@@ -24,19 +28,41 @@ if (-not $NoBuild) {
   $b | Select-String 'Error:|Fatal:' | ForEach-Object { $_.Line }
   if ($LASTEXITCODE -ne 0) { 'the debug build failed'; exit 101 }
 }
-$work = Join-Path $env:TEMP ('AulumicNS-helpprobe-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-New-Item -ItemType Directory -Force $work | Out-Null
+$root = Join-Path $env:TEMP ('AulumicNS-helpprobe-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+$exe = Join-Path $proj 'bin\Debug\AulumicNS.exe'
+$runs = @()
+function Start-Part([string]$Name) {
+  $dir = Join-Path $root $Name
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  Copy-Item $exe $dir
+  $report = Join-Path $dir 'report.txt'
+  $p = Start-Process (Join-Path $dir 'AulumicNS.exe') -ArgumentList "`"--help-probe=$report`"", "--help-probe-part=$Name" -PassThru
+  $null = $p.Handle
+  [pscustomobject]@{ Name = $Name; Dir = $dir; Report = $report; Process = $p }
+}
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$fails = 0
+$broken = 0
 try {
-  Copy-Item (Join-Path $proj 'bin\Debug\AulumicNS.exe') $work
-  $report = Join-Path $work 'report.txt'
-  $p = Start-Process (Join-Path $work 'AulumicNS.exe') -ArgumentList "`"--help-probe=$report`"" -PassThru
-  if (-not $p.WaitForExit($TimeoutSec * 1000)) { $p.Kill(); 'the probe timed out'; exit 102 }
-  if (Test-Path $report) { Get-Content $report } else { 'no report was written'; exit 103 }
-  $h = Join-Path $work 'heaptrc.log'
-  if (Test-Path $h) { Get-Content $h | Select-String 'unfreed memory blocks' | ForEach-Object { 'heaptrc: ' + $_.Line } }
-  "exit code: $($p.ExitCode)"
-  exit $p.ExitCode
+  $mouse = Start-Part 'mouse'
+  $runs += $mouse
+  while (-not (Test-Path ($mouse.Report + '.drags-done')) -and -not $mouse.Process.HasExited -and
+    $clock.Elapsed.TotalSeconds -lt $TimeoutSec) { Start-Sleep -Milliseconds 200 }
+  foreach ($n in 'wheeldown', 'wheelup', 'wheelhigh', 'topics', 'sizes') { $runs += Start-Part $n }
+  foreach ($r in $runs) {
+    $left = [Math]::Max(1000, ($TimeoutSec - $clock.Elapsed.TotalSeconds) * 1000)
+    if (-not $r.Process.WaitForExit([int]$left)) { $r.Process.Kill(); "$($r.Name): timed out"; $broken = 102; continue }
+    if (Test-Path $r.Report) { Get-Content $r.Report } else { "$($r.Name): no report was written"; $broken = 103; continue }
+    $h = Join-Path $r.Dir 'heaptrc.log'
+    if (Test-Path $h) { Get-Content $h | Select-String 'unfreed memory blocks' | ForEach-Object { 'heaptrc: ' + $_.Line } }
+    "$($r.Name): exit code $($r.Process.ExitCode)"
+    ''
+    $fails += $r.Process.ExitCode
+  }
+  "all parts: $fails failures, $([int]$clock.Elapsed.TotalSeconds) s"
+  if ($broken) { exit $broken }
+  exit $fails
 }
 finally {
-  Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
 }

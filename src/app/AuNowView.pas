@@ -347,8 +347,6 @@ begin
   Seek.Parent := FFace;
   Seek.GpuPaint := True;
   Seek.SetRange(0, 1);
-  Seek.Step := 5;
-  Seek.BigStep := 30;
   Seek.AlwaysAccent := True;
   Seek.Enabled := False;
   Seek.OnChange := @SeekChange;
@@ -375,6 +373,7 @@ begin
   Result.ShowHint := True;
   Result.Tag := Ord(AAction);
   Result.OnClick := @ButtonClick;
+  Result.EveryClick := AAction in [naPlayPause, naPrev, naNext];
 end;
 
 procedure TNowForm.ButtonClick(Sender: TObject);

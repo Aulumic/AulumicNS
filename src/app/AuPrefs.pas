@@ -23,9 +23,9 @@ unit AuPrefs;
                  click, the accordion, the groups shown. Cue files: reading
                  them, their code page
     Appearance   Layout: the main window's layout, rounded panes, the meter, the waveform. Colours:
-                 theme, colour profile and accent (shown at once; Cancel
-                 puts them back). Sizes: the text size, compact rows, the
-                 text and tile sizes of the panes
+                 theme, colour profile and accent. Sizes: the font, the text size,
+                 compact rows, the text and tile sizes of the panes. Every choice
+                 of this page is shown at once; Cancel puts it back
     Playlists    the default grouping and formats of the playlists, cursor
                  follows playback
     Output       WASAPI exclusive / ASIO, the device, the PCM buffer.
@@ -69,6 +69,9 @@ type
   { Apply: the dialog's settings are in AppSettings.Data and AFolders holds
     the library folders; the owner puts them to work while the dialog stays open }
   TPrefsApplyEvent = procedure(AFolders: TStrings) of object;
+  { a look was chosen or put back: AppSettings.Data has it (CopyAppearance),
+    the owner shows it }
+  TPrefsLooksEvent = procedure of object;
 
 const
   PREFS_LIBRARY = 0;
@@ -99,16 +102,22 @@ const
   TAB_THREAD = 'thread';
 
 { shows AppSettings.Data; with OK (True) its own settings are written back
-  into AppSettings.Data and AFolders holds the new library folders. APage < 0
+  into AppSettings.Data and AFolders holds the new library folders. The page
+  Appearance shows every choice at once (AOnLooks) and Cancel puts the looks
+  back; the other pages wait for OK or Apply. APage < 0
   opens the page shown last time in this run of the program (AppSettings.Data.PrefsPage). }
 function ShowPreferences(AOwner: TComponent; AFolders: TStrings; ALibrary: TLibraryManager;
-  AOnScan: TPrefsScanEvent; AOnApply: TPrefsApplyEvent; APage: Integer = -1): Boolean;
+  AOnScan: TPrefsScanEvent; AOnApply: TPrefsApplyEvent; AOnLooks: TPrefsLooksEvent; APage: Integer = -1): Boolean;
 { Puts the settings of one page (PREFS_*) in D back to those of ADef. Left as
   they are: the output interface and device, the volume lock (a reset must
   not make the music louder) and the Last.fm key. }
 procedure CopyPageDefaults(APage: Integer; const ADef: TAppSettingsData; var D: TAppSettingsData);
 { a page with settings that can be reset (not the list of shortcuts) }
 function PageHasSettings(APage: Integer): Boolean;
+{ what Reset this page leaves as it is, as a sentence of its question ('' = nothing) }
+function PageResetKeeps(APage: Integer): string;
+{ when a reset of the page is seen, the last sentence of that question }
+function PageResetWhen(APage: Integer): string;
 { the heading of the help that describes page APage (PREFS_*): the title
   bar's help button and F1 open the help there }
 function PrefsPageTopic(APage: Integer): string;
@@ -128,6 +137,19 @@ function FoldersTakenOut(AStored, AEdited: TStrings): string;
 { Scan now of the dialog AForm (from CreatePrefsForm), as a click does it,
   with this library and scan event (tests) }
 procedure PrefsClickScan(AForm: TAuForm; ALibrary: TLibraryManager; AOnScan: TPrefsScanEvent);
+{ A click on OK, as far as it is allowed to close the dialog AForm, and a
+  click on Apply, with the library's folder list of ALibrary (tests) }
+function PrefsMayClose(AForm: TAuForm; ALibrary: TLibraryManager): Boolean;
+procedure PrefsClickApply(AForm: TAuForm; ALibrary: TLibraryManager; AOnApply: TPrefsApplyEvent);
+{ Who shows the looks chosen in the dialog AForm, a look chosen now, and what
+  Cancel does with them (tests) }
+procedure PrefsSetOnLooks(AForm: TAuForm; AOnLooks: TPrefsLooksEvent);
+procedure PrefsLookChosen(AForm: TAuForm);
+procedure PrefsLooksBack(AForm: TAuForm);
+{ A click on Reset this page (tests) }
+procedure PrefsClickReset(AForm: TAuForm);
+{ The page of the dialog AForm that is on the screen (tests) }
+function PrefsPageShown(AForm: TAuForm): Integer;
 { The answer in the window "Sample rate not supported": PCM is resampled, and
   the files of ARate's family go to ARate. It goes into AppSettings.Data and,
   while the dialog is open (AForm; nil: the one on the screen), into the
@@ -172,9 +194,11 @@ var
   { screenshot mode: the device list shows a made-up device instead of the
     devices of this computer (the help screenshots) }
   PrefsDemoDevices: Boolean = False;
-  { Answers the question whether Scan now / Repair may take these folders
-    (one per line) out of the library; nil: the message window asks }
+  { Answers the question whether OK, Apply, Scan now or Repair may take these
+    folders (one per line) out of the library; nil: the message window asks }
   PrefsAskTakeOut: function(const AFolders: string): Boolean = nil;
+  { Answers the question of Reset this page; nil: the message window asks }
+  PrefsAskReset: function(const AQuestion: string): Boolean = nil;
 { True when a changed audio setting needs the playing track restarted
   (the device is compared by the caller) }
 function PlaybackRestartNeeded(const A, B: TManagerConfig): Boolean;
@@ -246,6 +270,21 @@ type
     Panel: TAuPanel;                 // its rows
     H: Integer;                      // their height, unscaled
   end;
+  { A text whose height depends on the font and the text size, and with it the
+    height of its row: measured again when one of them changes }
+  TPrefsMeasure = record
+    Tab: Integer;                    // an index of FTabs
+    Cap: TAuLabel;                   // nil: the row is a switch, which draws its texts itself
+    Desc: TAuLabel;
+    Switch: TAuSwitch;
+    Text: string;                    // the description
+    W: Integer;                      // the width it has (unscaled, as the rest)
+    H: Integer;                      // the height of name and description
+    MinH: Integer;                   // the row is never lower than this
+    Side: TControl;                  // the control beside the text, in the middle of its height
+    SideH: Integer;
+    FitsItems: Boolean;              // that is a box as wide as its choices need (ComboWidth)
+  end;
   TPrefsLink = record
     Btn: TAuButton;
     Page: Integer;
@@ -260,6 +299,7 @@ type
     FLibrary: TLibraryManager;
     FOnScan: TPrefsScanEvent;
     FOnApply: TPrefsApplyEvent;
+    FOnLooks: TPrefsLooksEvent;
     FBtnReset, FBtnApply: TAuButton;
     FOrigTheme, FOrigAccent, FOrigHue, FOrigProfile: Integer;
     { the row of the custom accent's hue: shown only while Custom is chosen;
@@ -274,6 +314,7 @@ type
     FHueTimer: TAuTimer;
     FHueDue: Boolean;
     FFilling: Boolean;                 // the colour boxes are being filled in: no preview
+    FResetting: Boolean;               // Reset this page fills in the controls: no preview each
     FNav: TAuListView;
     FPages: array of TAuScrollBox;
     FNeed: array of Integer;          // the height each page's content needs (logical)
@@ -290,6 +331,9 @@ type
     FShown: array of Integer;         // per page: the part shown (an index of FTabs)
     FTabs: array of TPrefsTab;
     FLinks: array of TPrefsLink;
+    FMeasures: array of TPrefsMeasure;
+    FMeasuredScale: Single;           // the text size and the font of FMeasures
+    FMeasuredFont: Integer;
     FFirstRow, FFirstSection: Boolean;
     FLastCap, FLastDesc: TAuLabel;
     { library }
@@ -298,7 +342,9 @@ type
     FBtnAdd, FBtnRemove, FBtnScan, FBtnRepair: TAuButton;
     FBtnOpenFolder: TAuButton;        // Explorer at the selected library folder
     FFolderMenu: TAuMenu;             // the menu of a right-clicked folder (kept until its entry ran)
-    FPageHost: TAuPanel;          // the pages' card (floating look; else they lie on Body)
+    FPageHost: TAuPanel;          // the pages lie on it (their card with rounded panes)
+    FSide, FBottom: TAuPanel;     // the page list and the line of buttons
+    FPlainTitle: TAuRole;         // the title bar without rounded panes
     FWatch, FRescan, FCueFiles, FAccordion, FCursorFollows, FStickyHeaders, FCompactRows, FCards, FRail: TAuSwitch;
     FDblClick: TAuCombo;
     FCuePage: TAuCombo;
@@ -371,6 +417,11 @@ type
     procedure Section(const ATitle: string);
     procedure RowGap;
     function TextBlock(const ACaption, ADesc: string; AW: Integer): Integer;
+    procedure BesideText(ACtrl: TControl; AH: Integer);
+    function ComboWidth(ACombo: TAuCombo): Integer;
+    function DescHeight(const ADesc: string; AW: Integer): Integer;
+    procedure MeasureAgain;
+    procedure CountNeeds;
     procedure AddRow(ACtrl: TControl);
     function ComboRow(const ACaption, ADesc: string; const AOpts: array of TFormatDef): TAuCombo;
     function FormatRow(const ACaption, ADesc: string; AKind: TFmtKind): TFormatBoxes;
@@ -409,9 +460,13 @@ type
     procedure AnyChange(Sender: TObject);
     procedure ApiChange(Sender: TObject);
     procedure DeviceChange(Sender: TObject);
+    procedure DevicesDropDown(Sender: TObject);
     procedure ThemePreview(Sender: TObject);
     procedure RailPreview(Sender: TObject);
     procedure FontPreview(Sender: TObject);
+    procedure LookChange(Sender: TObject);
+    procedure LooksBack;
+    procedure ApplyCards;
     procedure ShowFont(AKind: Integer);
     function FontChosen: Integer;
     procedure HuePreview(Sender: TObject);
@@ -437,7 +492,7 @@ type
     procedure OpenFolderClick(Sender: TObject);
     procedure OpenBackupsClick(Sender: TObject);
     procedure FolderContext(Sender: TObject; Row: Integer; ScreenPt: TPoint);
-    function MayApplyFolders: Boolean;
+    function MayApplyFolders(AScan: Boolean): Boolean;
     procedure ScanClick(Sender: TObject);
     procedure RepairClick(Sender: TObject);
     procedure UpdateLibraryButtons;
@@ -446,9 +501,11 @@ type
     destructor Destroy; override;
   protected
     procedure DpiUpdated; override;
+    procedure ThemeUpdated; override;
     function HelpTopic: string; override;
     function HelpHint: string; override;
   public
+    function CloseQuery: Boolean; override;
     procedure ScanStatus(const AText: string);
     function CurrentPage: Integer;
   end;
@@ -463,6 +520,7 @@ const
   X0 = 32;                   // left edge of the rows on a page
   RW = 616;                  // row width (the page is DLG_W - SIDE_W wide)
   CTRL_W = 270;              // the control on the right of a row
+  COMBO_FRAME_W = 42;        // of a box, what is not its text (the arrow, the margins)
   FOLDER_LIST_H = 150;       // the list of library folders
   RESET_BTN_W = 170;         // Reset this page, at the left of the bottom row
   HEAD_H = 62;               // the strip with a page's heading
@@ -646,6 +704,25 @@ begin
   Result := Format('%d. %s page', [APage + 1, NAMES[APage]]);
 end;
 
+function PageResetKeeps(APage: Integer): string;
+begin
+  case APage of
+    PREFS_LIBRARY: Result := 'The library folders are kept. ';
+    PREFS_OUTPUT: Result := 'The output interface and device are kept. ';
+    PREFS_VOLUME: Result := '"Lock volume to 100%" is kept. ';
+    PREFS_NETWORK: Result := 'The Last.fm key is kept. ';
+    PREFS_REMOTE: Result := 'The code and the devices are kept. ';
+  else
+    Result := '';
+  end;
+end;
+
+function PageResetWhen(APage: Integer): string;
+begin
+  if APage = PREFS_APPEARANCE then Result := 'This is shown at once. Cancel puts the settings back.'
+  else Result := 'Nothing changes until OK or Apply is clicked.';
+end;
+
 procedure CopyPageDefaults(APage: Integer; const ADef: TAppSettingsData; var D: TAppSettingsData);
 begin
   case APage of
@@ -663,24 +740,7 @@ begin
         D.ShowLibGenre := ADef.ShowLibGenre;
       end;
     PREFS_APPEARANCE:
-      begin
-        D.ThemeMode := ADef.ThemeMode;
-        D.Accent := ADef.Accent;
-        D.AccentHue := ADef.AccentHue;
-        D.ColourProfile := ADef.ColourProfile;
-        D.UIFont := ADef.UIFont;
-        D.UIFontSize := ADef.UIFontSize;
-        D.CompactRows := ADef.CompactRows;
-        D.WindowLayout := ADef.WindowLayout;
-        D.FloatingCards := ADef.FloatingCards;
-        D.LibraryRail := ADef.LibraryRail;
-        D.LibraryFontSize := ADef.LibraryFontSize;
-        D.PlaylistFontSize := ADef.PlaylistFontSize;
-        D.LibraryTileSize := ADef.LibraryTileSize;
-        D.ShowPeakmeter := ADef.ShowPeakmeter;
-        D.MeterSpectrum := ADef.MeterSpectrum;
-        D.WaveformSeekBar := ADef.WaveformSeekBar;
-      end;
+      CopyAppearance(ADef, D);
     PREFS_PLAYLISTS:
       begin
         D.DefaultGroupingMode := ADef.DefaultGroupingMode;
@@ -748,7 +808,7 @@ begin
 end;
 
 function ShowPreferences(AOwner: TComponent; AFolders: TStrings; ALibrary: TLibraryManager;
-  AOnScan: TPrefsScanEvent; AOnApply: TPrefsApplyEvent; APage: Integer): Boolean;
+  AOnScan: TPrefsScanEvent; AOnApply: TPrefsApplyEvent; AOnLooks: TPrefsLooksEvent; APage: Integer): Boolean;
 var
   F: TPrefsForm;
 begin
@@ -762,16 +822,20 @@ begin
     F.FLibrary := ALibrary;
     F.FOnScan := AOnScan;
     F.FOnApply := AOnApply;
+    F.FOnLooks := AOnLooks;
+    AppSettings.HoldAppearance;
     if (ALibrary <> nil) and ALibrary.IsScanning then F.ScanStatus(STATUS_SCANNING_FULL);
     { once the window is laid out: its pages where they were scrolled to }
     Application.QueueAsyncCall(@F.RestoreScrolls, 0);
     Result := F.ShowModal = mrOK;
     F.KeepScrolls;
-    AppSettings.Data.PrefsPage := F.CurrentPage;
+    AppSettings.Data.PrefsPage := F.ShownPage;
     AppSettings.Data.PrefsTabs := F.ShownTabIds;         // kept with OK and with Cancel, as the page
     if Result then
     begin
+      if F.FHueDue then F.ApplyHue;     // a hue chosen just now
       F.StoreValues(AppSettings.Data);
+      AppSettings.EndAppearance(True);
       AFolders.Assign(F.FFolders);
     end
     else if (Ord(ThemeMode) <> F.FOrigTheme) or (AccentIndex <> F.FOrigAccent) or
@@ -781,8 +845,13 @@ begin
       AccentHue := F.FOrigHue;
       SetTheme(TAuThemeMode(F.FOrigTheme), F.FOrigAccent);
     end;
-    if not Result then SetUIFont(F.FOrigFont);
+    if not Result then
+    begin
+      SetUIFont(F.FOrigFont);
+      F.LooksBack;
+    end;
   finally
+    AppSettings.EndAppearance(False);
     GPrefs := nil;
     F.Free;
   end;
@@ -798,11 +867,16 @@ begin
   Result := GPrefs <> nil;
 end;
 
+{ the width of a button that leads to another page, unscaled }
+function LinkWidth(const ATitle: string): Integer;
+begin
+  Result := Ceil(TextWidth(ATitle, UIFont(13)) / UIScale) + 58;
+end;
+
 { ---- TPrefsForm ---- }
 
 constructor TPrefsForm.CreatePrefs(AOwner: TComponent; AFolders: TStrings; APage: Integer);
 var
-  Side, Bottom: TAuPanel;
   B: TAuButton;
   I: Integer;
 begin
@@ -821,23 +895,23 @@ begin
   FOrigProfile := ColourProfile;
   FOrigFont := UIFontKind;
 
-  Bottom := TAuPanel.Create(Self);
-  Bottom.Parent := Body;
-  Bottom.Align := alBottom;
-  Bottom.Height := S(BOTTOM_H);
-  Bottom.BorderRole := crBorder;
-  Bottom.BorderSides := 2;
+  FBottom := TAuPanel.Create(Self);
+  FBottom.Parent := Body;
+  FBottom.Align := alBottom;
+  FBottom.Height := S(BOTTOM_H);
+  FBottom.BorderRole := crBorder;
+  FBottom.BorderSides := 2;
 
-  Side := TAuPanel.Create(Self);
-  Side.Parent := Body;
-  Side.Align := alLeft;
-  Side.Width := S(SIDE_W);
-  Side.BackRole := crPanel;
-  Side.BorderRole := crBorder;
-  Side.BorderSides := 4;
+  FSide := TAuPanel.Create(Self);
+  FSide.Parent := Body;
+  FSide.Align := alLeft;
+  FSide.Width := S(SIDE_W);
+  FSide.BackRole := crPanel;
+  FSide.BorderRole := crBorder;
+  FSide.BorderSides := 4;
 
   FNav := TAuListView.Create(Self);
-  FNav.Parent := Side;
+  FNav.Parent := FSide;
   FNav.Align := alClient;
   FNav.BorderSpacing.Around := S(10);
   FNav.ShowHeader := False;
@@ -846,28 +920,12 @@ begin
   FNav.RowHeight := S(40);
   FNav.AddColumn('', 100, 0, True);
   FNav.AutoFit := True;
-  FNav.BackRole := crPanel;
-  if CardsOn then
-  begin
-    { three cards: the page list, the page and the line of buttons. The gaps
-      come out of the list and the button line, so the pages keep their room }
-    TitleBar.BackRole := crCanvas;
-    TAuPanel(Body).BackRole := crCanvas;
-    Bottom.BackRole := crSurface;
-    Bottom.CardMargin := Rect(CARD_GAP, CARD_GAP, CARD_GAP, CARD_GAP);
-    Bottom.Card := True;
-    Side.BackRole := crSurface;
-    Side.CardMargin := Rect(CARD_GAP, 0, CARD_GAP, 0);
-    Side.Card := True;
-    FNav.BackRole := crSurface;
-    FNav.BorderSpacing.Around := S(2);
-    FPageHost := TAuPanel.Create(Self);
-    FPageHost.Parent := Body;
-    FPageHost.Align := alClient;
-    FPageHost.BackRole := crSurface;
-    FPageHost.CardMargin := Rect(0, 0, CARD_GAP, 0);
-    FPageHost.Card := True;
-  end;
+  FPageHost := TAuPanel.Create(Self);
+  FPageHost.Parent := Body;
+  FPageHost.Align := alClient;
+  FPageHost.BorderSides := 0;
+  FPlainTitle := TitleBar.BackRole;
+  ApplyCards;
   FNav.OnDrawCell := @NavCell;
   FNav.OnTypeText := @NavRowName;
   FNav.OnSelChange := @NavSel;
@@ -893,22 +951,22 @@ begin
   FNav.RowCount := Length(FPages);
 
   { the bottom: Reset this page and the scan's progress left; Apply, Cancel, OK right }
-  FBtnReset := AddButton(Bottom, 'Reset this page', 24, 16, RESET_BTN_W, bkNormal, @ResetPageClick);
-  FBtnReset.Hint := 'Set the settings of this page back to their defaults. Nothing changes until OK or Apply.';
+  FBtnReset := AddButton(FBottom, 'Reset this page', 24, 16, RESET_BTN_W, bkNormal, @ResetPageClick);
+  FBtnReset.Hint := 'Set the settings of this page back to their defaults.';
   FBtnReset.ShowHint := True;
-  FStatus := AddLabel(Bottom, '', 24 + RESET_BTN_W + 14, 16, DLG_W - 24 - 3 * 110 - 50 - RESET_BTN_W - 14);
+  FStatus := AddLabel(FBottom, '', 24 + RESET_BTN_W + 14, 16, DLG_W - 24 - 3 * 110 - 50 - RESET_BTN_W - 14);
   FStatus.Height := S(32);
-  FBtnApply := AddButton(Bottom, 'Apply', DLG_W - 24 - 3 * 110 - 20, 16, 110, bkNormal, @ApplyClick);
+  FBtnApply := AddButton(FBottom, 'Apply', DLG_W - 24 - 3 * 110 - 20, 16, 110, bkNormal, @ApplyClick);
   FBtnApply.Hint := 'Use the settings now and keep this window open.';
   FBtnApply.ShowHint := True;
-  B := AddButton(Bottom, 'Cancel', DLG_W - 24 - 2 * 110 - 10, 16, 110);
+  B := AddButton(FBottom, 'Cancel', DLG_W - 24 - 2 * 110 - 10, 16, 110);
   B.ModalResult := mrCancel;
-  B := AddButton(Bottom, 'OK', DLG_W - 24 - 110, 16, 110, bkPrimary);
+  B := AddButton(FBottom, 'OK', DLG_W - 24 - 110, 16, 110, bkPrimary);
   B.ModalResult := mrOK;
   DefaultButton := B;
   { the bottom line was made first (its alignment needs that), but the Tab
     key reaches it last: the page list, the page, then these buttons }
-  Bottom.TabOrder := High(TTabOrder);
+  FBottom.TabOrder := High(TTabOrder);
 
   LoadValues;
   if (APage < 0) or (APage > High(FPages)) then APage := 0;
@@ -916,6 +974,47 @@ begin
   for I := 0 to High(FPages) do FPages[I].Visible := I = APage;
   FBtnReset.Enabled := PageHasSettings(APage);
   ActiveControl := FNav;
+  FMeasuredScale := FontScale;
+  FMeasuredFont := UIFontKind;
+end;
+
+{ Rounded panes: three cards - the page list, the page and the line of
+  buttons. The gaps come out of the list and the button line, so the pages
+  keep their room. Without them the three parts lie side by side. }
+procedure TPrefsForm.ApplyCards;
+begin
+  Body.DisableAlign;
+  try
+    if CardsOn then
+    begin
+      TitleBar.BackRole := crCanvas;
+      TAuPanel(Body).BackRole := crCanvas;
+      FBottom.BackRole := crSurface;
+      FBottom.CardMargin := Rect(CARD_GAP, CARD_GAP, CARD_GAP, CARD_GAP);
+      FSide.BackRole := crSurface;
+      FSide.CardMargin := Rect(CARD_GAP, 0, CARD_GAP, 0);
+      FNav.BackRole := crSurface;
+      FNav.BorderSpacing.Around := S(2);
+      FPageHost.BackRole := crSurface;
+      FPageHost.CardMargin := Rect(0, 0, CARD_GAP, 0);
+    end
+    else
+    begin
+      TitleBar.BackRole := FPlainTitle;
+      TAuPanel(Body).BackRole := crBg;
+      FBottom.BackRole := crInherit;
+      FSide.BackRole := crPanel;
+      FNav.BackRole := crPanel;
+      FNav.BorderSpacing.Around := S(10);
+      FPageHost.BackRole := crInherit;
+    end;
+    FBottom.Card := CardsOn;
+    FSide.Card := CardsOn;
+    FPageHost.Card := CardsOn;
+  finally
+    Body.EnableAlign;
+  end;
+  if HandleAllocated then RefreshAllForms;
 end;
 
 procedure TPrefsForm.RestoreScrolls(Data: PtrInt);
@@ -980,7 +1079,7 @@ var
   L: TAuLabel;
 begin
   Box := TAuScrollBox.Create(Self);
-  if FPageHost <> nil then Box.Parent := FPageHost else Box.Parent := Body;
+  Box.Parent := FPageHost;
   Box.Align := alClient;
   Box.Visible := False;
   N := Length(FPages);
@@ -1006,17 +1105,24 @@ begin
 end;
 
 procedure TPrefsForm.EndPage;
+begin
+  ClosePanel;
+  LayoutPage(High(FPages));
+  CountNeeds;
+end;
+
+{ a page needs what its highest tab needs }
+procedure TPrefsForm.CountNeeds;
 var
   P, T: Integer;
 begin
-  ClosePanel;
-  P := High(FPages);
-  LayoutPage(P);
-  { a page needs what its highest tab needs }
   SetLength(FNeed, Length(FPages));
-  FNeed[P] := 0;
+  for P := 0 to High(FNeed) do FNeed[P] := 0;
   for T := 0 to High(FTabs) do
-    if FTabs[T].Page = P then FNeed[P] := Math.Max(FNeed[P], TabNeed(T));
+  begin
+    P := FTabs[T].Page;
+    FNeed[P] := Math.Max(FNeed[P], TabNeed(T));
+  end;
 end;
 
 { ---- the parts of a page ---- }
@@ -1179,7 +1285,7 @@ begin
   X := FX;
   for I := 0 to High(ATitles) do
   begin
-    W := Ceil(TextWidth(ATitles[I], UIFont(13)) / UIScale) + 58;
+    W := LinkWidth(ATitles[I]);
     B := AddButton(FCur, ATitles[I], X, FY, W, bkNormal, @LinkClick);
     B.Icon := icChevronRight;
     N := Length(FLinks);
@@ -1221,12 +1327,34 @@ begin
   ShowTab(T, False);
   if AFocus and FTabRows[APage].CanSetFocus then FTabRows[APage].SetFocus;
 end;
+
+{ a text is not equally wide at every scaling (the letters are rounded to
+  pixels): a description that was one line can need two }
 procedure TPrefsForm.DpiUpdated;
 var
   I: Integer;
 begin
   inherited DpiUpdated;
-  for I := 0 to High(FPages) do LayoutPage(I);
+  if FMeasuredScale > 0 then MeasureAgain
+  else
+    for I := 0 to High(FPages) do LayoutPage(I);
+end;
+
+{ comes after a change of the font or the text size as well }
+procedure TPrefsForm.ThemeUpdated;
+var
+  Dpi: Integer;
+begin
+  inherited ThemeUpdated;
+  { (0: the pages are still being made) }
+  if (FMeasuredScale = 0) or ((FMeasuredScale = FontScale) and (FMeasuredFont = UIFontKind)) then Exit;
+  Dpi := CurDpi;
+  UseDpiOf(Self);
+  try
+    MeasureAgain;
+  finally
+    CurDpi := Dpi;
+  end;
 end;
 
 procedure TPrefsForm.Section(const ATitle: string);
@@ -1270,10 +1398,9 @@ var
 begin
   FLastCap := AddLabel(FCur, ACaption, FX, FY, AW, False);
   FLastDesc := nil;
-  DH := 0;
+  DH := DescHeight(ADesc, AW);
   if ADesc <> '' then
   begin
-    DH := Ceil(TextHeightWrapped(ADesc, UIFont(12), S(AW)) / UIScale) + 2;
     FLastDesc := AddLabel(FCur, ADesc, FX, FY + 22, AW);
     FLastDesc.FontSize := 12;
     FLastDesc.WordWrap := True;
@@ -1281,6 +1408,111 @@ begin
     FLastDesc.Height := S(DH);
   end;
   Result := 22 + DH;
+  SetLength(FMeasures, Length(FMeasures) + 1);
+  with FMeasures[High(FMeasures)] do
+  begin
+    Tab := High(FTabs);
+    Cap := FLastCap;
+    Desc := FLastDesc;
+    Switch := nil;
+    Text := ADesc;
+    W := AW;
+    H := Result;
+    MinH := 0;
+    Side := nil;
+    SideH := 0;
+    FitsItems := False;
+  end;
+end;
+
+{ the control beside the text that was just made; the row is at least as high }
+procedure TPrefsForm.BesideText(ACtrl: TControl; AH: Integer);
+begin
+  with FMeasures[High(FMeasures)] do
+  begin
+    Side := ACtrl;
+    SideH := AH;
+    MinH := AH;
+  end;
+end;
+
+{ the height of a description AW wide (unscaled) }
+function TPrefsForm.DescHeight(const ADesc: string; AW: Integer): Integer;
+begin
+  if ADesc = '' then Result := 0
+  else Result := Ceil(TextHeightWrapped(ADesc, UIFont(12), S(AW)) / UIScale) + 2;
+end;
+
+{ Another font or text size while the window is open: every description gets
+  the height it needs now, and what is below it moves. The places are
+  calculated unscaled, as when the rows were made. }
+procedure TPrefsForm.MeasureAgain;
+var
+  M, I, X, RowTop, OldRow, NewRow, TH, CW: Integer;
+  P: TAuPanel;
+  C: TControl;
+  Hue: Boolean;
+
+  function Un(APx: Integer): Integer;
+  begin
+    Result := Round(APx / UIScale);
+  end;
+
+begin
+  FMeasuredScale := FontScale;
+  FMeasuredFont := UIFontKind;
+  { with the row of the custom colour in its place }
+  Hue := FHueShown;
+  ShowHueRow(True);
+  for M := 0 to High(FMeasures) do
+    with FMeasures[M] do
+    begin
+      P := FTabs[Tab].Panel;
+      if Switch <> nil then
+      begin
+        RowTop := Un(Switch.Top) + 3;
+        TH := 28 + DescHeight(Text, W) + 2 - 3;
+        Switch.Height := S(TH + 3);
+      end
+      else
+      begin
+        RowTop := Un(Cap.Top);
+        if FitsItems then
+        begin
+          CW := ComboWidth(TAuCombo(Side));
+          Side.SetBounds(S(FX + RW - CW), Side.Top, S(CW), Side.Height);
+          W := RW - CW - 24;
+          Cap.Width := S(W);
+          if Desc <> nil then Desc.Width := S(W);
+        end;
+        TH := 22 + DescHeight(Text, W);
+        if Desc <> nil then Desc.Height := S(TH - 22);
+        if Side <> nil then Side.Top := S(RowTop + Math.Max(0, (Math.Min(TH, 64) - SideH) div 2));
+      end;
+      OldRow := Math.Max(H, MinH);
+      NewRow := Math.Max(TH, MinH);
+      H := TH;
+      if NewRow = OldRow then Continue;
+      for I := 0 to P.ControlCount - 1 do
+      begin
+        C := P.Controls[I];
+        if (C = Cap) or (C = Desc) or (C = Side) or (C = Switch) then Continue;
+        X := Un(C.Top);
+        if X >= RowTop + OldRow then C.Top := S(X + NewRow - OldRow);
+      end;
+      if Side = FAccentHue then Inc(FHueH, NewRow - OldRow);
+      Inc(FTabs[Tab].H, NewRow - OldRow);
+    end;
+  ShowHueRow(Hue);
+  { the buttons to other pages are as wide as their names }
+  for I := 0 to High(FLinks) do
+  begin
+    if (I > 0) and (FLinks[I].Btn.Parent = FLinks[I - 1].Btn.Parent) then
+      FLinks[I].Btn.Left := FLinks[I - 1].Btn.Left + FLinks[I - 1].Btn.Width + S(10);
+    FLinks[I].Btn.Width := S(LinkWidth(FLinks[I].Btn.Caption));
+  end;
+  CountNeeds;
+  for I := 0 to High(FPages) do LayoutPage(I);
 end;
 
 procedure TPrefsForm.AddRow(ACtrl: TControl);
@@ -1294,15 +1526,29 @@ begin
   FRows[N].Desc := FLastDesc;
 end;
 
+{ a box of a row is wide enough for its longest choice }
+function TPrefsForm.ComboWidth(ACombo: TAuCombo): Integer;
+var
+  I: Integer;
+begin
+  Result := CTRL_W;
+  for I := 0 to ACombo.Items.Count - 1 do
+    Result := Math.Max(Result, Ceil(TextWidth(ACombo.Items[I], UIFont(13)) / UIScale) + COMBO_FRAME_W);
+end;
+
 function TPrefsForm.ComboRow(const ACaption, ADesc: string; const AOpts: array of TFormatDef): TAuCombo;
 var
-  H: Integer;
+  H, W: Integer;
 begin
   RowGap;
-  H := TextBlock(ACaption, ADesc, RW - CTRL_W - 24);
-  Result := AddCombo(FCur, FX + RW - CTRL_W, FY + Math.Max(0, (Math.Min(H, 64) - 32) div 2), CTRL_W, []);
+  Result := AddCombo(FCur, FX, FY, CTRL_W, []);
   FillOptions(Result, AOpts);
+  W := ComboWidth(Result);
+  H := TextBlock(ACaption, ADesc, RW - W - 24);
+  Result.SetBounds(S(FX + RW - W), S(FY + Math.Max(0, (Math.Min(H, 64) - 32) div 2)), S(W), Result.Height);
   Result.OnChange := @AnyChange;
+  BesideText(Result, 32);
+  FMeasures[High(FMeasures)].FitsItems := True;
   AddRow(Result);
   Inc(FY, Math.Max(H, 32));
 end;
@@ -1328,6 +1574,7 @@ begin
   RowGap;
   H := TextBlock(ACaption, ADesc, RW - CTRL_W - 24);
   Result := AddSpin(FCur, FX + RW - 120, FY + Math.Max(0, (Math.Min(H, 64) - 32) div 2), 120, AMin, AMax, AMin);
+  BesideText(Result, 32);
   AddRow(Result);
   Inc(FY, Math.Max(H, 32));
 end;
@@ -1341,8 +1588,15 @@ begin
   Result := AddSwitch(FCur, ACaption, ADesc, FX, FY - 3, RW, False);
   if ADesc <> '' then
   begin
-    H := 28 + Ceil(TextHeightWrapped(ADesc, UIFont(12), S(RW - 54)) / UIScale) + 4;
+    H := 28 + DescHeight(ADesc, RW - 54) + 2;
     Result.Height := S(H);
+    SetLength(FMeasures, Length(FMeasures) + 1);
+    FMeasures[High(FMeasures)] := Default(TPrefsMeasure);
+    FMeasures[High(FMeasures)].Tab := High(FTabs);
+    FMeasures[High(FMeasures)].Switch := Result;
+    FMeasures[High(FMeasures)].Text := ADesc;
+    FMeasures[High(FMeasures)].W := RW - 54;
+    FMeasures[High(FMeasures)].H := H - 3;
   end
   else
     H := 28;
@@ -1376,6 +1630,7 @@ begin
   H := TextBlock(ACaption, ADesc, RW - AW - 24);
   ACtrl.Parent := FCur;
   ACtrl.SetBounds(S(FX + RW - AW), S(FY + Math.Max(0, (Math.Min(H, 64) - AH) div 2)), S(AW), S(AH));
+  BesideText(ACtrl, AH);
   AddRow(ACtrl);
   Inc(FY, Math.Max(H, AH));
 end;
@@ -1502,11 +1757,12 @@ begin
     'Both bypass the Windows mixer. While Aulumic plays, no other program can use the device.', FApi, 360, 36);
   FDevice := TAuCombo.Create(Self);
   FDevice.OnChange := @DeviceChange;
+  FDevice.OnDropDown := @DevicesDropDown;
   StackRow('Output device', 'The DAC or sound card Aulumic plays to.', FDevice, 440, 32);
   FPcmBuffer := ComboRow('PCM buffer size',
     'Stutters or dropouts? Make it larger. Default: 250 ms.', BUFFER_SIZE_OPTIONS);
   FStartSilence := ComboRow(LBL_SET_START_SILENCE,
-    'For a DAC that misses the first note after a change.', START_SILENCE_OPTIONS);
+    'For a DAC that misses the first note.', START_SILENCE_OPTIONS);
   FDeemph := SwitchRow(LBL_SET_DEEMPHASIS,
     'Tracks marked as recorded with pre-emphasis play through the matching filter.');
   LinkRow(['DSD', 'Performance'], [PREFS_DSD, PREFS_SYSTEM], ['', TAB_THREAD]);
@@ -1600,17 +1856,21 @@ begin
   FLayout := TLayoutPicker.Create(Self);
   FLayout.Parent := FCur;
   FLayout.SetBounds(S(FX), S(FY), S(RW), S(LayoutPickerHeight));
+  FLayout.OnChange := @LookChange;
   AddRow(FLayout);
   Inc(FY, LayoutPickerHeight);
   FFirstRow := False;
   FCards := SwitchRow('Rounded panes',
     'Rounded corners, with some space between the panes.');
+  FCards.OnChange := @LookChange;
   FRail := SwitchRow('Library as a rail',
     'A narrow strip of icons; the library opens over the playlist (Ctrl+B).');
   FRail.OnChange := @RailPreview;
   FMeterKind := ComboRow('Meter', 'With the playing track.', METER_OPTIONS);
+  FMeterKind.OnChange := @LookChange;
   FWaveSeek := SwitchRow('Waveform in the seek bar',
     'The loudness of the playing track along the bar.');
+  FWaveSeek.OnChange := @LookChange;
   BeginTab(TAB_COLOURS, 'Colours');
   FTheme := TAuSegmented.Create(Self);
   FTheme.SetItems(['Dark', 'Light', 'Follow Windows']);
@@ -1655,14 +1915,19 @@ begin
   FTextSize.SetItems(['Small', 'Normal', 'Large', 'Larger']);
   SideRow('Text size', 'In all windows. The panes have their own.',
     FTextSize, CTRL_W + 30, 36);
+  FTextSize.OnChange := @LookChange;
   FCompactRows := SwitchRow('Compact rows',
     'Lower rows in the playlist and the library tree.');
+  FCompactRows.OnChange := @LookChange;
   FLibFont := SpinRow('Library text size',
     'Also Ctrl+Plus / Ctrl+Minus in the library.', FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
+  FLibFont.OnChange := @LookChange;
   FPlFont := SpinRow('Playlist text size',
     'Also Ctrl+Plus / Ctrl+Minus in the playlist.', FONT_MAIN_MINSIZE, FONT_MAIN_MAXSIZE);
+  FPlFont.OnChange := @LookChange;
   FTileSize := ComboRow('Album tile size',
     'Also Ctrl+Plus / Ctrl+Minus in the album tiles.', TILE_SIZE_OPTIONS);
+  FTileSize.OnChange := @LookChange;
   EndPage;
 end;
 
@@ -1740,7 +2005,7 @@ begin
   FRemoteCode.FontSize := 18;
   FRemoteCode.Bold := True;
   FRemoteCode.Height := S(28);
-  L := AddLabel(FCur, 'Asked once on each phone or tablet.', FX + 110, FY + 78, 230);
+  L := AddLabel(FCur, 'Asked once on each phone or tablet.', FX + 110, FY + 78, RW - REMOTE_QR - 24 - 100 - 110 - 12);
   L.FontSize := 12;
   FBtnNewCode := AddButton(FCur, 'New code', FX + RW - REMOTE_QR - 24 - 100, FY + 56, 100, bkNormal, @RemoteNewCodeClick);
   FBtnNewCode.Hint := 'Make a new code. Devices already connected stay connected.';
@@ -1756,6 +2021,7 @@ begin
   H := TextBlock('Devices', 'Remove ends a device''s access at once.', RW - 130);
   FBtnRemoveDev := AddButton(FCur, 'Remove', FX + RW - 110, FY + 4, 110, bkNormal, @RemoteRemoveClick);
   FBtnRemoveDev.Icon := icTrash;
+  FMeasures[High(FMeasures)].MinH := 40;    // the button beside the text
   Inc(FY, Math.Max(H, 40) + 6);
   FRemoteDevs := TAuListView.Create(Self);
   FRemoteDevs.Parent := FCur;
@@ -2285,6 +2551,12 @@ procedure TPrefsForm.NavSel(Sender: TObject);
 var
   I, P: Integer;
 begin
+  { a click below the last name: the page shown stays the chosen one }
+  if (FNav.SelCount = 0) and (FNav.RowCount > 0) then
+  begin
+    FNav.SelectOnly(ShownPage);
+    Exit;
+  end;
   P := FNav.FocusedRow;
   if (P < 0) or (P > High(FPages)) or not FNav.Selected[P] then Exit;
   if FPages[P].Visible then Exit;
@@ -2310,18 +2582,25 @@ procedure TPrefsForm.ResetPageClick(Sender: TObject);
 var
   P: Integer;
   Def: TAppSettingsData;
+  Question: string;
 begin
-  P := CurrentPage;
+  P := ShownPage;
   if not PageHasSettings(P) then Exit;
-  if AuMessage(Format('Set the settings of the page "%s" back to their defaults?', [FNavCaptions[P]]) +
-       LineEnding + LineEnding +
-       'The output device, the library folders and the Last.fm key are kept. ' +
-       'Nothing changes until OK or Apply is clicked.', amQuestion, abYesNo, TITLE_PREFERENCES) <> mrYes then Exit;
+  Question := Format('Set the settings of the page "%s" back to their defaults?', [FNavCaptions[P]]) +
+    LineEnding + LineEnding + PageResetKeeps(P) + PageResetWhen(P);
+  if Assigned(PrefsAskReset) then
+  begin
+    if not PrefsAskReset(Question) then Exit;
+  end
+  else if AuMessage(Question, amQuestion, abYesNo, TITLE_PREFERENCES) <> mrYes then Exit;
   StoreValues(FData);
   Def := AppSettings.DefaultData;
   CopyPageDefaults(P, Def, FData);
+  { the program follows once, when the page is filled }
+  FResetting := True;
   LoadValues;
-  { the theme and the accent are shown at once, as when they are picked }
+  FResetting := False;
+  { the looks are shown at once, as when they are picked }
   if P = PREFS_APPEARANCE then
   begin
     FFilling := True;
@@ -2332,7 +2611,7 @@ begin
     ShowFont(Def.UIFont);
     FFilling := False;
     ThemePreview(nil);
-    FontPreview(nil);
+    FontPreview(nil);         // with all the others (LookChange)
   end;
   AnyChange(nil);
 end;
@@ -2340,7 +2619,14 @@ end;
 { The settings are put to work while the dialog stays open. What was applied
   stays when the dialog is then cancelled. }
 procedure TPrefsForm.ApplyClick(Sender: TObject);
+var
+  I: Integer;
 begin
+  if not MayApplyFolders(False) then Exit;
+  { the boxes show the numbers that are stored }
+  for I := 0 to High(FRows) do
+    if FRows[I].Ctrl is TAuEdit then TAuEdit(FRows[I].Ctrl).CommitNumber;
+  if FHueDue then ApplyHue;
   StoreValues(AppSettings.Data);
   FData := AppSettings.Data;
   FOrigTheme := Ord(ThemeMode);
@@ -2348,6 +2634,8 @@ begin
   FOrigHue := AccentHue;
   FOrigProfile := ColourProfile;
   FOrigFont := UIFontKind;
+  { what is applied is what counts from here on }
+  if Assigned(FOnLooks) then AppSettings.HoldAppearance;
   if Assigned(FOnApply) then FOnApply(FFolders);
 end;
 
@@ -2372,6 +2660,12 @@ begin
   if SelectedApi = 1 then FAsioId := Id else FWasapiId := Id;
 end;
 
+{ the list opens: a device switched on since the window was opened is in it }
+procedure TPrefsForm.DevicesDropDown(Sender: TObject);
+begin
+  FillDevices;
+end;
+
 { the row of the font shows the kind AKind (Standard where Windows has not
   got it) }
 procedure TPrefsForm.ShowFont(AKind: Integer);
@@ -2394,13 +2688,38 @@ end;
 { all windows in the font chosen, at once }
 procedure TPrefsForm.FontPreview(Sender: TObject);
 begin
-  if not FFilling then SetUIFont(FontChosen);
+  if FFilling then Exit;
+  SetUIFont(FontChosen);
+  LookChange(Sender);
 end;
 
 { the drawings of the layouts show the library as it will be }
 procedure TPrefsForm.RailPreview(Sender: TObject);
 begin
   FLayout.Rail := FRail.Checked;
+  LookChange(Sender);
+end;
+
+{ A setting of the page Appearance: the program shows it at once. }
+procedure TPrefsForm.LookChange(Sender: TObject);
+var
+  D: TAppSettingsData;
+begin
+  if FFilling or FResetting or not Assigned(FOnLooks) then Exit;
+  { a number that is still being typed ("1" of "14") }
+  if (Sender is TAuEdit) and (Trim(TAuEdit(Sender).Text) <> IntToStr(TAuEdit(Sender).Value)) then Exit;
+  D := AppSettings.Data;
+  StoreValues(D);
+  CopyAppearance(D, AppSettings.Data);
+  FOnLooks();
+  if FPageHost.Card <> CardsOn then ApplyCards;
+end;
+
+{ Cancel: the looks as they were at the opening, or as applied last }
+procedure TPrefsForm.LooksBack;
+begin
+  AppSettings.EndAppearance(False);
+  if Assigned(FOnLooks) then FOnLooks();
 end;
 
 procedure TPrefsForm.ThemePreview(Sender: TObject);
@@ -2633,6 +2952,48 @@ begin
   TPrefsForm(AForm).ScanClick(nil);
 end;
 
+function PrefsMayClose(AForm: TAuForm; ALibrary: TLibraryManager): Boolean;
+begin
+  Result := False;
+  if not (AForm is TPrefsForm) then Exit;
+  TPrefsForm(AForm).FLibrary := ALibrary;
+  AForm.ModalResult := mrOK;
+  Result := TPrefsForm(AForm).CloseQuery;
+end;
+
+procedure PrefsClickApply(AForm: TAuForm; ALibrary: TLibraryManager; AOnApply: TPrefsApplyEvent);
+begin
+  if not (AForm is TPrefsForm) then Exit;
+  TPrefsForm(AForm).FLibrary := ALibrary;
+  TPrefsForm(AForm).FOnApply := AOnApply;
+  TPrefsForm(AForm).ApplyClick(nil);
+end;
+
+procedure PrefsSetOnLooks(AForm: TAuForm; AOnLooks: TPrefsLooksEvent);
+begin
+  if AForm is TPrefsForm then TPrefsForm(AForm).FOnLooks := AOnLooks;
+end;
+
+procedure PrefsLookChosen(AForm: TAuForm);
+begin
+  if AForm is TPrefsForm then TPrefsForm(AForm).LookChange(nil);
+end;
+
+procedure PrefsLooksBack(AForm: TAuForm);
+begin
+  if AForm is TPrefsForm then TPrefsForm(AForm).LooksBack;
+end;
+
+procedure PrefsClickReset(AForm: TAuForm);
+begin
+  if AForm is TPrefsForm then TPrefsForm(AForm).ResetPageClick(nil);
+end;
+
+function PrefsPageShown(AForm: TAuForm): Integer;
+begin
+  if AForm is TPrefsForm then Result := TPrefsForm(AForm).ShownPage else Result := -1;
+end;
+
 procedure ChooseResampleRate(ARate: Integer; AForm: TAuForm);
 var
   F: TPrefsForm;
@@ -2807,14 +3168,16 @@ begin
   F.LinkClick(F.FLinks[AIndex].Btn);
   Result := F.ShownPage;
 end;
-{ Scan now and Repair apply the folder list at once, and Cancel does not
-  undo that. Adding a folder that way is what the buttons are for; a folder
-  that leaves the library takes its tracks with it, so that is asked first. }
-function TPrefsForm.MayApplyFolders: Boolean;
+
+{ A folder that leaves the library takes its tracks with it, so that is asked
+  first: at OK and Apply, and (AScan) at Scan now and Repair, which apply the
+  folder list at once and which Cancel does not undo. }
+function TPrefsForm.MayApplyFolders(AScan: Boolean): Boolean;
 var
   Stored: TStringList;
   Gone: string;
 begin
+  if FLibrary = nil then Exit(True);
   Stored := TStringList.Create;
   try
     FLibrary.GetScanFolders(Stored);
@@ -2824,15 +3187,26 @@ begin
   end;
   if Gone = '' then Exit(True);
   if Assigned(PrefsAskTakeOut) then Exit(PrefsAskTakeOut(Gone));
-  Result := ALMessageDlg(TITLE_TAKE_OUT_FOLDERS, SafeFormat(FMT_MSG_TAKE_OUT_FOLDERS, [Gone]),
-    BTN_REMOVE_AND_SCAN, BTN_DO_NOT_SCAN, False, mbNo, mkWarning) = mrYes;
+  if AScan then
+    Result := ALMessageDlg(TITLE_TAKE_OUT_FOLDERS, SafeFormat(FMT_MSG_TAKE_OUT_FOLDERS, [Gone]),
+      BTN_REMOVE_AND_SCAN, BTN_DO_NOT_SCAN, False, mbNo, mkWarning) = mrYes
+  else
+    Result := ALMessageDlg(TITLE_TAKE_OUT_FOLDERS, SafeFormat(FMT_MSG_TAKE_OUT_FOLDERS_OK, [Gone]),
+      BTN_REMOVE_FOLDERS, BTN_DO_NOT_SCAN, False, mbNo, mkWarning) = mrYes;
+end;
+
+{ OK with a folder taken out: the window stays open when the answer is no }
+function TPrefsForm.CloseQuery: Boolean;
+begin
+  Result := inherited CloseQuery;
+  if Result and (ModalResult = mrOK) then Result := MayApplyFolders(False);
 end;
 
 { the folder list is applied at once, then the scan starts }
 procedure TPrefsForm.ScanClick(Sender: TObject);
 begin
   if (FLibrary = nil) or not Assigned(FOnScan) or FScanning then Exit;
-  if not MayApplyFolders then Exit;
+  if not MayApplyFolders(True) then Exit;
   ScanStatus(STATUS_SCANNING_FULL);
   FOnScan(FFolders, False);
   if not FLibrary.IsScanning then ScanStatus('');
@@ -2841,7 +3215,7 @@ end;
 procedure TPrefsForm.RepairClick(Sender: TObject);
 begin
   if (FLibrary = nil) or not Assigned(FOnScan) or FScanning then Exit;
-  if not MayApplyFolders then Exit;
+  if not MayApplyFolders(True) then Exit;
   if ALMessageDlg(TITLE_REPAIR_LIBRARY, MSG_REPAIR_LIBRARY_CONFIRM, [mbYes, mbNo], mbNo, mkWarning) <> mrYes then
     Exit;
   ScanStatus(STATUS_SCANNING_FULL);

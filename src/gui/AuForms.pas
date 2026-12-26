@@ -158,6 +158,10 @@ type
       (screenshot mode, the help screenshots) }
     procedure SaveImage(const AFileName: string);
     function AddLabel(AParent: TWinControl; const ACaption: string; X, Y, W: Integer; ADim: Boolean = True): TAuLabel;
+    { gives a label of several lines (its width, font and text are set) the
+      height its text needs, at least AMinH; the height, unscaled. What is
+      below it is placed by that. }
+    function FitHeight(ALabel: TAuLabel; AMinH: Integer): Integer;
     function AddHeading(AParent: TWinControl; const ACaption: string; X, Y, W: Integer): TAuLabel;
     function AddEdit(AParent: TWinControl; X, Y, W: Integer; const AText: string = ''): TAuEdit;
     function AddSpin(AParent: TWinControl; X, Y, W, AMin, AMax, AValue: Integer): TAuEdit;
@@ -1069,7 +1073,8 @@ begin
       combos and lists use Enter themselves }
     if (ActiveControl = nil) or ((ActiveControl is TAuEdit) and not (ActiveControl is TAuMemo)) or (ActiveControl is TAuCheckBox) or
        (ActiveControl is TAuSwitch) or (ActiveControl is TAuRadio) or (ActiveControl is TAuSlider) or
-       (ActiveControl is TAuSegmented) or (ActiveControl is TAuSwatches) or (ActiveControl is TAuTabs) then
+       (ActiveControl is TAuSegmented) or (ActiveControl is TAuSwatches) or (ActiveControl is TAuTabs) or
+       ((ActiveControl is TAuControl) and TAuControl(ActiveControl).EnterIsDefault) then
     begin
       Key := 0;
       FDefaultButton.Click;
@@ -1084,6 +1089,14 @@ begin
   Result.SetBounds(S(X), S(Y), S(W), S(22));
   Result.Caption := ACaption;
   if ADim then Result.TextRole := crTextDim;
+end;
+
+function TAuForm.FitHeight(ALabel: TAuLabel; AMinH: Integer): Integer;
+begin
+  Result := Math.Max(AMinH, Ceil(TextHeightWrapped(ALabel.Caption, UIFont(ALabel.FontSize, ALabel.Bold), ALabel.Width) / UIScale) + 1);
+  ALabel.WordWrap := True;
+  ALabel.VAlign := 0;
+  ALabel.Height := S(Result);
 end;
 
 function TAuForm.AddHeading(AParent: TWinControl; const ACaption: string; X, Y, W: Integer): TAuLabel;

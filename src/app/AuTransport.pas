@@ -38,10 +38,18 @@ type
     FDrawnFilled: Integer;
     FDrawnState: TWaveState;
     FBarPitch: Single;
+    FSeconds: Double;
     procedure SetWave(AWave: TWaveform);
+    procedure SetSeconds(AValue: Double);
   protected
     procedure DrawTrack(G: TGfx; FX: Single; AFill: TARGB); override;
+    { by the part of a step a fine wheel or a touchpad reports }
+    function DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean; override;
   public
+    constructor Create(AOwner: TComponent); override;
+    // The length of the track (0 = none): the keys and the wheel move by
+    // SEEK_STEP_SECS and SEEK_BIG_STEP_SECS of it
+    property Seconds: Double read FSeconds write SetSeconds;
     // Repaints when more of the shape is ready than was drawn (UI timer)
     procedure CheckWave;
     // nil: the plain slider. The shape is not owned: whoever owns it hands in
@@ -114,6 +122,8 @@ type
 
 const
   TransportHeight = 84;     // unscaled
+  SEEK_STEP_SECS = 5;       // the seek bar: an arrow key, a step of the wheel
+  SEEK_BIG_STEP_SECS = 30;  // ... with Shift, and Page up / down
   WAVE_FLOOR_DB = -24;      // the level at the centre line of the waveform
   StatusHeight = 28;
 
@@ -131,6 +141,35 @@ begin
 end;
 
 { ---- TWaveSeek ---- }
+
+constructor TWaveSeek.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Step := 0;
+  BigStep := 0;
+end;
+
+function TWaveSeek.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean;
+begin
+  Result := Enabled;
+  if Result and (WheelDelta <> 0) then MoveBy(WheelDelta / 120 * Step);
+end;
+
+procedure TWaveSeek.SetSeconds(AValue: Double);
+begin
+  if AValue = FSeconds then Exit;
+  FSeconds := AValue;
+  if AValue > 0 then
+  begin
+    Step := SEEK_STEP_SECS / AValue;
+    BigStep := SEEK_BIG_STEP_SECS / AValue;
+  end
+  else
+  begin
+    Step := 0;
+    BigStep := 0;
+  end;
+end;
 
 procedure TWaveSeek.SetWave(AWave: TWaveform);
 begin
@@ -272,8 +311,6 @@ begin
   Seek.Parent := Self;
   Seek.GpuPaint := True;               // moves all the time while music plays
   Seek.SetRange(0, 1);
-  Seek.Step := 5;
-  Seek.BigStep := 30;
   Seek.AlwaysAccent := True;
   Seek.Hint := 'Position (Ctrl+Left / Ctrl+Right)';
   BtnShuffle := Btn(icShuffle, HINT_SHUFFLE_OFF);
@@ -297,6 +334,12 @@ begin
   BtnToneMenu := Btn(icChevronDown, SoundHintText(False, False, False, ''), 12);
   BtnVolume := Btn(icVolume2, 'Volume (Ctrl+Up / Ctrl+Down, Ctrl+M mute)');
   LblVolPct := Lbl('100%', 10.5, 2);
+  { two quick clicks are two steps }
+  BtnShuffle.EveryClick := True;
+  BtnPrev.EveryClick := True;
+  BtnPlay.EveryClick := True;
+  BtnNext.EveryClick := True;
+  BtnRepeat.EveryClick := True;
   { tab order as the bar reads: the seek bar above, then the transport
     buttons, then the right group }
   Seek.TabOrder := 0;

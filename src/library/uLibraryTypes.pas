@@ -96,6 +96,8 @@ type
     function  Add(const ATrack: TTrackInfo): PTrackInfo;
     // Adds copies of all tracks of ASource at the end
     procedure AddList(ASource: TTrackList);
+    // Each file once: of the tracks of one file the first stays
+    procedure DropRepeats;
     procedure Clear;
     // With SortTracks_ByArtist / ByAlbum / ByFolder it sorts
     // with SortTracksFast (the same order, much faster); any other compare
@@ -250,6 +252,58 @@ begin
   FList.Capacity := FList.Count + ASource.Count;
   for I := 0 to ASource.Count - 1 do
     Add(ASource[I]^);
+end;
+
+procedure TTrackList.DropRepeats;
+var
+  Slots: array of Integer;   // open addressing: the place in the list + 1
+  I, N, Mask, At: Integer;
+  T: PTrackInfo;
+
+  function HashOf(const S: string): Cardinal;
+  var
+    K: Integer;
+    C: Byte;
+  begin
+    {$PUSH}{$Q-}{$R-}
+    Result := 2166136261;
+    for K := 1 to Length(S) do
+    begin
+      C := Ord(S[K]);
+      if (C >= Ord('A')) and (C <= Ord('Z')) then
+        Inc(C, 32);
+      Result := (Result xor C) * 16777619;
+    end;
+    {$POP}
+  end;
+
+begin
+  if FList.Count < 2 then
+    Exit;
+  Mask := 16;
+  while Mask < FList.Count * 2 do
+    Mask := Mask * 2;
+  Slots := nil;
+  SetLength(Slots, Mask);
+  Dec(Mask);
+  N := 0;
+  for I := 0 to FList.Count - 1 do
+  begin
+    T := PTrackInfo(FList[I]);
+    At := Integer(HashOf(T^.FilePath) and Cardinal(Mask));
+    while (Slots[At] <> 0) and
+          (CompareText(PTrackInfo(FList[Slots[At] - 1])^.FilePath, T^.FilePath) <> 0) do
+      At := (At + 1) and Mask;
+    if Slots[At] <> 0 then
+      Dispose(T)
+    else
+    begin
+      FList[N] := T;
+      Inc(N);
+      Slots[At] := N;
+    end;
+  end;
+  FList.Count := N;
 end;
 
 procedure TTrackList.Clear;

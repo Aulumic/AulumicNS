@@ -23,7 +23,7 @@ uses
   AuAnim, AuTheme, AuIcons, AuControls, AuMenus, AuLists, AuForms, AuTree, AuGroupList, AuTileGrid, AuExtra, AuTitleBar,
   AuCrumbBar, AuFolderPicker, AuAppIcon,
   { the program }
-  AuSingle, AuSettings, AuLog, AuDialogs, uAppConsts, uAppStrings, uSettingsManager, uTonePresets, uEqStore, uDataBackup, uAppBackup, uLibraryCheck, AuLibraryCheck, uPlaylistFormat, AuFormatBoxes, uAppLifetime,
+  AuSingle, AuSettings, AuLog, AuDialogs, uAppConsts, uAppStrings, uSettingsManager, uTonePresets, uEqStore, uDataBackup, uAppBackup, uLibraryCheck, AuLibraryCheck, uPlaylistFormat, uMediaControls, AuFormatBoxes, uAppLifetime,
   uPlaybackManager, AuBanner, AuLayoutPicker, AuTransport, AuLibraryPane, AuLibraryRail, AuLibraryTiles, AuPlaylistPane, AuToneForm, AuVolumePopup, AuNowView, uSignalText,
   uCrashTracer, uHangWatch, uDriveKeepAlive, uInputBlock, uShutdownBlock, uEngineStateManager, uFileLockRegistry, uMetadataPayloads, uMetaUtils,
   uOSUtils, uPlaybackIOWorker, {$IFDEF DEBUG}AuTouchProbe,{$ENDIF}
@@ -181,7 +181,7 @@ begin
     their own exe): a screenshot run with AulumicNS open would hand over
     and make no pictures - MakeHelpShots would then empty help\shots. }
   if {$IFDEF DEBUG}not (Application.HasOption('shots') or Application.HasOption('ui-bench') or
-    Application.HasOption('touch-probe') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or Application.HasOption('test-places') or Application.HasOption('test-close')) and {$ENDIF} OtherInstanceRunning then
+    Application.HasOption('touch-probe') or Application.HasOption('help-probe') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or Application.HasOption('test-places') or Application.HasOption('test-close')) and {$ENDIF} OtherInstanceRunning then
   begin
     SetLength(Paths, 0);
     for I := 1 to ParamCount do
@@ -219,7 +219,7 @@ begin
   {$IFDEF DEBUG}
   ErrorBoxesOff := Application.HasOption('shots') or Application.HasOption('ui-bench') or
     Application.HasOption('touch-probe') or Application.HasOption('help-probe') or Application.HasOption('test-repair') or
-    Application.HasOption('test-hang') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or Application.HasOption('test-places') or Application.HasOption('test-close') or
+    Application.HasOption('test-hang') or Application.HasOption('test-drive-wait') or Application.HasOption('test-views') or Application.HasOption('test-rail') or Application.HasOption('test-places') or Application.HasOption('test-close') or Application.HasOption('test-media') or
     Application.HasOption('make-demo-library') or Application.HasOption('make-icon') or
     Application.HasOption('icon-preview');
   {$ENDIF}

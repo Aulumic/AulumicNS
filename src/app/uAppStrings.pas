@@ -171,6 +171,12 @@ const
                                 '%s' + sLineBreak + sLineBreak +
                                 'This happens at once. Cancel in Preferences does not bring them back.' + sLineBreak + sLineBreak +
                                 'Are you sure you want to remove them and scan?';
+  { the same at OK and Apply }
+  FMT_MSG_TAKE_OUT_FOLDERS_OK = 'These folders and their tracks leave the library:' + sLineBreak + sLineBreak +
+                                '%s' + sLineBreak + sLineBreak +
+                                'Are you sure you want to remove them?' + sLineBreak + sLineBreak +
+                                'The music files stay on the disk.';
+  BTN_REMOVE_FOLDERS          = 'Remove';
   BTN_REMOVE_AND_SCAN         = 'Remove and scan';
   BTN_DO_NOT_SCAN             = 'Cancel';
 
@@ -225,6 +231,7 @@ const
                                 'The details have been written to the log.';
   FMT_ERR_SHORTCUT_FILESAVE   = 'Could not save the virtual folder: ' + sLineBreak + 'Error: %s';
   FMT_ERR_PL_EXPORT           = 'Failed to export playlist:' + sLineBreak + 'Error: %s';
+  MSG_MUSIC_FILES_STAY        = 'The music files stay on the disk.';
   FMT_CONFIRM_DELETE_ONE_PL   = 'Are you sure you want to delete %s?';
   FMT_CONFIRM_DELETE_MULTI_PL = 'Are you sure you want to delete %d selected playlists?';
 
@@ -506,7 +513,7 @@ const
   FMT_TITLE_EDIT_VIRTUAL_FOLDER      = 'Edit Virtual Folder - %s';
   FMT_ALIAS_LOCATION_HEADER          = 'Folders to merge into "%s" (Auto-find searches the library for them)';
   FMT_CONFIRM_DELETE_VIRTUAL_FOLDER  = 'Are you sure you want to remove the Virtual Folder "%s"?' + sLineBreak + sLineBreak +
-                                       'Your actual music files will NOT be deleted or modified.';
+                                       MSG_MUSIC_FILES_STAY;
 
   LBL_ALIAS_SEARCH_TERM              = 'Auto-find term';
   LBL_ALIAS_SEARCH_IN                = 'Search in';
@@ -562,9 +569,7 @@ const
   STATUS_RG_FILE_MISSING             = 'File missing';
 
   MSG_RG_INFO_TEXT                   = 'ReplayGain scans the audio files to ensure consistent playback volume ' +
-                                       'across the entire library, preserving full dynamic range without clipping.' + sLineBreak + sLineBreak +
-                                       'Note: This requires a deep, high-precision analysis of the audio data. ' +
-                                       'Scanning large libraries or high-resolution DSD albums may take a long time to finish.';
+                                       'across the entire library, preserving full dynamic range without clipping.';
   MSG_RG_LIBRARY_EMPTY               = 'No scanned audio tracks were found in the database.';
   MSG_RG_SELECTION_EMPTY             = 'No valid audio tracks were highlighted.';
   MSG_RG_SCANNER_BUSY                = 'A ReplayGain calculation is actively running.';
@@ -606,6 +611,7 @@ const
   FMT_LOG_PAUSED              = '[Paused] "%s"';
   FMT_LOG_RESUMED             = '[Resumed] "%s"';
   LOG_PREFIX_ENGINE_FATAL     = '[Engine Fatal Error] ';
+  FMT_LOG_TRACK_SKIPPED       = '[Playback] Skipped, it cannot be played: "%s".';
   // Technical details of an unexpected audio engine exception
   FMT_LOG_ENGINE_ERROR_DETAIL = '[Engine Fatal Error] Details: %s';
   FMT_LOG_DB_LOAD_FAILED      = '[Library Manager] Failed to load library database: %s';
@@ -686,7 +692,7 @@ const
   LBL_SET_API_WASAPI          = 'WASAPI exclusive';
   LBL_SET_API_ASIO            = 'ASIO';
   LBL_SET_PCM_BUFFER          = 'PCM buffer size';
-  LBL_SET_START_SILENCE       = 'Silence at a new sample rate';
+  LBL_SET_START_SILENCE       = 'Silence when playback starts';
   LBL_SET_DEEMPHASIS          = 'De-emphasis';
   LBL_SET_DSD_BUFFER          = 'DSD buffer size';
   LBL_SET_DOP                 = 'Play DSD natively (DoP)';
@@ -736,6 +742,7 @@ const
                                 'Resampling stays within a rate family (44.1 kHz or 48 kHz and their ' +
                                 'multiples), so this track cannot be played on this device.';
   FMT_LOG_LOW_RATE_RAISED     = '[Playback] The DAC does not take %s: files at this rate are played resampled to %s.';
+  FMT_LOG_MEDIA_CONTROLS      = '[Playback] The media controls of Windows are not available: %s.';
   FMT_LOG_FALLBACK_RESAMPLE   = '[Playback] Sample rate fallback: resampling to %s.';
   LOG_FALLBACK_CANCELLED      = '[Playback] Sample rate fallback cancelled; the track was not played.';
   // Why the next track is not gapless
@@ -929,7 +936,7 @@ const
     (DisplayName: 'DSD512'; DataStr: '22579200')
   );
 
-  { silence before the music when the device is opened at another rate }
+  { silence before the music whenever the device is opened }
   START_SILENCE_OPTIONS: array[0..3] of TFormatDef = (
     (DisplayName: 'Off'     ; DataStr: '0'),
     (DisplayName: '0.25 s'  ; DataStr: '250'),

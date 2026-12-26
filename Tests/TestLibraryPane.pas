@@ -15,7 +15,7 @@ unit TestLibraryPane;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, fpcunit, testregistry,
+  Classes, SysUtils, Forms, Controls, LCLType, fpcunit, testregistry, AuControls,
   uLibraryTypes, uLibraryManager, uSettingsManager, AuTree, AuLibraryPane, AuLibraryTiles, TestHelpers;
 
 type
@@ -27,6 +27,8 @@ type
     FPane: TLibraryPane;
     FKept: TAppSettingsData;
     procedure Fill(AArtists: Integer);
+    procedure FillFiles(const ARoots, AFiles: array of string);
+    procedure Pick(const APaths: array of string);
     function Artists: TAuTreeNode;
     function Node(const APath: string): TAuTreeNode;
     function Open(const APath: string): TAuTreeNode;
@@ -46,12 +48,27 @@ type
     procedure ATileSearchShowsTheAlbumsOfTheTracksFound;
     procedure TheNameListsAreAsAListSortsThem;
     procedure OneSwitchShowsAndChoosesTheView;
+    procedure AFolderAndWhatIsInItGiveEachTrackOnce;
+    procedure TwoLibraryFoldersOfOneNameAreToldApart;
+    procedure AClosedNodeTakesOverTheSelection;
+    procedure ANameInQuotationMarksKeepsItsPlace;
+    procedure RefreshingLeavesWhatIsClosedClosed;
+    procedure ASearchShowsOnlyTheGroupsOfTheTree;
+    procedure ATileOfASearchIsShownInItsFolder;
+    procedure DownAndEscapeInASearch;
+    procedure ASpaceBelongsToANameBeingTyped;
+    procedure AClickBesideTheTilesSelectsNothing;
   end;
 
 implementation
 
+type
+  TControlAccess = class(TAuControl);
+
 const
   SEP = #1;
+  { the drives of the made-up libraries are not there }
+  GONE = ' (not available)';
 
 procedure TTestLibraryPane.SetUp;
 begin
@@ -183,6 +200,360 @@ begin
     Links.Free;
     Folders.Free;
   end;
+end;
+
+{ a library of these folders and files ("folder\file.flac|album|title") }
+procedure TTestLibraryPane.FillFiles(const ARoots, AFiles: array of string);
+var
+  A: TTrackInfoArray;
+  T: TTrackInfo;
+  SL, Folders, Links: TStringList;
+  I: Integer;
+begin
+  A := nil;
+  SetLength(A, Length(AFiles));
+  SL := TStringList.Create;
+  Folders := TStringList.Create;
+  Links := TStringList.Create;
+  try
+    SL.Delimiter := '|';
+    SL.StrictDelimiter := True;
+    SL.QuoteChar := #0;
+    for I := 0 to High(AFiles) do
+    begin
+      SL.DelimitedText := AFiles[I];
+      T := Default(TTrackInfo);
+      T.Artist := 'Somebody';
+      T.AlbumArtist := T.Artist;
+      T.Genre := 'Jazz';
+      T.Album := SL[1];
+      T.Title := SL[2];
+      T.TrackNumber := I + 1;
+      T.FilePath := SL[0];
+      T.FolderDir := ExtractFileDir(SL[0]);
+      A[I] := T;
+    end;
+    for I := 0 to High(ARoots) do Folders.Add(ARoots[I]);
+    FLib.ReplaceContent(A, Folders, Links);
+  finally
+    Links.Free;
+    Folders.Free;
+    SL.Free;
+  end;
+end;
+
+{ exactly these nodes selected, the last one with the focus; a part of a path
+  is a caption, or a caption, #2 and the folder where two are alike }
+procedure TTestLibraryPane.Pick(const APaths: array of string);
+var
+  I: Integer;
+  N: TAuTreeNode;
+begin
+  N := FPane.Tree.FindPath(APaths[High(APaths)], True);
+  AssertEquals('found', APaths[High(APaths)][Length(APaths[High(APaths)])], N.Caption[Length(N.Caption)]);
+  FPane.Tree.SelectNode(N);
+  for I := 0 to High(APaths) - 1 do FPane.Tree.FindPath(APaths[I], True).Selected := True;
+end;
+
+{ a folder selected together with its tracks and a folder in it }
+procedure TTestLibraryPane.AFolderAndWhatIsInItGiveEachTrackOnce;
+var
+  L: TTrackList;
+  N, C: TAuTreeNode;
+  I: Integer;
+begin
+  FillFiles(['m:\Music'], ['m:\Music\A\1.flac|A|One', 'm:\Music\A\2.flac|A|Two', 'm:\Music\A\Disc 2\1.flac|A|Three',
+    'm:\Music\B\1.flac|B|Four']);
+  FPane.Init(FLib);
+  N := Open('Folders' + SEP + 'Music' + GONE + SEP + 'A');
+  FPane.Tree.SelectNode(N);
+  for I := 0 to N.Count - 1 do N[I].Selected := True;
+  L := TTrackList.Create;
+  try
+    FPane.CollectTracks(FPane.ActionNodes, L);
+    AssertEquals('Each track once', 3, L.Count);
+    { the same tracks under another group of the tree }
+    C := Open('Albums' + SEP + 'Somebody - B');
+    C.Selected := True;
+    C[0].Selected := True;
+    Open('Artists' + SEP + 'Somebody').Selected := True;
+    L.Clear;
+    FPane.CollectTracks(FPane.ActionNodes, L);
+    AssertEquals('The whole library, each track once', 4, L.Count);
+    AssertEquals('the folder''s order first', 'm:\Music\A\1.flac m:\Music\A\2.flac m:\Music\A\Disc 2\1.flac',
+      L[0]^.FilePath + ' ' + L[1]^.FilePath + ' ' + L[2]^.FilePath);
+  finally
+    L.Free;
+  end;
+end;
+
+{ D:\Music and E:\Music: what is selected and opened in the second stays
+  there when the tree is built again, at F5, in a search and at a restart }
+procedure TTestLibraryPane.TwoLibraryFoldersOfOneNameAreToldApart;
+const
+  SECOND = 'Folders' + SEP + 'Music' + #2'n:\Music';
+var
+  What: string;
+
+  procedure Check(const AWhat: string);
+  var
+    N: TAuTreeNode;
+  begin
+    What := AWhat + ': ';
+    N := FPane.Tree.FocusedNode;
+    AssertNotNull(What + 'a focus', N);
+    AssertEquals(What + 'the album of the second folder', 'n:\Music\Same', N.Path);
+    AssertTrue(What + 'selected', N.Selected);
+    AssertEquals(What + 'alone', 1, FPane.Tree.SelCount);
+    AssertTrue(What + 'opened', N.Expanded);
+    AssertFalse(What + 'the first folder stays closed', FPane.Tree.FindPath('Folders', False)[0].Expanded);
+  end;
+
+begin
+  FillFiles(['m:\Music', 'n:\Music'], ['m:\Music\Same\1.flac|Same|One', 'n:\Music\Same\1.flac|Same|Two']);
+  FPane.Init(FLib);
+  FPane.Tree.SelectNode(Open(SECOND + SEP + 'Same'));
+  Check('Before');
+  AssertEquals('The text to show has the names alone', 'Folders' + SEP + 'Music' + GONE + SEP + 'Same',
+    PathCaptions(FPane.Tree.NodePath(FPane.Tree.FocusedNode)));
+  FPane.RefreshLibrary;
+  Check('Built again');
+  FPane.RefreshCurrentFolder;
+  Check('F5');
+  Search('One');
+  AssertTrue('A search', FPane.SearchActive);
+  Search('');
+  Check('After a search');
+  FPane.SaveView;
+  FreeAndNil(FPane);
+  FPane := TLibraryPane.Create(FForm);
+  FPane.Parent := FForm;
+  FPane.SetBounds(0, 0, 400, 500);
+  FPane.Init(FLib, True);
+  Check('After a restart');
+  { the settings of an earlier version hold the names alone }
+  AppSettings.Data.LibraryExpanded := 'Folders||Folders|Music' + GONE;
+  AppSettings.Data.LibrarySelection := 'Folders|Music' + GONE + '|Same';
+  FPane.Init(FLib, True);
+  AssertEquals('Names alone lead to the first', 'm:\Music\Same', FPane.Tree.FocusedNode.Path);
+end;
+
+{ what is selected in a branch that is closed is out of sight: the closed
+  node is selected in its place }
+procedure TTestLibraryPane.AClosedNodeTakesOverTheSelection;
+const
+  A1 = 'Artists' + SEP + 'Artist 01';
+  A2 = 'Artists' + SEP + 'Artist 02';
+begin
+  Fill(3);
+  FPane.Init(FLib);
+  Pick([A2, A1 + SEP + 'Album 01-1', A1 + SEP + 'Album 01-2']);
+  FPane.Tree.Collapse(Node(A1));
+  AssertEquals('Closed', 'Artists > Artist 01 | Artists > Artist 02', SelectedPaths);
+  AssertTrue('and has the focus', FPane.Tree.FocusedNode = Node(A1));
+
+  Pick([A2, A1 + SEP + 'Album 01-1']);
+  FPane.Tree.Collapse(Node(A2));
+  AssertEquals('Another branch closed: nothing moves', 'Artists > Artist 01 > Album 01-1 | Artists > Artist 02',
+    SelectedPaths);
+
+  FPane.Tree.CollapseAll;
+  AssertEquals('Collapse all', 'Artists', SelectedPaths);
+  AssertTrue('the focus too', FPane.Tree.FocusedNode = Artists);
+
+  Pick([A1 + SEP + 'Album 01-1']);
+  FPane.Tree.Expand(Node(A1));
+  FPane.Tree.Accordion := True;
+  FPane.Tree.Expand(Node(A2));
+  AssertEquals('Closed by itself when another is opened', 'Artists > Artist 01', SelectedPaths);
+  AssertTrue(FPane.Tree.FocusedNode = Node(A1));
+end;
+
+procedure TTestLibraryPane.ANameInQuotationMarksKeepsItsPlace;
+begin
+  FillFiles(['m:\Music'], ['m:\Music\A\1.flac|"Heroes"|One', 'm:\Music\B\1.flac|Low|Two']);
+  FPane.Init(FLib);
+  FPane.Tree.SelectNode(Open('Artists' + SEP + 'Somebody' + SEP + '"Heroes"'));
+  AssertEquals('Artists > Somebody > "Heroes"', SelectedPaths);
+  FPane.RefreshLibrary;
+  AssertEquals('Built again', 'Artists > Somebody > "Heroes"', SelectedPaths);
+end;
+
+procedure TTestLibraryPane.RefreshingLeavesWhatIsClosedClosed;
+begin
+  Fill(3);
+  FPane.Init(FLib);
+  FPane.Tree.SelectNode(Open('Folders')[0]);
+  AssertFalse('closed', FPane.Tree.FocusedNode.Expanded);
+  FPane.RefreshCurrentFolder;
+  AssertFalse('F5 on a closed folder', FPane.Tree.FocusedNode.Expanded);
+  FPane.Tree.Expand(FPane.Tree.FocusedNode);
+  FPane.RefreshCurrentFolder;
+  AssertTrue('F5 on an open folder', FPane.Tree.FocusedNode.Expanded);
+
+  Search('Song');
+  FPane.Tree.Collapse(Artists);
+  FPane.RefreshLibrary;
+  AssertFalse('A group closed in a search', Artists.Expanded);
+  AssertTrue('and one that is open', FPane.Tree.FindPath('Albums', False).Expanded);
+end;
+
+procedure TTestLibraryPane.ASearchShowsOnlyTheGroupsOfTheTree;
+
+  function Groups: string;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 0 to FPane.Tree.RootCount - 1 do Result := Result + FPane.Tree.Roots(I).Caption + ' ';
+  end;
+
+begin
+  FillFiles(['m:\Music'], ['m:\Music\A\1.flac|A|One']);
+  AppSettings.Data.ShowLibGenre := True;
+  FPane.Init(FLib);
+  Search('One');
+  AssertEquals('Folders Artists Albums Genres Tracks ', Groups);
+  AppSettings.Data.ShowLibArtist := False;
+  AppSettings.Data.ShowLibAlbum := False;
+  AppSettings.Data.ShowLibGenre := False;
+  FPane.RefreshLibrary;
+  AssertEquals('Folders Tracks ', Groups);
+end;
+
+{ "Show in tree" for a tile a search found: the search is left, the album's
+  folder is shown, and of an album found in part the tracks found are
+  selected }
+procedure TTestLibraryPane.ATileOfASearchIsShownInItsFolder;
+begin
+  FillFiles(['m:\Music'], ['m:\Music\A\1.flac|A|Rain', 'm:\Music\A\2.flac|A|Sun', 'm:\Music\A\3.flac|A|Rain again',
+    'm:\Music\B\1.flac|B|Snow']);
+  FPane.Init(FLib);
+  FPane.SetTileMode(True, False);
+  Search('Rain');
+  AssertEquals('One album', 1, FPane.Tiles.TileCount);
+  FPane.ShowTileInTree(0);
+  AssertFalse('The tree', FPane.TileMode);
+  AssertFalse('without the search', FPane.SearchActive);
+  AssertEquals('', FPane.Search.Text);
+  AssertEquals('The tracks found', 'm:\Music\A\1.flac', FPane.Tree.SelectedNodes[0].Path);
+  AssertEquals('both', 2, FPane.Tree.SelCount);
+  AssertEquals('m:\Music\A\3.flac', FPane.Tree.SelectedNodes[1].Path);
+
+  FPane.SetTileMode(True, False);
+  Search('Snow');
+  FPane.ShowTileInTree(0);
+  AssertEquals('An album found whole: its folder', 1, FPane.Tree.SelCount);
+  AssertEquals('m:\Music\B', FPane.Tree.FocusedNode.Path);
+end;
+
+{ the keyboard goes from the search box to what was found, and Escape in the
+  list ends the search }
+procedure TTestLibraryPane.DownAndEscapeInASearch;
+var
+  Key: Word;
+
+  function Press(AControl: TAuControl; AKey: Word): Boolean;
+  begin
+    Key := AKey;
+    TControlAccess(AControl).KeyDown(Key, []);
+    Result := Key = 0;
+  end;
+
+begin
+  Fill(3);
+  FPane.Init(FLib);
+  Pick(['Artists' + SEP + 'Artist 02']);
+  FForm.SetBounds(-4000, -4000, 400, 500);
+  FForm.Show;
+  try
+    FPane.Search.SetFocus;
+    { typed just now: the search has not been made yet }
+    FPane.Search.Text := 'Song 1';
+    FPane.Search.OnChange(FPane.Search);
+    AssertFalse(FPane.SearchActive);
+    AssertTrue('Down is taken', Press(FPane.Search, VK_DOWN));
+    AssertTrue('The search is made', FPane.SearchActive);
+    AssertTrue('The first thing found is selected', FPane.Tree.FocusedNode = FPane.Tree.Roots(0)[0]);
+    AssertEquals(1, FPane.Tree.SelCount);
+    AssertTrue('The tree has the focus', FPane.Tree.Focused);
+    AssertTrue('Escape is taken', Press(FPane.Tree, VK_ESCAPE));
+    AssertFalse('The search is over', FPane.SearchActive);
+    AssertEquals('', FPane.Search.Text);
+    AssertEquals('The tree as before', 'Artists > Artist 02', SelectedPaths);
+    AssertTrue('and still has the focus', FPane.Tree.Focused);
+    AssertFalse('Without a search Escape is not taken', Press(FPane.Tree, VK_ESCAPE));
+
+    FPane.Search.SetFocus;
+    Search('No such thing');
+    Press(FPane.Search, VK_RETURN);
+    AssertTrue('Nothing found: the box keeps the focus', FPane.Search.Focused);
+
+    FPane.SetTileMode(True, False);
+    Search('Artist 03');
+    Press(FPane.Search, VK_RETURN);
+    AssertTrue('The tiles have the focus', FPane.Tiles.Grid.Focused);
+    AssertEquals('The first tile', 1, FPane.Tiles.Grid.SelCount);
+    Press(FPane.Tiles.Grid, VK_ESCAPE);
+    AssertEquals('Escape in the tiles', '', FPane.Search.Text);
+    AssertTrue('All albums of the node again', FPane.Tiles.TileCount <> 0);
+  finally
+    FForm.Hide;
+  end;
+end;
+
+procedure TTestLibraryPane.AClickBesideTheTilesSelectsNothing;
+begin
+  Fill(1);
+  FPane.Init(FLib);
+  FPane.SetTileMode(True, False);
+  FPane.Tiles.Grid.SelectOnly(1);
+  AssertEquals('Below the tiles', -1, FPane.Tiles.Grid.IndexAt(5, 5000));
+  TControlAccess(TAuControl(FPane.Tiles.Grid)).FocusOnClick := False;
+  TControlAccess(TAuControl(FPane.Tiles.Grid)).MouseDown(mbLeft, [ssLeft], 5, 5000);
+  AssertEquals('Nothing selected', 0, FPane.Tiles.Grid.SelCount);
+  AssertEquals('The focus stays', 1, FPane.Tiles.Grid.FocusIndex);
+end;
+
+{ alone the space is Play / Pause (the main window asks TypingText) }
+procedure TTestLibraryPane.ASpaceBelongsToANameBeingTyped;
+var
+  Ch: TUTF8Char;
+
+  function Type_(AControl: TAuControl; const AText: string): Boolean;
+  begin
+    Ch := AText;
+    TControlAccess(AControl).UTF8KeyPress(Ch);
+    Result := Ch = '';
+  end;
+
+var
+  Key: Word;
+begin
+  Fill(3);
+  FPane.Init(FLib);
+  FPane.Tree.Expand(Artists);
+  AssertFalse('Nothing typed', FPane.Tree.TypingText);
+  AssertFalse('A space alone is left', Type_(FPane.Tree, ' '));
+  Type_(FPane.Tree, 'a');
+  Type_(FPane.Tree, 'rtist');
+  AssertTrue('Within a name', FPane.Tree.TypingText);
+  AssertTrue('the space is taken', Type_(FPane.Tree, ' '));
+  Type_(FPane.Tree, '03');
+  AssertEquals('Artists > Artist 03', SelectedPaths);
+  Key := VK_UP;
+  TControlAccess(TAuControl(FPane.Tree)).KeyDown(Key, []);
+  AssertFalse('A key that moves ends the name', FPane.Tree.TypingText);
+  Type_(FPane.Tree, 'a');
+  Sleep(TYPE_AHEAD_MS + 50);
+  AssertFalse('and so does a pause', FPane.Tree.TypingText);
+  AssertFalse(Type_(FPane.Tree, ' '));
+
+  FPane.SetTileMode(True, False);
+  AssertFalse('Tiles: a space alone is left', Type_(FPane.Tiles.Grid, ' '));
+  Type_(FPane.Tiles.Grid, 'a');
+  AssertTrue(FPane.Tiles.Grid.TypingText);
+  AssertTrue('Tiles: within a name', Type_(FPane.Tiles.Grid, ' '));
 end;
 
 function TTestLibraryPane.Artists: TAuTreeNode;

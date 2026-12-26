@@ -200,6 +200,8 @@ procedure HelpCardsChanged;
 function HelpWindow: TAuForm;
 { the window at a topic, not shown (screenshot mode) }
 function CreateHelpForm(AOwner: TComponent; const Topic: string): TAuForm;
+{ for tests: a window that is not shown gets a help text, every group open }
+procedure HelpFormReads(AForm: TAuForm; const AText: string);
 { a screenshot of the help: help\shots\<name>.png next to the exe, else the
   resource HELPIMG_<NAME>, scaled to at most AMaxSide pixels (0 = its
   size); nil when there is none }
@@ -228,11 +230,12 @@ function HelpTopicOf(const ATopics: array of TMdTopic; AIndex: Integer): Integer
   -1: a group of several topics, or of one with another name }
 function HelpSoloTopic(const ATopics: array of TMdTopic; const AGroups: array of string; AGroup: Integer): Integer;
 { The rows of the topic list. A text with groups is a tree: every group, the
-  topics of the open group (AOpenGroup; -1: none), and the sections of the
-  topic being read (ACurTopic, a level 1 entry; -1: none). A text without
-  groups lists every topic and section. }
+  topics of the groups that are open (AOpen, by the group's number; a group
+  it does not reach is closed), and the sections of the topic being read
+  (ACurTopic, a level 1 entry; -1: none). A text without groups lists every
+  topic and section. }
 function HelpListRows(const ATopics: array of TMdTopic; const AGroups: array of string;
-  AOpenGroup, ACurTopic: Integer): THelpRows;
+  const AOpen: array of Boolean; ACurTopic: Integer): THelpRows;
 { the row of entry AIndex of the topics in ARows (the group's row for the
   topic a group stands for); -1: not shown }
 function HelpRowOf(const ARows: THelpRows; const ATopics: array of TMdTopic; const AGroups: array of string;
@@ -251,6 +254,7 @@ var
 implementation
 
 const
+  LIST_W = 290;                    // the topic list at the normal text size
   { a double click on a group's row is two clicks and then "activate": the
     activate that follows a click this soon is not a third one }
   GROUP_CLICK_MS = 600;
@@ -279,7 +283,7 @@ begin
 end;
 
 function HelpListRows(const ATopics: array of TMdTopic; const AGroups: array of string;
-  AOpenGroup, ACurTopic: Integer): THelpRows;
+  const AOpen: array of Boolean; ACurTopic: Integer): THelpRows;
 var
   N: Integer;
 
@@ -330,7 +334,7 @@ begin
     for G := 0 to High(AGroups) do
     begin
       Add(hrGroup, G, 0);
-      if G = AOpenGroup then AddTopics(G, HelpSoloTopic(ATopics, AGroups, G), 1);
+      if (G <= High(AOpen)) and AOpen[G] then AddTopics(G, HelpSoloTopic(ATopics, AGroups, G), 1);
     end;
   end;
   SetLength(Result, N);
@@ -429,12 +433,17 @@ type
     FTopics: TAuListView;
     FSearch: TAuEdit;
     FSyncing: Boolean;
-    { the topic list as a tree: its rows, the group that is open (-1: none)
-      and the topic being read, whose sections are shown (-1: none) }
+    { the topic list as a tree: its rows, which groups are open - each
+      stays as it is until it is opened or closed itself - and the topic being
+      read, whose sections are shown (-1: none) }
     FRows: THelpRows;
-    FOpenGroup, FCurTopic: Integer;
-    FGroupClickRow: Integer;
+    FOpen: array of Boolean;
+    FCurTopic: Integer;
+    { the group clicked last: its row then, its number, when, and whether the
+      list scrolled to show its topics }
+    FGroupClickRow, FGroupClicked: Integer;
     FGroupClickAt: QWord;
+    FGroupScrolled: Boolean;
     FLeft, FBottom: TAuPanel;
     FRight: TAuPanel;
     FTextCard: TAuPanel;          // the card the text lies on (nil: no cards)
@@ -450,6 +459,8 @@ type
     procedure PicAnimStep(Sender: TObject; ADone: Boolean);
     procedure HeldTimerTick(Sender: TObject);
     procedure ApplyCards;
+    function ListWidth: Integer;
+    procedure TakeText(const AText: string);
     procedure ArrangeRight;
     procedure JumpToBlock(ABlock: Integer);
     procedure RightResize(Sender: TObject);
@@ -460,6 +471,9 @@ type
     procedure TopicCellClick(Sender: TObject; Row, Col, XInCell: Integer);
     function TopicName(Sender: TObject; Row: Integer): string;
     procedure TopicSel(Sender: TObject);
+    function GroupOpen(AGroup: Integer): Boolean;
+    function GroupRow(AGroup: Integer): Integer;
+    function ScrolledByClick: Boolean;
     procedure RebuildRows;
     procedure SelectRow(ARow: Integer);
     procedure SyncList(ATopic: Integer; AForce: Boolean);
@@ -476,6 +490,7 @@ type
     procedure HelpClose(Sender: TObject; var CloseAction: TCloseAction);
   protected
     procedure DoShow; override;
+    procedure ThemeUpdated; override;
   public
     { a topic to go to once the window is shown (its size is known then) }
     PendingTopic: string;
@@ -557,6 +572,11 @@ begin
   F := THelpWindow.Create(AOwner);
   F.PendingTopic := Topic;
   Result := F;
+end;
+
+procedure HelpFormReads(AForm: TAuForm; const AText: string);
+begin
+  if AForm is THelpWindow then THelpWindow(AForm).TakeText(AText);
 end;
 
 function HelpImageResName(const AName: string): string;
@@ -2268,11 +2288,13 @@ begin
   BClose.Align := alRight;
   BClose.BorderSpacing.Around := S(12);
   B := AddButton(Bottom_, 'A+', 0, 12, 52, bkNormal, @ZoomIn);
+  B.EveryClick := True;
   B.Align := alLeft;
   B.BorderSpacing.Left := S(16);
   B.BorderSpacing.Top := S(12);
   B.BorderSpacing.Bottom := S(12);
   B := AddButton(Bottom_, 'A-', 0, 12, 52, bkNormal, @ZoomOut);
+  B.EveryClick := True;
   B.Left := S(200);
   B.Align := alLeft;
   B.BorderSpacing.Left := S(8);
@@ -2290,7 +2312,7 @@ begin
   Left_ := TAuPanel.Create(Self);
   Left_.Parent := Body;
   Left_.Align := alLeft;
-  Left_.Width := S(290);
+  Left_.Width := S(Round(LIST_W * TextGrowth));
   Left_.BackRole := crPanel;
   FSearch := AddEdit(Left_, 14, 14, 262);
   FSearch.Placeholder := 'Search the help';
@@ -2315,9 +2337,9 @@ begin
   FTopics.OnSelChange := @TopicSel;
   FTopics.OnActivate := @TopicClick;
   FTopics.OnCellClick := @TopicCellClick;
-  FOpenGroup := -1;
   FCurTopic := -1;
   FGroupClickRow := -1;
+  FGroupClicked := -1;
 
   { the right side: the picture of the section being read stays at the top,
     the text scrolls under it }
@@ -2341,6 +2363,7 @@ begin
   FView.PinImages := True;
   FView.OnScrolled := @ViewScrolled;
   FView.LoadMarkdown(LoadHelpText);
+  SetLength(FOpen, Length(FView.Groups));
   FPic.WheelTarget := FView;
   ApplyCards;
   { the list at the first topic, its group open }
@@ -2378,7 +2401,7 @@ begin
   if (Row < 0) or (Row > High(FRows)) then Exit;
   if FRows[Row].Kind = hrGroup then
   begin
-    if FRows[Row].Index = FOpenGroup then Ic := icChevronDown else Ic := icChevronRight;
+    if GroupOpen(FRows[Row].Index) then Ic := icChevronDown else Ic := icChevronRight;
     DrawIcon(G, Ic, X + S(14), Y + H / 2, S(12), clTextDim);
     G.Text(RowTitle(Row), X + S(28), Y, W - S(34), H, UIFont(13, True), clText, 0, 1);
     Exit;
@@ -2402,10 +2425,32 @@ begin
   Result := RowTitle(Row);
 end;
 
-{ the rows as the open group and the topic being read give them }
+function THelpWindow.GroupOpen(AGroup: Integer): Boolean;
+begin
+  Result := (AGroup >= 0) and (AGroup <= High(FOpen)) and FOpen[AGroup];
+end;
+
+{ the row of group AGroup (-1: no such group) }
+function THelpWindow.GroupRow(AGroup: Integer): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FRows) do
+    if (FRows[I].Kind = hrGroup) and (FRows[I].Index = AGroup) then Exit(I);
+  Result := -1;
+end;
+
+{ A click on a group has just scrolled the list: another row is under the
+  pointer now, and the second click of a double click must not choose it. }
+function THelpWindow.ScrolledByClick: Boolean;
+begin
+  Result := FGroupScrolled and (GetTickCount64 - FGroupClickAt <= GROUP_CLICK_MS);
+end;
+
+{ the rows as the open groups and the topic being read give them }
 procedure THelpWindow.RebuildRows;
 begin
-  FRows := HelpListRows(FView.Topics, FView.Groups, FOpenGroup, FCurTopic);
+  FRows := HelpListRows(FView.Topics, FView.Groups, FOpen, FCurTopic);
   FTopics.RowCount := Length(FRows);
   FTopics.Changed;
 end;
@@ -2442,7 +2487,7 @@ begin
   if AForce or (H1 <> FCurTopic) then
   begin
     FCurTopic := H1;
-    if (H1 >= 0) and (FView.Topics[H1].Group >= 0) then FOpenGroup := FView.Topics[H1].Group;
+    if (H1 >= 0) and (FView.Topics[H1].Group >= 0) then FOpen[FView.Topics[H1].Group] := True;
     RebuildRows;
   end;
   R := HelpRowOf(FRows, FView.Topics, FView.Groups, ATopic);
@@ -2466,19 +2511,26 @@ begin
   end;
 end;
 
-{ opens a group and closes the one that was open, or closes it; a group
+{ opens a group (the others stay as they are), or closes it; a group
   that stands for one topic also goes there when it opens }
 procedure THelpWindow.ToggleGroup(AGroup: Integer);
 var
-  I, Solo: Integer;
+  R, Last, Solo: Integer;
 begin
-  if (AGroup < 0) or (AGroup > High(FView.Groups)) then Exit;
-  if FOpenGroup = AGroup then FOpenGroup := -1 else FOpenGroup := AGroup;
+  if (AGroup < 0) or (AGroup > High(FOpen)) then Exit;
+  FOpen[AGroup] := not FOpen[AGroup];
   RebuildRows;
-  for I := 0 to High(FRows) do
-    if (FRows[I].Kind = hrGroup) and (FRows[I].Index = AGroup) then SelectRow(I);
+  R := GroupRow(AGroup);
+  if FOpen[AGroup] then
+  begin
+    { what was opened comes into view, the group's own row before all }
+    Last := R;
+    while (Last < High(FRows)) and (FRows[Last + 1].Kind <> hrGroup) do Inc(Last);
+    FTopics.EnsureVisible(Last);
+  end;
+  SelectRow(R);
   Solo := HelpSoloTopic(FView.Topics, FView.Groups, AGroup);
-  if (FOpenGroup = AGroup) and (Solo >= 0) then GoTopicIndex(Solo);
+  if FOpen[AGroup] and (Solo >= 0) then GoTopicIndex(Solo);
 end;
 
 { a row chosen with the keys or the mouse: a topic or a section is gone to;
@@ -2488,6 +2540,11 @@ var
   R: Integer;
 begin
   if FSyncing then Exit;
+  if ScrolledByClick then
+  begin
+    SelectRow(GroupRow(FGroupClicked));
+    Exit;
+  end;
   R := FTopics.FocusedRow;
   if (R < 0) or (R > High(FRows)) or not FTopics.Selected[R] then Exit;
   if FRows[R].Kind = hrTopic then GoTopicIndex(FRows[R].Index);
@@ -2495,18 +2552,24 @@ end;
 
 { a left click: on a group's row it opens or closes the group }
 procedure THelpWindow.TopicCellClick(Sender: TObject; Row, Col, XInCell: Integer);
+var
+  Was: Integer;
 begin
+  if ScrolledByClick then Exit;
   if (Row < 0) or (Row > High(FRows)) or (FRows[Row].Kind <> hrGroup) then Exit;
   FGroupClickRow := Row;
+  FGroupClicked := FRows[Row].Index;
   FGroupClickAt := GetTickCount64;
-  ToggleGroup(FRows[Row].Index);
+  Was := FTopics.ScrollOffset;
+  ToggleGroup(FGroupClicked);
+  FGroupScrolled := FTopics.ScrollOffset <> Was;
 end;
 
 { Enter or a double click: a topic is gone to, a group opens or closes (the
   second click of a double click has done that already) }
 procedure THelpWindow.TopicClick(Sender: TObject; Row: Integer);
 begin
-  if (Row < 0) or (Row > High(FRows)) then Exit;
+  if (Row < 0) or (Row > High(FRows)) or ScrolledByClick then Exit;
   if FRows[Row].Kind = hrTopic then GoTopicIndex(FRows[Row].Index)
   else if (Row <> FGroupClickRow) or (GetTickCount64 - FGroupClickAt > GROUP_CLICK_MS) then
     ToggleGroup(FRows[Row].Index);
@@ -2613,6 +2676,41 @@ begin
   ArrangeRight;
 end;
 
+procedure THelpWindow.TakeText(const AText: string);
+var
+  I: Integer;
+begin
+  FView.LoadMarkdown(AText);
+  SetLength(FOpen, Length(FView.Groups));
+  for I := 0 to High(FOpen) do FOpen[I] := True;
+  RebuildRows;
+end;
+
+{ the topic list's panel, in pixels: wider with a larger text size }
+function THelpWindow.ListWidth: Integer;
+begin
+  Result := Round(LIST_W * TextGrowth);
+  if CardsOn then Inc(Result, 2 * CARD_GAP);
+  Result := S(Result);
+end;
+
+{ comes after a change of the text size as well }
+procedure THelpWindow.ThemeUpdated;
+var
+  Dpi: Integer;
+begin
+  inherited ThemeUpdated;
+  if FTextCard = nil then      // (no cards, or the window is still being made)
+    if CardsOn or (FLeft = nil) then Exit;
+  Dpi := CurDpi;
+  UseDpiOf(Self);
+  try
+    if FLeft.Width <> ListWidth then ApplyCards;
+  finally
+    CurDpi := Dpi;
+  end;
+end;
+
 { The look of the setting Floating cards: four cards (the topics, the
   picture, the text, the buttons), or the parts edge to edge. Also while the
   window is open: the text keeps its place, the picture its choice. }
@@ -2635,7 +2733,7 @@ begin
       FBottom.Height := S(80);
       FBottom.BackRole := crSurface;
       FBottom.CardMargin := Rect(CARD_GAP, CARD_GAP, CARD_GAP, CARD_GAP);
-      FLeft.Width := S(290 + 2 * CARD_GAP);
+      FLeft.Width := ListWidth;
       FLeft.BackRole := crSurface;
       FLeft.CardMargin := Rect(CARD_GAP, 0, CARD_GAP, 0);
       FRight.BackRole := crCanvas;
@@ -2657,7 +2755,7 @@ begin
       FBottom.Height := S(56);
       FBottom.BackRole := crPanel;
       FBottom.CardMargin := Rect(0, 0, 0, 0);
-      FLeft.Width := S(290);
+      FLeft.Width := ListWidth;
       FLeft.BackRole := crPanel;
       FLeft.CardMargin := Rect(0, 0, 0, 0);
       FRight.BackRole := crInherit;
@@ -2844,7 +2942,7 @@ begin
     (FTopics.FocusedRow >= 0) and (FTopics.FocusedRow <= High(FRows)) and
     (FRows[FTopics.FocusedRow].Kind = hrGroup) then
   begin
-    if (Key = VK_RIGHT) <> (FRows[FTopics.FocusedRow].Index = FOpenGroup) then
+    if (Key = VK_RIGHT) <> GroupOpen(FRows[FTopics.FocusedRow].Index) then
       ToggleGroup(FRows[FTopics.FocusedRow].Index);
     Key := 0;
   end;
@@ -2896,7 +2994,7 @@ var
   Fails, I, Prev, Guard, WithPic, Changes, LastBlk, Want: Integer;
   PrevLine, Line_: Single;
   PrevH: Integer;
-  S0: string;
+  S0, PartName: string;
 
   procedure Pump;
   var
@@ -3372,141 +3470,282 @@ var
     FView.Zoom(-2);
   end;
 
+  { the groups of the list: each stays as it is until it is opened or closed
+    itself, whatever is read meanwhile }
+  { the whole rows the topic list has room for }
+  function ListRows: Integer;
+  begin
+    Result := FTopics.PageRows;
+  end;
+
+  procedure WalkGroups;
+  var
+    G, K, Rows0, Top0, Row0: Integer;
+    Before: array of Boolean;
+  begin
+    if Length(FView.Groups) = 0 then Exit;
+    { all closed but that of the first topic }
+    for G := 0 to High(FOpen) do FOpen[G] := False;
+    GoTopicIndex(0);
+    Pump;
+    Rows0 := Length(FRows);
+    for G := 0 to High(FOpen) do
+    begin
+      if GroupOpen(G) then Continue;
+      FGroupClickAt := 0;
+      TopicCellClick(FTopics, GroupRow(G), 0, 0);
+      Pump;
+      for K := 0 to G do
+        Check('an open group stays open when another is opened', GroupOpen(K), Format('group %d after %d', [K, G]));
+      Row0 := GroupRow(G);
+      Check('the group clicked is in view with its first topic', (FTopics.ScrollOffset <= Row0) and
+        (Row0 + 1 < FTopics.ScrollOffset + ListRows),
+        Format('group %d: row %d, the list at %d with %d rows', [G, Row0, FTopics.ScrollOffset, ListRows]));
+      { the second click of a double click, wherever it lands now }
+      if ScrolledByClick then
+      begin
+        Top0 := FCurTopic;
+        FTopics.SelectOnly(Min(Row0 + 1, FTopics.RowCount - 1));
+        TopicCellClick(FTopics, Min(Row0 + 1, FTopics.RowCount - 1), 0, 0);
+        TopicClick(FTopics, Min(Row0 + 1, FTopics.RowCount - 1));
+        Check('a double click that scrolled the list chooses nothing else', (FCurTopic = Top0) and GroupOpen(G) and
+          (FTopics.FocusedRow = GroupRow(G)), Format('group %d', [G]));
+        R.Add(Format('group %d: the list scrolled to %d', [G, FTopics.ScrollOffset]));
+      end;
+    end;
+    FGroupClickAt := 0;
+    R.Add(Format('all groups open: %d rows (%d with one), %d in view', [Length(FRows), Rows0, ListRows]));
+    { reading on closes nothing }
+    for K := 0 to High(FView.Topics) do
+    begin
+      GoTopicIndex(K);
+      for G := 0 to High(FOpen) do
+        Check('reading another topic closes no group', GroupOpen(G), Format('group %d at "%s"', [G, FView.Topics[K].Title]));
+      Row0 := HelpRowOf(FRows, FView.Topics, FView.Groups, K);
+      Check('the row of the topic read is in view', (Row0 >= FTopics.ScrollOffset) and
+        (Row0 < FTopics.ScrollOffset + ListRows), FView.Topics[K].Title);
+    end;
+    { closed one by one from the top: the others stay }
+    SetLength(Before, Length(FOpen));
+    for G := 0 to High(FOpen) do
+    begin
+      for K := 0 to High(FOpen) do Before[K] := FOpen[K];
+      FGroupClickAt := 0;
+      TopicCellClick(FTopics, GroupRow(G), 0, 0);
+      Pump;
+      for K := 0 to High(FOpen) do
+        Check('closing a group leaves the others', GroupOpen(K) = (Before[K] and (K <> G)), Format('group %d after %d', [K, G]));
+    end;
+    Check('all closed: a row for each group', Length(FRows) = Length(FView.Groups), IntToStr(Length(FRows)));
+    { scrolled into a closed group: it opens alone }
+    FView.ScrollTo(0);
+    FView.ScrollTo(FView.MaxScroll);
+    Pump;
+    Check('the group of what is read opens by itself', GroupOpen(High(FOpen)), '');
+    FGroupClickAt := 0;
+    FGroupScrolled := False;
+  end;
+
+  procedure FlagFile(const AName: string);
+  begin
+    with TStringList.Create do
+      try
+        SaveToFile(AName);
+      finally
+        Free;
+      end;
+  end;
+
+  { the parts that need the real mouse, and what follows from them }
+  procedure ProbeMouse;
+  begin
+    { the scroll bar's thumb dragged by the mouse }
+    DragThumb('thumb dragged');
+    DragThumb('thumb dragged again');
+    { the picture's edge dragged by the mouse }
+    GoTopic('The main interface');
+    Pump;
+    DragEdge(-900, 'edge dragged far up');
+    DragEdge(1400, 'edge dragged far down');
+    DragEdge(-150, 'edge dragged up a little');
+    DragEdge(-2000, 'edge dragged out of the window at the top');
+    GoTopic('The main interface');
+    Pump;
+    CheckDrawn('the main interface after the drags');
+    DragEdge(400, 'edge dragged down again');
+    { the pointer is free again: other copies may bring their windows up }
+    FlagFile(Application.GetOptionValue('help-probe') + '.drags-done');
+    Walk(1, 'down after the drags');
+    Walk(-1, 'up after the drags');
+    FView.ScrollTo(0);
+    Pump;
+    WheelWalk(True, 'wheel down after the drags');
+  end;
+
+  { the whole text by program, every topic, and the groups of the list }
+  procedure ProbeTopics;
+  var
+    I: Integer;
+  begin
+    FView.ScrollTo(0);
+    Pump;
+    CheckState('at the top');
+    Walk(1, 'down');
+    Walk(-1, 'up');
+    Check('back at the top', FView.ScrollOffset = 0, IntToStr(FView.ScrollOffset));
+    { every topic: its heading under the picture, the picture of the topic }
+    for I := 0 to High(FView.Topics) do
+    begin
+      GoTopicIndex(I);
+      Pump;
+      CheckState('topic "' + FView.Topics[I].Title + '"');
+      { the list: the topic's row is there and selected, its group is open }
+      Want := HelpRowOf(FRows, FView.Topics, FView.Groups, I);
+      Check('the topic has its row in the list', (Want >= 0) and (FTopics.RowCount = Length(FRows)),
+        Format('"%s": row %d of %d', [FView.Topics[I].Title, Want, FTopics.RowCount]));
+      Check('that row is the selected one', (Want >= 0) and FTopics.Selected[Want] and (FTopics.FocusedRow = Want),
+        Format('"%s": row %d, the focus is on %d', [FView.Topics[I].Title, Want, FTopics.FocusedRow]));
+      Check('the group of the topic is open', (Length(FView.Groups) = 0) or GroupOpen(FView.Topics[I].Group),
+        Format('"%s": group %d', [FView.Topics[I].Title, FView.Topics[I].Group]));
+      Check('the heading of the topic is at the top of the text',
+        (FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset >= 0) and
+        (FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset <= S(60)) or
+        (FView.ScrollOffset >= FView.MaxScroll - 2),
+        Format('"%s": heading %.0f below the top of the text (scroll %d of %d)', [FView.Topics[I].Title,
+        FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset, FView.ScrollOffset, FView.MaxScroll]));
+      if FView.Topics[I].Title = 'The main interface' then
+      begin
+        Check('the main window picture is shown', FPic.PictureName = '02-dark-playing', FPic.PictureName);
+        Check('with its 13 markers', FPic.MarkCount = 13, Format('%d markers', [FPic.MarkCount]));
+      end;
+      if FView.Topics[I].Title = 'Aulumic overview' then
+        Check('the overview has the main window picture', FPic.PictureName = '02-dark-playing', FPic.PictureName);
+    end;
+    WalkGroups;
+  end;
+
+  { the window in many sizes, the picture enlarged, the cards, the text size,
+    the window hidden, a search }
+  procedure ProbeSizes;
+  begin
+    { the window in many sizes: at a topic with a picture, then in the middle
+      of the text }
+    GoTopic('The main interface');
+    Pump;
+    CheckDrawn('before the resizes');
+    ResizeStorm;
+    GoTopic('Properties');
+    Pump;
+    FView.ScrollTo(FView.ScrollOffset + S(300));
+    Pump;
+    ResizeStorm;
+    Walk(1, 'down after the resizes');
+    Walk(-1, 'up after the resizes');
+    { enlarged and back }
+    GoTopic('The main interface');
+    Pump;
+    PrevH := FPicH;
+    PicToggle(nil);
+    Pump;
+    Check('enlarged: the picture fills the right side', FPic.Enlarged and (FPic.Height = FRight.ClientHeight) and FPic.HasBitmap,
+      Format('panel %d of %d', [FPic.Height, FRight.ClientHeight]));
+    PicToggle(nil);
+    Pump;
+    CheckState('small again');
+    Check('small again: as before', (not FPic.Enlarged) and (FPicH = PrevH), Format('%d, was %d', [FPicH, PrevH]));
+    { scrolling while enlarged must not lose the picture }
+    PicToggle(nil);
+    Pump;
+    FView.ScrollTo(FView.ScrollOffset + S(400));
+    Pump;
+    PicToggle(nil);
+    Pump;
+    CheckState('enlarged, scrolled, small again');
+    SwitchCards;
+    { the text size }
+    GoTopic('The main interface');
+    Pump;
+    FView.Zoom(2);
+    Pump;
+    CheckState('larger text');
+    FView.Zoom(-2);
+    Pump;
+    CheckState('normal text again');
+    { the window size }
+    SetBounds(Left, Top, Width - S(200), Height - S(200));
+    Pump;
+    CheckState('a smaller window');
+    SetBounds(Left, Top, Width + S(200), Height + S(200));
+    Pump;
+    CheckState('the window as it was');
+    { hidden and shown again }
+    Hide;
+    Application.ProcessMessages;
+    Show;
+    Pump;
+    CheckState('hidden and shown again');
+    Walk(1, 'down after all that');
+    { a search hit }
+    FSearch.Text := 'transport';
+    SearchEnter(nil);
+    Pump;
+    CheckState('a search hit');
+    FSearch.Text := '';
+  end;
+
+  { --help-probe-part=<name>: that part alone, so that several copies of the
+    program can share the work; without it all of them }
+  function Part(const AName: string): Boolean;
+  begin
+    Result := (PartName = '') or (PartName = AName);
+    if Result then R.Add('part: ' + AName);
+  end;
+
 begin
   Fails := 0;
+  PartName := Application.GetOptionValue('help-probe-part');
   Show;
   Pump;
   R.Add(Format('window %d x %d, right side %d x %d, %d topics', [ClientWidth, ClientHeight, FRight.ClientWidth,
     FRight.ClientHeight, Length(FView.Topics)]));
-  { --help-probe-part=cards: the switch of Floating cards alone }
-  if Application.GetOptionValue('help-probe-part') = 'cards' then
+  if PartName = 'cards' then
   begin
     SwitchCards;
     R.Add(Format('failures: %d', [Fails]));
     Exit(Fails);
   end;
-  FView.ScrollTo(0);
-  Pump;
-  CheckState('at the top');
-  Walk(1, 'down');
-  Walk(-1, 'up');
-  Check('back at the top', FView.ScrollOffset = 0, IntToStr(FView.ScrollOffset));
-  WheelWalk(True, 'wheel down');
-  WheelWalk(False, 'wheel up');
-  Check('the wheel came back to the top', FView.ScrollOffset = 0, IntToStr(FView.ScrollOffset));
-  { every topic: its heading under the picture, the picture of the topic }
-  for I := 0 to High(FView.Topics) do
+  if Part('mouse') then ProbeMouse;
+  if Part('wheeldown') then
   begin
-    GoTopicIndex(I);
+    FView.ScrollTo(0);
     Pump;
-    CheckState('topic "' + FView.Topics[I].Title + '"');
-    { the list: the topic's row is there and selected, its group is open }
-    Want := HelpRowOf(FRows, FView.Topics, FView.Groups, I);
-    Check('the topic has its row in the list', (Want >= 0) and (FTopics.RowCount = Length(FRows)),
-      Format('"%s": row %d of %d', [FView.Topics[I].Title, Want, FTopics.RowCount]));
-    Check('that row is the selected one', (Want >= 0) and FTopics.Selected[Want] and (FTopics.FocusedRow = Want),
-      Format('"%s": row %d, the focus is on %d', [FView.Topics[I].Title, Want, FTopics.FocusedRow]));
-    Check('the group of the topic is open', (Length(FView.Groups) = 0) or (FOpenGroup = FView.Topics[I].Group),
-      Format('"%s": group %d, open %d', [FView.Topics[I].Title, FView.Topics[I].Group, FOpenGroup]));
-    Check('the heading of the topic is at the top of the text',
-      (FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset >= 0) and
-      (FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset <= S(60)) or
-      (FView.ScrollOffset >= FView.MaxScroll - 2),
-      Format('"%s": heading %.0f below the top of the text (scroll %d of %d)', [FView.Topics[I].Title,
-      FView.BlockTop(FView.Topics[I].Block) - FView.ScrollOffset, FView.ScrollOffset, FView.MaxScroll]));
-    if FView.Topics[I].Title = 'The main interface' then
-    begin
-      Check('the main window picture is shown', FPic.PictureName = '02-dark-playing', FPic.PictureName);
-      Check('with its 13 markers', FPic.MarkCount = 13, Format('%d markers', [FPic.MarkCount]));
-    end;
-    if FView.Topics[I].Title = 'Aulumic overview' then
-      Check('the overview has the main window picture', FPic.PictureName = '02-dark-playing', FPic.PictureName);
+    WheelWalk(True, 'wheel down');
+    Check('the wheel came to the end', FView.ScrollOffset >= FView.MaxScroll - 2, IntToStr(FView.ScrollOffset));
   end;
-  { the window in many sizes: at a topic with a picture, then in the middle
-    of the text }
-  GoTopic('The main interface');
-  Pump;
-  CheckDrawn('before the resizes');
-  ResizeStorm;
-  GoTopic('Properties');
-  Pump;
-  FView.ScrollTo(FView.ScrollOffset + S(300));
-  Pump;
-  ResizeStorm;
-  Walk(1, 'down after the resizes');
-  Walk(-1, 'up after the resizes');
-  { the scroll bar's thumb dragged by the mouse }
-  DragThumb('thumb dragged');
-  DragThumb('thumb dragged again');
-  { the picture's edge dragged by the mouse }
-  GoTopic('The main interface');
-  Pump;
-  DragEdge(-900, 'edge dragged far up');
-  DragEdge(1400, 'edge dragged far down');
-  DragEdge(-150, 'edge dragged up a little');
-  DragEdge(-2000, 'edge dragged out of the window at the top');
-  Walk(1, 'down after the drags');
-  Walk(-1, 'up after the drags');
-  GoTopic('The main interface');
-  Pump;
-  CheckDrawn('the main interface after the drags');
-  DragEdge(400, 'edge dragged down again');
-  WheelWalk(True, 'wheel down after the drags');
-  WheelWalk(False, 'wheel up after the drags');
-  { enlarged and back }
-  GoTopic('The main interface');
-  Pump;
-  PrevH := FPicH;
-  PicToggle(nil);
-  Pump;
-  Check('enlarged: the picture fills the right side', FPic.Enlarged and (FPic.Height = FRight.ClientHeight) and FPic.HasBitmap,
-    Format('panel %d of %d', [FPic.Height, FRight.ClientHeight]));
-  PicToggle(nil);
-  Pump;
-  CheckState('small again');
-  Check('small again: as before', (not FPic.Enlarged) and (FPicH = PrevH), Format('%d, was %d', [FPicH, PrevH]));
-  { scrolling while enlarged must not lose the picture }
-  PicToggle(nil);
-  Pump;
-  FView.ScrollTo(FView.ScrollOffset + S(400));
-  Pump;
-  PicToggle(nil);
-  Pump;
-  CheckState('enlarged, scrolled, small again');
-  SwitchCards;
-  { the text size }
-  GoTopic('The main interface');
-  Pump;
-  FView.Zoom(2);
-  Pump;
-  CheckState('larger text');
-  FView.Zoom(-2);
-  Pump;
-  CheckState('normal text again');
-  { the window size }
-  SetBounds(Left, Top, Width - S(200), Height - S(200));
-  Pump;
-  CheckState('a smaller window');
-  SetBounds(Left, Top, Width + S(200), Height + S(200));
-  Pump;
-  CheckState('the window as it was');
-  { hidden and shown again }
-  Hide;
-  Application.ProcessMessages;
-  Show;
-  Pump;
-  CheckState('hidden and shown again');
-  Walk(1, 'down after all that');
-  { a search hit }
-  FSearch.Text := 'transport';
-  SearchEnter(nil);
-  Pump;
-  CheckState('a search hit');
-  FSearch.Text := '';
+  if Part('wheelup') then
+  begin
+    FView.ScrollTo(FView.MaxScroll);
+    Pump;
+    WheelWalk(False, 'wheel up');
+    Check('the wheel came back to the top', FView.ScrollOffset = 0, IntToStr(FView.ScrollOffset));
+  end;
+  { the picture as high as after the drags }
+  if Part('wheelhigh') then
+  begin
+    GoTopic('The main interface');
+    FPicFrac := 0.75;
+    UpdatePicture(True);
+    FView.ScrollTo(FView.MaxScroll);
+    Pump;
+    WheelWalk(False, 'wheel up with a high picture');
+    FPicFrac := 0.45;
+    UpdatePicture(True);
+  end;
+  if Part('topics') then ProbeTopics;
+  if Part('sizes') then ProbeSizes;
   R.Add(Format('failures: %d', [Fails]));
   Result := Fails;
 end;
-
 function RunHelpProbe(const AReport: string): Integer;
 var
   R: TStringList;

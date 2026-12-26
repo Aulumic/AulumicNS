@@ -108,8 +108,7 @@ begin
     FButtons[I].Tag := I;
     FButtons[I].TabOrder := I;
     FButtons[I].OnClick := @ButtonClick;
-    { the second of two quick clicks closes again: it is a click of its own }
-    FButtons[I].ControlStyle := FButtons[I].ControlStyle - [csDoubleClicks];
+    FButtons[I].EveryClick := True;    // the second of two quick clicks closes again
   end;
   Width := S(RAIL_WIDTH);
   Place;

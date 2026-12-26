@@ -109,6 +109,7 @@ begin
   try
     SL.Delimiter := #1;
     SL.StrictDelimiter := True;
+    SL.QuoteChar := #0;            // a name in quotation marks keeps them
     SL.DelimitedText := APath;
     SetLength(FParts, SL.Count);
     for I := 0 to SL.Count - 1 do FParts[I] := OneLine(SL[I]);

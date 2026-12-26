@@ -114,6 +114,7 @@ type
     destructor Destroy; override;
     procedure DpiChanged; override;
     function ScrollOffset: Integer; override;
+    function TypingText: Boolean; override;
     { a new set of tiles: nothing selected, scrolled to the top }
     procedure SetCount(N: Integer);
     { the same tiles in another order or with other texts }
@@ -692,7 +693,8 @@ begin
   begin
     if (Button = mbLeft) and not (ssCtrl in Shift) then
     begin
-      SelectRange(0, -1, False);
+      { beside the tiles: nothing is selected }
+      for I := 0 to FTileCount - 1 do FSel[I] := False;
       Invalidate;
       DoSelChange;
     end;
@@ -854,6 +856,9 @@ var
 begin
   inherited KeyDown(Key, Shift);
   if Key = 0 then Exit;
+  { a key that moves ends the name being typed }
+  if Key in [VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT, VK_HOME, VK_END, VK_LEFT, VK_RIGHT, VK_RETURN, VK_ESCAPE] then
+    FTypeText := '';
   PageRows := Math.Max(1, ClientHeight div Math.Max(1, FCellH) - 1);
   case Key of
     VK_LEFT: if FTileSize <> TILE_SIZE_LIST then MoveFocus(FFocusIdx - 1, Shift) else Exit;
@@ -902,7 +907,7 @@ var
   U: string;
 begin
   if not Assigned(FOnTypeText) then Exit;
-  if GetTickCount64 - FTypeTick > 900 then FTypeText := '';
+  if GetTickCount64 - FTypeTick > TYPE_AHEAD_MS then FTypeText := '';
   FTypeTick := GetTickCount64;
   FTypeText := FTypeText + Ch;
   U := UTF8LowerCase(FTypeText);
@@ -918,10 +923,16 @@ begin
     end;
 end;
 
+function TAuTileGrid.TypingText: Boolean;
+begin
+  Result := (FTypeText <> '') and (GetTickCount64 - FTypeTick <= TYPE_AHEAD_MS);
+end;
+
 procedure TAuTileGrid.UTF8KeyPress(var UTF8Key: TUTF8Char);
 begin
   inherited UTF8KeyPress(UTF8Key);
-  if (UTF8Key <> '') and (UTF8Key[1] >= ' ') then
+  { a space only within a name being typed (alone it is Play / Pause) }
+  if (UTF8Key <> '') and (UTF8Key[1] >= ' ') and not ((UTF8Key = ' ') and not TypingText) then
   begin
     TypeAhead(UTF8Key);
     UTF8Key := '';

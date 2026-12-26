@@ -60,9 +60,8 @@ type
     // GetTickCount64 when the output was closed last (0 =
     // never); TAudioEngine.Stop reads it after the thread ended
     FClosedTick       : QWord;
-    // The silence before the music (FConfig.LeadSilenceMs): the rate and
-    // mode the device played last, and the buffers of silence still to send
-    FLastOutKey       : Int64;
+    // The silence before the music (FConfig.LeadSilenceMs): the buffers of
+    // it still to send
     FLeadLeft         : Integer;
     FFileName         : string;
 
@@ -135,6 +134,7 @@ type
     // Technical details of an unexpected exception (class, message,
     // module + offset) for the log; the user sees FErrorMessage. Under FLock.
     FErrorDetail      : string;
+    FOpeningFile      : Boolean;   // the file's source is being made
 
     FForceGaplessSwap : boolean;
     FEarlyEndOf       : Pointer;   // the source whose early end was reported (once per source)
@@ -309,10 +309,6 @@ type
     property HasError: boolean read GetHasError;
     property NotifyHandle: THandle read FNotifyHandle write FNotifyHandle;
     property ClosedTick: QWord read FClosedTick;
-    // The rate and mode the device played last in this thread (OutputKey;
-    // what the config handed in until the device is opened); read by
-    // TAudioEngine.Stop after the thread ended
-    property LastOutKey: Int64 read FLastOutKey;
     class var FLastHardwareRate: integer;
 
     property DsdGainDB: Integer read FConfig.DsdGainDB write FConfig.DsdGainDB;
@@ -322,6 +318,9 @@ type
     property FailedSampleRate: integer read GetFailedSampleRateSafe;
     // '' unless the thread stopped on an unexpected exception
     property ErrorDetail: string read GetErrorDetailSafe;
+    { asked once there is an error: the file could not be opened (the device
+      was not asked for anything yet) }
+    property ErrorIsTheFile: Boolean read FOpeningFile;
 
     // Makes the output for each open of
     // the device; set before Start. Not set (TAudioEngine never sets it) = a
@@ -500,7 +499,6 @@ begin
   InitializeCriticalSection(FLock);
 
   FConfig := Config;
-  FLastOutKey := Config.LastOutKey;
 
   // Initialize mutable fields
   FFileName     := Config.FileName;
@@ -1194,20 +1192,20 @@ begin
     FillChar(PTail^, ACount, 0);
 end;
 
-// The device was opened with AFormat and buffers of ABufferBytes. When that
-// is another rate or mode than it played last, and the setting asks for it,
-// the next buffers are silence (FLeadLeft; FillBlock and the buffer loop send
-// them): the DAC locks onto the new rate while nothing is to be heard, and
-// the first note of the music is not lost. Whole buffers, rounded up; the
-// silence of a DSD stream is that of DSD (FillTail), so the DAC stays in its
-// DSD mode. The samples of the music are not touched.
+// The device was opened with AFormat and buffers of ABufferBytes. When the
+// setting asks for it, the next buffers are silence (FLeadLeft; FillBlock and
+// the buffer loop send them): a DAC that stays mute for a moment when a stream
+// begins, at a new rate or at the one it played before, does so while nothing
+// is to be heard, and the first note of the music is not lost. Whole buffers,
+// rounded up; the silence of a DSD stream is that of DSD (FillTail), so the
+// DAC stays in its DSD mode. The samples of the music are not touched. A track
+// that follows in the open stream gets none.
 procedure TPlayThread.StartLeadSilence(const AFormat: TAudioOutputFormat; ABufferBytes: Integer);
 var
-  Key, Frames, PerBuffer: Int64;
+  Frames, PerBuffer: Int64;
 begin
-  Key := OutputKey(AFormat.SampleRate, FSource.IsDoP);
   FLeadLeft := 0;
-  if (FConfig.LeadSilenceMs > 0) and (Key <> FLastOutKey) and (AFormat.BlockAlign > 0) then
+  if (FConfig.LeadSilenceMs > 0) and (AFormat.BlockAlign > 0) then
   begin
     PerBuffer := ABufferBytes div AFormat.BlockAlign;
     if PerBuffer > 0 then
@@ -1216,7 +1214,6 @@ begin
       FLeadLeft := Integer((Frames + PerBuffer - 1) div PerBuffer);
     end;
   end;
-  FLastOutKey := Key;
 end;
 
 // ABytes more were handed to the device.
@@ -3314,7 +3311,9 @@ begin
       try
         FCurrentIsDSD := IsDSDFile(FFileName);
         FDsdGainLin := Power(10.0, FConfig.DsdGainDB / 20.0);
+        FOpeningFile := True;
         InitialSource := CreateSource(FFileName, FInputSampleRate, FOutputSampleRate);
+        FOpeningFile := False;
 
         EnterCriticalSection(FLock);
         try
@@ -4176,7 +4175,7 @@ begin
         end;
 
         BTR := Output.BufferBytes;
-        // another rate or mode than the device played last: silence first
+        // the device begins a stream: silence first, when the setting asks for it
         StartLeadSilence(OutFmt, BTR);
 
         FTotalFrames := Trunc(FDurationCache * OutFmt.SampleRate);

@@ -200,7 +200,8 @@ begin
   if (FRail.OpenItem = RAIL_NONE) or (Shift - [ssShift] <> []) then Exit;
   if Key = VK_ESCAPE then
   begin
-    if FLib.Search.Focused and (FLib.Search.Text <> '') then Exit;
+    { a search is ended first }
+    if (FLib.Search.Text <> '') and (FLib.Search.Focused or FLib.ListFocused) then Exit;
     CloseRail;
     Result := True;
   end

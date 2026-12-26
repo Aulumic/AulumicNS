@@ -705,6 +705,7 @@ const
   KEYHEX_PUNCTUATION =
     '6D722E20742C206A722E3A3A6E6F2E2035202D20226C6976652220283230303129205B6469736320315D' +
     '3A3A6974277320612E6D2E202F20702E6D2E3F';
+  KEYHEX_MARKS = '61E2809068613A3A616C62756D3A3A7A65627261E2809973';
   KEYHEX_NO_TAGS     =
     '756E6B6E6F776E206172746973743A3A756E6B6E6F776E20616C62756D3A3A303120747261636B2030312E666C6163';
 
@@ -771,6 +772,8 @@ var
     CheckForm(AStats, 'Every letter', UTF8Encode(Letters), 'Album', 'Title', KEYHEX_LETTERS);
     CheckForm(AStats, 'Punctuation', 'Mr. T, Jr.', 'No. 5 - "Live" (2001) [Disc 1]',
       '  It''s A.M. / P.M.?  ', KEYHEX_PUNCTUATION);
+    { the search takes these marks for the plain ones, a key does not }
+    CheckForm(AStats, 'Typographic marks', 'A‐ha', 'Album', 'Zebra’s', KEYHEX_MARKS);
     CheckForm(AStats, 'No tags', LBL_UNKNOWN_ARTIST, LBL_UNKNOWN_ALBUM, '01 Track 01.flac',
       KEYHEX_NO_TAGS);
   end;

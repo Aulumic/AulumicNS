@@ -215,19 +215,11 @@ begin
 end;
 
 procedure TMainForm.RemoveSelected;
-var
-  Sel: TIntArray;
-  Row: Integer;
 begin
-  if FPl.ReadOnly then Exit;
-  Sel := FPl.SelectedEntries;
-  if Length(Sel) = 0 then Exit;
-  Row := FPl.List.FocusedRow;
+  if FPl.ReadOnly or (FPl.List.SelCount = 0) then Exit;
   BeginBusy;
   try
-    FPl.RemoveEntries(Sel);      // OnChange: stored, the queue follows
-    if FPl.List.RowCount > 0 then
-      FPl.List.SelectOnly(EnsureRange(Row, 0, FPl.List.RowCount - 1));
+    FPl.RemoveSelection;         // OnChange: stored, the queue follows
   finally
     EndBusy;
   end;
@@ -349,8 +341,15 @@ begin
 end;
 
 procedure TMainForm.MnClearList(Sender: TObject);
+var
+  Shown: string;
 begin
   if (FPl.EntryCount = 0) or FPl.ReadOnly then Exit;
+  Shown := FShownPl;
+  if ALMessageDlg('Clear the playlist', ClearPlaylistQuestion(FPl.EntryCount, Shown), 'Clear', 'Cancel',
+    False, mbNo, mkWarning) <> mrYes then Exit;
+  { files handed over meanwhile may have brought another playlist on screen }
+  if FShuttingDown or not SameText(Shown, FShownPl) then Exit;
   BeginBusy;
   try
     FPl.Clear;                   // OnChange: stored; the playing playlist's queue ends

@@ -109,6 +109,7 @@ type
   { the selected rows of the list by the files of their tracks }
   TPlSelection = record
     Items, Heads: array of string;   // tracks; headers by their group's first track
+    HeadTracks: array of array of string;   // all tracks of each header's group
     Focus: string;                   // the focused row's track
     FocusHead: Boolean;              // ... and whether that row is a header
     Scroll: Integer;                 // the list's scroll offset
@@ -285,6 +286,10 @@ type
     function TakeSelection: TPlSelection;
     function PutSelection(const ASel: TPlSelection): Integer;
     procedure RemoveEntries(const Idx: TIntArray);
+    { the selected tracks are removed, and the one after them is selected:
+      a track after tracks, never the header of the next album, which would
+      stand for all its tracks; a header only after a header }
+    procedure RemoveSelection;
     { moves the entries to InsertAt (an index of the list before the move) }
     procedure MoveEntries(const Idx: TIntArray; InsertAt: Integer);
     { the tags of the entries again from the library (F5), the texts again }
@@ -304,6 +309,11 @@ type
     procedure GroupInfo(E: Integer; out Index, Count, TotalSec: Integer);
     function IndexOfFile(const APath: string; Near: Integer = -1): Integer;
     function IndexOfId(AId: Integer): Integer;
+    { a file that is in the playlist more than once: which of its copies an
+      entry is (0 = the first one added), and the entry of a copy - counted in
+      the order added or in the order shown; fewer copies: the last of them }
+    function CopyOfEntry(E: Integer): Integer;
+    function IndexOfCopy(const APath: string; ACopy: Integer; AAsShown: Boolean = False): Integer;
     { removes the entries of these ids (ids that are gone are passed over):
       the entries a question was about, whatever order they have now }
     procedure RemoveEntriesById(const AIds: TIntArray);
@@ -315,10 +325,16 @@ type
       list when it is not in view - a row in view stays where it is }
     procedure FollowEntry(E: Integer);
     function SelectedFilePath: string;
+    { the selected entries are a part of group Hd, and nothing else is selected }
+    function SelectionWithinGroup(Hd: Integer): Boolean;
     { where a drop at client Y goes: the entry index to insert at, and the
-      drop marker (flat before / after the row, grouped before
-      the group on the upper half of its header, else after the group) }
-    function InsertIndexAt(Y: Integer; out AMarkRow: Integer; out AMarkAbove: Boolean): Integer;
+      drop marker. In a flat list before or after the row. In groups before
+      the group on the upper half of its header, else after the group: what
+      comes from outside never splits it. AMoving: the selected tracks are
+      dragged in this list; a part of a group moved within that group goes
+      before or after the row, as in a flat list }
+    function InsertIndexAt(Y: Integer; out AMarkRow: Integer; out AMarkAbove: Boolean;
+      AMoving: Boolean = False): Integer;
     function CollapsedNames: TStringArray;
     procedure SetCollapsedNames(const ANames: array of string);
     procedure ExpandAll;
@@ -383,6 +399,11 @@ function FormatCount(N: Integer): string;
 { What the status line says about a playlist: of the selection when two or
   more tracks are selected, else of the whole playlist ('' for an empty one) }
 function PlaylistStatusText(ASelCount: Integer; ASelSeconds: Int64; ACount: Integer; ASeconds: Int64): string;
+{ "1 track added", "12 tracks added"; "1 dead item removed" }
+function TracksAddedText(N: Integer): string;
+function DeadItemsRemovedText(N: Integer): string;
+{ the question before a playlist of N tracks is cleared }
+function ClearPlaylistQuestion(N: Integer; const AName: string): string;
 { the track's artist is the album artist with further names behind it
   ("A, B & C", "A feat. B"): the album's header names the artist already }
 function ArtistOnlyAddsNames(const AArtist, AAlbumArtist: string): Boolean;
@@ -458,6 +479,23 @@ begin
     Result := Format('%s tracks  %s  %s', [FormatCount(ACount), STATUS_DOT, FormatLongDuration(ASeconds)])
   else
     Result := '';
+end;
+
+function TracksAddedText(N: Integer): string;
+begin
+  if N = 1 then Result := '1 track added' else Result := Format('%s tracks added', [FormatCount(N)]);
+end;
+
+function DeadItemsRemovedText(N: Integer): string;
+begin
+  if N = 1 then Result := '1 dead item removed' else Result := Format('%s dead items removed', [FormatCount(N)]);
+end;
+
+function ClearPlaylistQuestion(N: Integer; const AName: string): string;
+begin
+  if N = 1 then Result := 'Remove the only track of "' + AName + '"?'
+  else Result := Format('Remove all %s tracks from "', [FormatCount(N)]) + AName + '"?';
+  Result := Result + LineEnding + MSG_MUSIC_FILES_STAY;
 end;
 
 function ArtistOnlyAddsNames(const AArtist, AAlbumArtist: string): Boolean;
@@ -1163,6 +1201,7 @@ begin
   BtnSortDir.Icon := icSortAsc;
   BtnSortDir.IconSize := 16;
   BtnSortDir.Style := ibRect;
+  BtnSortDir.EveryClick := True;
   BtnSortDir.Hint := 'Reverse the order';
   BtnSortDir.ShowHint := True;
   BtnEdit := TAuIconButton.Create(Self);
@@ -1180,6 +1219,7 @@ begin
   BtnFind.Hint := 'Search the playlist (Ctrl+Shift+F)';
   BtnFind.ShowHint := True;
   BtnFind.OnClick := @FindButtonClick;
+  BtnFind.EveryClick := True;
   { the search line, shut until it is opened }
   FFindBar := TAuPanel.Create(Self);
   FFindBar.Parent := Self;
@@ -1204,6 +1244,7 @@ begin
   FFindPrev.Hint := 'Previous (Shift+F3)';
   FFindPrev.ShowHint := True;
   FFindPrev.OnClick := @FindPrevClick;
+  FFindPrev.EveryClick := True;
   FFindNext := TAuIconButton.Create(Self);
   FFindNext.Parent := FFindBar;
   FFindNext.Icon := icChevronDown;
@@ -1213,6 +1254,7 @@ begin
   FFindNext.Hint := 'Next (F3)';
   FFindNext.ShowHint := True;
   FFindNext.OnClick := @FindNextClick;
+  FFindNext.EveryClick := True;
   FFindClose := TAuIconButton.Create(Self);
   FFindClose.Parent := FFindBar;
   FFindClose.Icon := icClose;
@@ -1566,7 +1608,7 @@ procedure TPlaylistPane.MoveEntries(const Idx: TIntArray; InsertAt: Integer);
 var
   Sel: array of Boolean;
   Moved, Rest: array of TPlEntry;
-  I, NM, NR, At, PlayingId: Integer;
+  I, NM, NR, At, First, Last, PlayingId: Integer;
 begin
   if (Length(Idx) = 0) or FReadOnly or SortActive then Exit;
   if (InsertAt < 0) or (InsertAt > FCount) then InsertAt := FCount;
@@ -1578,11 +1620,15 @@ begin
   NM := 0;
   NR := 0;
   At := 0;
+  First := -1;
+  Last := -1;
   for I := 0 to FCount - 1 do
   begin
     if I = InsertAt then At := NR;
     if Sel[I] then
     begin
+      if First < 0 then First := I;
+      Last := I;
       Moved[NM] := FEntries[I];
       Inc(NM);
     end
@@ -1594,6 +1640,8 @@ begin
   end;
   if InsertAt >= FCount then At := NR;
   if NM = 0 then Exit;
+  { dropped where they are: nothing to store, and the play queue goes on }
+  if (First = At) and (Last - First + 1 = NM) then Exit;
   if FPlaying >= 0 then PlayingId := FEntries[FPlaying].Id else PlayingId := 0;
   for I := 0 to At - 1 do FEntries[I] := Rest[I];
   for I := 0 to NM - 1 do FEntries[At + I] := Moved[I];
@@ -1613,17 +1661,21 @@ end;
 function TPlaylistPane.CopyNumbers: TIntArray;
 var
   Seen: TFPDataHashTable;
-  I: Integer;
+  Order: TIntArray;
+  I, K: Integer;
   Key: string;
   N: PtrUInt;
 begin
   Result := nil;
   SetLength(Result, FCount);
   if FCount = 0 then Exit;
+  { counted in the order added: a sort or its reverse changes no number }
+  Order := SeqOrder;
   Seen := TFPDataHashTable.CreateWith(FCount * 2 + 97, @RSHash);
   try
-    for I := 0 to FCount - 1 do
+    for K := 0 to FCount - 1 do
     begin
+      I := Order[K];
       Key := LowerCase(FEntries[I].FilePath);
       N := PtrUInt(Seen.Items[Key]);
       Result[I] := Integer(N);
@@ -1644,13 +1696,14 @@ end;
 
 function TPlaylistPane.TakeSelection: TPlSelection;
 var
-  R, E, NI, NH: Integer;
+  R, E, NI, NH, Hd, I: Integer;
   Copies: TIntArray;
 begin
   Result := Default(TPlSelection);
   Copies := CopyNumbers;
   SetLength(Result.Items, List.RowCount);
   SetLength(Result.Heads, List.RowCount);
+  SetLength(Result.HeadTracks, List.RowCount);
   NI := 0;
   NH := 0;
   for R := 0 to List.RowCount - 1 do
@@ -1661,9 +1714,13 @@ begin
       if List.Kind[R] = rkHeader then
       begin
         Result.Heads[NH] := SelectionKey(E, Copies);
+        Hd := -List.Data[R] - 1;
+        SetLength(Result.HeadTracks[NH], FHeaders[Hd].Count);
+        for I := 0 to FHeaders[Hd].Count - 1 do
+          Result.HeadTracks[NH][I] := SelectionKey(FHeaders[Hd].First + I, Copies);
         Inc(NH);
       end
-      else
+      else if (List.Group[R] < 0) or not List.Selected[List.Group[R]] then   // (else among HeadTracks)
       begin
         Result.Items[NI] := SelectionKey(E, Copies);
         Inc(NI);
@@ -1671,6 +1728,7 @@ begin
     end;
   SetLength(Result.Items, NI);
   SetLength(Result.Heads, NH);
+  SetLength(Result.HeadTracks, NH);
   E := EntryOfRow(List.FocusedRow);
   if (E >= 0) and (E < FCount) then
   begin
@@ -1684,7 +1742,8 @@ function TPlaylistPane.PutSelection(const ASel: TPlSelection): Integer;
 var
   Items, Heads: TStringList;
   Rows: TAuRowArray;
-  R, E, At, FocusRow, FocusItem: Integer;
+  R, E, I, At, FocusRow, FocusItem: Integer;
+  Found: array of Boolean;
   Copies: TIntArray;
   Key: string;
 
@@ -1697,7 +1756,7 @@ var
     Result.CaseSensitive := False;
     Result.Sorted := True;
     Result.Duplicates := dupIgnore;
-    for I := 0 to High(A) do Result.Add(A[I]);
+    for I := 0 to High(A) do Result.AddObject(A[I], TObject(PtrInt(I)));
   end;
 
 begin
@@ -1709,6 +1768,24 @@ begin
     Copies := CopyNumbers;
     Rows := nil;
     SetLength(Rows, List.RowCount);
+    { a header is selected again when its group holds as many tracks as before;
+      in another view, or a flat list, its tracks are selected one by one }
+    Found := nil;
+    SetLength(Found, Length(ASel.Heads));
+    for R := 0 to List.RowCount - 1 do
+      if (List.Kind[R] = rkHeader) and Heads.Find(SelectionKey(EntryOfRow(R), Copies), At) then
+      begin
+        I := PtrInt(Heads.Objects[At]);
+        if FHeaders[-List.Data[R] - 1].Count = Length(ASel.HeadTracks[I]) then
+        begin
+          Found[I] := True;
+          Rows[Result] := R;
+          Inc(Result);
+        end;
+      end;
+    for I := 0 to High(Found) do
+      if not Found[I] then
+        for E := 0 to High(ASel.HeadTracks[I]) do Items.Add(ASel.HeadTracks[I][E]);
     FocusRow := -1;
     FocusItem := -1;
     for R := 0 to List.RowCount - 1 do
@@ -1718,7 +1795,6 @@ begin
       Key := SelectionKey(E, Copies);
       if List.Kind[R] = rkHeader then
       begin
-        if Heads.Find(Key, At) then begin Rows[Result] := R; Inc(Result); end;
         if ASel.FocusHead and SameText(Key, ASel.Focus) then FocusRow := R;
       end
       else
@@ -3454,6 +3530,33 @@ begin
   TotalSec := FHeaders[Hd].TotalSec;
 end;
 
+function TPlaylistPane.CopyOfEntry(E: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if (E < 0) or (E >= FCount) then Exit;
+  for I := 0 to FCount - 1 do
+    if (FEntries[I].Seq < FEntries[E].Seq) and SameText(FEntries[I].FilePath, FEntries[E].FilePath) then Inc(Result);
+end;
+
+function TPlaylistPane.IndexOfCopy(const APath: string; ACopy: Integer; AAsShown: Boolean): Integer;
+var
+  Order: TIntArray;
+  I, K: Integer;
+begin
+  Result := -1;
+  if AAsShown then Order := nil else Order := SeqOrder;
+  for K := 0 to FCount - 1 do
+  begin
+    if AAsShown then I := K else I := Order[K];
+    if not SameText(FEntries[I].FilePath, APath) then Continue;
+    Result := I;
+    if ACopy = 0 then Exit;
+    Dec(ACopy);
+  end;
+end;
+
 function TPlaylistPane.IndexOfFile(const APath: string; Near: Integer): Integer;
 var
   I: Integer;
@@ -3516,6 +3619,50 @@ begin
   Result := -1;
 end;
 
+procedure TPlaylistPane.RemoveSelection;
+var
+  Sel, None: TIntArray;
+  Gone: array of Boolean;
+  I, E, Next, Row: Integer;
+  OnHeader: Boolean;
+begin
+  Sel := SelectedEntries;
+  if (Length(Sel) = 0) or FReadOnly then Exit;
+  Row := List.FocusedRow;
+  OnHeader := (Row >= 0) and List.Selected[Row] and (List.Kind[Row] = rkHeader);
+  E := EntryOfRow(Row);
+  if E < 0 then E := Sel[0];
+  Gone := nil;
+  SetLength(Gone, FCount);
+  for I := 0 to High(Sel) do Gone[Sel[I]] := True;
+  while (E < FCount) and Gone[E] do Inc(E);
+  { its place once the others are gone }
+  Next := 0;
+  for I := 0 to E - 1 do
+    if not Gone[I] then Inc(Next);
+  RemoveEntries(Sel);
+  if FCount = 0 then Exit;
+  Next := Min(Next, FCount - 1);
+  Row := RowOfEntry(Next);
+  if OnHeader or not List.IsVisibleRow(Row) then
+  begin
+    if FGroupMode <> gmFlat then
+      while (Row > 0) and (List.Kind[Row] <> rkHeader) do Dec(Row);
+    if not OnHeader then
+    begin
+      { the next track is in a closed album: the one before, or none }
+      if (Next > 0) and List.IsVisibleRow(RowOfEntry(Next - 1)) then Row := RowOfEntry(Next - 1)
+      else
+      begin
+        None := nil;
+        List.RestoreSelection(None, Row);
+        Exit;
+      end;
+    end;
+  end;
+  List.SelectOnly(Row);
+end;
+
 procedure TPlaylistPane.SelectEntry(E: Integer; AOpenGroup: Boolean; ACenter: Boolean);
 var
   R, Hd, I: Integer;
@@ -3575,9 +3722,23 @@ begin
   if (E >= 0) and (E < FCount) then Result := FEntries[E].FilePath;
 end;
 
-function TPlaylistPane.InsertIndexAt(Y: Integer; out AMarkRow: Integer; out AMarkAbove: Boolean): Integer;
+function TPlaylistPane.SelectionWithinGroup(Hd: Integer): Boolean;
 var
-  R, Hd, E, Last: Integer;
+  Sel: TIntArray;
+  I: Integer;
+begin
+  Sel := SelectedEntries;
+  Result := (Length(Sel) > 0) and (Length(Sel) < FHeaders[Hd].Count);
+  if not Result then Exit;
+  for I := 0 to High(Sel) do
+    if FHeaderOf[Sel[I]] <> Hd then Exit(False);
+end;
+
+function TPlaylistPane.InsertIndexAt(Y: Integer; out AMarkRow: Integer; out AMarkAbove: Boolean;
+  AMoving: Boolean = False): Integer;
+var
+  R, Hd, E, Last, Under: Integer;
+  Upper: Boolean;
 begin
   List.DropTargetAt(Y, R, AMarkAbove);
   AMarkRow := R;
@@ -3598,6 +3759,25 @@ begin
   end;
   if List.Kind[R] = rkHeader then Hd := -List.Data[R] - 1
   else Hd := FHeaderOf[List.Data[R]];
+  if AMoving and SelectionWithinGroup(Hd) then
+  begin
+    if List.Kind[R] = rkItem then
+    begin
+      if AMarkAbove then Result := List.Data[R] else Result := List.Data[R] + 1;
+      Exit;
+    end;
+    { on the header: the place right under it. That is the group's first
+      track, or the first one in view when the header is pinned over them }
+    Result := FHeaders[Hd].First;
+    AMarkAbove := False;
+    List.DropTargetAt(List.RowRect(R).Bottom, Under, Upper);
+    if (Under >= 0) and (List.Kind[Under] = rkItem) and (FHeaderOf[List.Data[Under]] = Hd) then
+    begin
+      Result := List.Data[Under];
+      if not Upper then Inc(Result);
+    end;
+    Exit;
+  end;
   if (List.Kind[R] = rkHeader) and AMarkAbove then
   begin
     Result := FHeaders[Hd].First;

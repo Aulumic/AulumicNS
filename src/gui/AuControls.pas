@@ -28,6 +28,9 @@ const
     edge of a column - a finger still takes hold of it. The mouse has to hit
     the edge as it is drawn. }
   TOUCH_EDGE_REACH = 12;
+  { typing letters goes to a row by its name: a letter that comes within this
+    time after the one before belongs to the same name }
+  TYPE_AHEAD_MS = 900;
 
 { True while the mouse message in work was made by Windows from a touch or a pen }
 function MouseFromTouch: Boolean;
@@ -43,6 +46,7 @@ type
 
   TAuControl = class(TCustomControl)
   private
+    FEnterIsDefault: Boolean;
     FOnBackPaint: TAuBackEvent;
     FBackRole: TAuRole;
     FFocusOnClick: Boolean;
@@ -51,6 +55,8 @@ type
     FOldProc: Windows.WNDPROC;           // the LCL's window procedure (see GestureProc)
     procedure WMGetDlgCode(var Msg: TLMNoParams); message LM_GETDLGCODE;
     procedure SetBackRole(R: TAuRole);
+    function GetEveryClick: Boolean;
+    procedure SetEveryClick(V: Boolean);
     procedure ConfigureGestures;
     function HandleGesture(AInfo: LPARAM): Boolean;
   protected
@@ -132,11 +138,22 @@ type
     { the scroll position (pixels or rows; 0 = does not
       scroll) - read by the touch probe of the debug build }
     function ScrollOffset: Integer; virtual;
+    { a row is being looked for by typing its name (the last letter came
+      within TYPE_AHEAD_MS): a space then belongs to the name }
+    function TypingText: Boolean; virtual;
     property BackRole: TAuRole read FBackRole write SetBackRole;
     { a render target of its own whatever the size (see Paint): for a small
       control that repaints many times a second }
     property GpuPaint: Boolean read FGpuPaint write FGpuPaint;
     property FocusOnClick: Boolean read FFocusOnClick write FFocusOnClick;
+    { every press is a click, also the second of two quick ones, which is a
+      double click otherwise and does nothing. For a button that goes one
+      step on or switches to and fro - not for one that deletes, starts or
+      opens something: a double click out of habit would do it twice }
+    property EveryClick: Boolean read GetEveryClick write SetEveryClick;
+    { Enter in this control is the default button of its dialog (the simple
+      inputs do that without it, see TAuForm.KeyDown) }
+    property EnterIsDefault: Boolean read FEnterIsDefault write FEnterIsDefault;
     property OnClick;
     property OnDblClick;
     { LCL drag and drop (the library tree onto the playlist, reordering) }
@@ -428,6 +445,8 @@ type
   protected
     function TrackLeft: Single;
     function TrackWidth: Single;
+    { as a key does: moved by a part of the range, and that is final }
+    procedure MoveBy(APart: Double);
     { the track under the knob; a slider that shows more than a line (the
       seek bar's waveform) draws it here }
     procedure DrawTrack(G: TGfx; FX: Single; AFill: TARGB); virtual;
@@ -441,9 +460,14 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     procedure SetRange(AMin, AMax: Double);
+    { a drag ends without a change: what is dragged is not there any more (the
+      seek bar when the track changes). The button may still be down. }
+    procedure CancelDrag;
     property Min: Double read FMin;
     property Max: Double read FMax;
     property Position: Double read FPos write SetPos;
+    { an arrow key or a step of the wheel, and with Shift or Page up / down: a
+      part of the range (0.02 = 2 %) }
     property Step: Double read FStep write FStep;
     property BigStep: Double read FBigStep write FBigStep;
     property Dragging: Boolean read FDragging;
@@ -482,6 +506,7 @@ type
     FScrollX: Single;
     FReadOnly, FNumeric, FSpin, FMouseSel, FSearch: Boolean;
     FMin, FMax: Integer;
+    FLastNumber: Integer;         // the number an empty field stands for: the last one it was given or left with
     FSpinHot: Integer;            // -1 none, 0 up arrow, 1 down arrow
     FPlaceholder: string;
     FAllowedChars: string;
@@ -532,6 +557,10 @@ type
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure SelectAll;
+    { a number field (Spin) shows the number it stands for: a number outside
+      its range becomes the nearest one inside, an empty field gets its last
+      number back. Done by itself when the field is left }
+    procedure CommitNumber;
     { what the right-click menu offers: whether a command can act now, and
       the command itself (the same as its key) }
     function CanEditCommand(ACmd: TAuEditCommand): Boolean;
@@ -557,6 +586,9 @@ type
     property RightText: string read FRightText write SetRightText;
     property ReadOnly: Boolean read FReadOnly write FReadOnly;
     property Placeholder: string read FPlaceholder write FPlaceholder;
+    { what an empty field shows of it: without the key in brackets at its end
+      where the field is too narrow for both }
+    function PlaceholderShown: string;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
     property OnEnterKey: TNotifyEvent read FOnEnterKey write FOnEnterKey;
     { the right-click menu is about to open: its owner may add entries. AMenu
@@ -743,7 +775,7 @@ type
     FItems: TStringList;
     FItemIndex: Integer;
     FEmptyIndex: Integer;
-    FOnChange: TNotifyEvent;
+    FOnChange, FOnDropDown: TNotifyEvent;
     FPopup: TAuPopup;
     FList: TAuPopupList;
     FLastClose: QWord;
@@ -768,6 +800,8 @@ type
     { the choice that means 'none': the closed box shows it as a faint dash
       (the list still names it); -1 = no such choice }
     property EmptyIndex: Integer read FEmptyIndex write FEmptyIndex;
+    { the list is about to open: its owner may fill it anew }
+    property OnDropDown: TNotifyEvent read FOnDropDown write FOnDropDown;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
   end;
 
@@ -973,6 +1007,8 @@ type
     FColsDark: Boolean;
   protected
     procedure DrawTrack(G: TGfx; FX: Single; AFill: TARGB); override;
+    { only with the focus: the wheel passing over it changes no colour }
+    function DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean; override;
   public
     constructor Create(AOwner: TComponent); override;
     // the colour the track shows at a hue
@@ -1288,6 +1324,11 @@ end;
 function TAuControl.ScrollOffset: Integer;
 begin
   Result := 0;
+end;
+
+function TAuControl.TypingText: Boolean;
+begin
+  Result := False;
 end;
 
 function TAuControl.PanRows(DY, ARowH: Integer): Integer;
@@ -1795,6 +1836,17 @@ begin
   FHover := False;
   Invalidate;
   AnimTo(FHoverA, 0, ANIM_NORMAL, Self);
+end;
+
+function TAuControl.GetEveryClick: Boolean;
+begin
+  Result := not (csDoubleClicks in ControlStyle);
+end;
+
+procedure TAuControl.SetEveryClick(V: Boolean);
+begin
+  if V then ControlStyle := ControlStyle - [csDoubleClicks]
+  else ControlStyle := ControlStyle + [csDoubleClicks];
 end;
 
 procedure TAuControl.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
@@ -2412,6 +2464,7 @@ begin
   Width := S(200);
   Height := S(26);
   TabStop := True;
+  EveryClick := True;
 end;
 
 procedure TAuCheckBox.SetChecked(V: Boolean);
@@ -2609,6 +2662,7 @@ begin
   Width := S(300);
   Height := S(28);
   TabStop := True;
+  EveryClick := True;
 end;
 
 procedure TAuSwitch.SetChecked(V: Boolean);
@@ -3018,6 +3072,19 @@ begin
   end;
 end;
 
+procedure TAuSlider.MoveBy(APart: Double);
+begin
+  UserSet(FPos + APart * (FMax - FMin), True);
+end;
+
+procedure TAuSlider.CancelDrag;
+begin
+  if not FDragging then Exit;
+  FDragging := False;
+  MouseCapture := False;
+  Invalidate;
+end;
+
 procedure TAuSlider.KeyDown(var Key: Word; Shift: TShiftState);
 var
   St: Double;
@@ -3231,16 +3298,39 @@ begin
 end;
 
 function TAuEdit.GetValue: Integer;
+var
+  T: string;
+  V: Int64;
 begin
-  Result := StrToIntDef(Trim(GetText), FMin);
-  if Result < FMin then Result := FMin;
-  if Result > FMax then Result := FMax;
+  T := Trim(GetText);
+  if not TryStrToInt64(T, V) then
+  begin
+    { more digits than a number holds, or no number at all }
+    if (Length(T) > 18) and (T[2] in ['0'..'9']) then
+    begin
+      if T[1] = '-' then V := FMin else V := FMax;
+    end
+    else V := FLastNumber;
+  end;
+  if V < FMin then V := FMin;
+  if V > FMax then V := FMax;
+  Result := Integer(V);
+end;
+
+procedure TAuEdit.CommitNumber;
+begin
+  if not FSpin then Exit;
+  FLastNumber := GetValue;
+  if GetText = IntToStr(FLastNumber) then Exit;
+  SetText(IntToStr(FLastNumber));
+  DoChanged;
 end;
 
 procedure TAuEdit.SetValue(V: Integer);
 begin
   if V < FMin then V := FMin;
   if V > FMax then V := FMax;
+  FLastNumber := V;
   SetText(IntToStr(V));
 end;
 
@@ -3298,6 +3388,16 @@ end;
 function TAuEdit.TextLeft: Integer;
 begin
   if FSearch then Result := S(34) else Result := S(10);
+end;
+
+function TAuEdit.PlaceholderShown: string;
+var
+  P: Integer;
+begin
+  Result := FPlaceholder;
+  P := Pos(' (', Result);
+  if (P > 1) and (Result[Length(Result)] = ')') and (TextWidth(Result, UIFont(13)) > TextAreaW) then
+    SetLength(Result, P - 1);
 end;
 
 function TAuEdit.TextAreaW: Integer;
@@ -3423,7 +3523,7 @@ begin
   if FText = '' then
   begin
     if not (Focused and not FSearch) then
-      G.Text(FPlaceholder, TL, 0, TextAreaW, Height, F, clTextFaint, 0, 1);
+      G.Text(PlaceholderShown, TL, 0, TextAreaW, Height, F, clTextFaint, 0, 1);
   end
   else
     G.TextW(FText, TL - FScrollX, 0, 100000, Height, F, Fg, 0, 1, tfNoEllipsis);
@@ -3645,6 +3745,7 @@ end;
 procedure TAuEdit.DoExit;
 begin
   inherited DoExit;
+  CommitNumber;
   if FocusedEdit = Self then FocusedEdit := nil;
   FAnchor := FCaret;
   Invalidate;
@@ -4875,7 +4976,9 @@ var
   P: TPoint;
   W, H: Integer;
 begin
-  if (FItems.Count = 0) or (FPopup <> nil) then Exit;
+  if FPopup <> nil then Exit;
+  if Assigned(FOnDropDown) then FOnDropDown(Self);
+  if FItems.Count = 0 then Exit;
   FPopup := TAuPopup.CreatePopup(nil);
   FPopup.OnClosed := @PopupClosed;
   FPopup.OnKeyDown := @PopupKey;
@@ -5055,6 +5158,7 @@ var
   T: Integer;
 begin
   inherited MouseDown(Button, Shift, X, Y);
+  if Button <> mbLeft then Exit;
   T := TabAt(X);
   if T >= 0 then TabIndex := T;
 end;
@@ -5209,6 +5313,7 @@ var
   I: Integer;
 begin
   inherited MouseDown(Button, Shift, X, Y);
+  if Button <> mbLeft then Exit;
   I := SegAt(X);
   if I >= 0 then ItemIndex := I;
 end;
@@ -5841,6 +5946,7 @@ var
   I: Integer;
 begin
   inherited MouseDown(Button, Shift, X, Y);
+  if Button <> mbLeft then Exit;
   I := ItemAt(X);
   if I >= 0 then ItemIndex := I;
 end;
@@ -5876,9 +5982,15 @@ constructor TAuHueSlider.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   SetRange(0, 359);
-  Step := 1;
-  BigStep := 10;
+  { parts of the range: one hue, and ten }
+  Step := 1 / 359;
+  BigStep := 10 / 359;
   AlwaysThumb := True;
+end;
+
+function TAuHueSlider.DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean;
+begin
+  Result := Focused and inherited DoMouseWheel(Shift, WheelDelta, MousePos);
 end;
 
 function TAuHueSlider.ColourAt(AHue: Integer): TARGB;

@@ -30,8 +30,7 @@ type
     ReplayGainMode          : Integer;
     PCMBufferMs             : Integer;
     DSDBufferMs             : Integer;
-    { ms of silence before the music when the device is opened at another
-      rate or mode than it played last (0 = none) }
+    { ms of silence before the music whenever the device is opened (0 = none) }
     StartSilenceMs          : Integer;
     { a track marked as recorded with pre-emphasis plays through the
       de-emphasis filter }
@@ -106,6 +105,7 @@ type
   // The playback stopped at the end of a track because StopAfterCurrent was
   // on. ANextTrackId: the track that would have followed (0: none)
   TStoppedAfterEvent    = procedure(ANextTrackId: Integer) of object;
+  TTrackSkippedEvent    = procedure(const AFilePath: string; ACount: Integer) of object;
 
   // The dialog ShowEngineErrorAsync opens (see Update)
   TEngineErrorDialog = (eedMessage, eedSampleRate, eedRetryRaised);
@@ -124,6 +124,7 @@ type
     FOpenPending       : Boolean;   // A track is being opened in the background
     FOpenPaused    : Boolean;   // the track being opened starts paused (Pause came at the end of the one before)
     FOpenFilePath      : string;    // the file of that open request
+    FOpenFrom          : TPlaybackState;  // playing, paused or stopped before it
     FGaplessGeneration : Integer;   // Current gapless probe request
     FProbePath         : string;    // Next track being probed
     FProbeTrackId      : Integer;
@@ -174,6 +175,16 @@ type
     FQueueRevision   : Integer;
 
     FCurrentIndex        : Integer;
+    // The place a stopped queue keeps (0 = none, Next starts at the top): the
+    // track that played last - Next takes the one after it (FResumeAfter) -
+    // or the one Next starts with, when the playing track was removed or
+    // Stop after current track has stopped the playback.
+    FResumeId            : Integer;
+    FResumeAfter         : Boolean;
+    // A track that cannot be played is passed over when it was reached by
+    // going on, not when it was the one that was asked for
+    FMaySkip             : Boolean;
+    FSkipped             : Integer;   // passed over in a row
     // Guards the single retry in UpdateGapless when the engine
     // rejects a stale "next" track because a swap happened in between.
     FInGaplessRetry      : Boolean;
@@ -194,6 +205,7 @@ type
     FStopAfterCurrent    : Boolean;
     FOnStopAfterChange   : TNotifyEvent;
     FOnStoppedAfter      : TStoppedAfterEvent;
+    FOnTrackSkipped      : TTrackSkippedEvent;
 
     FOnTrackChange     : TTrackChangeEvent;
     FOnTrackInfoRefreshed : TTrackChangeEvent;  // RefreshTrackInfo's result
@@ -222,7 +234,11 @@ type
     procedure TriggerTrackChange;
     procedure ApplyTrackInfo(const AFilePath: string; AFound: Boolean;
       const AMeta: TAudioMetadata);
-    procedure RebuildPlayQueue(const ActiveID: integer = 0);
+    procedure RebuildPlayQueue(const ActiveID: integer = 0; const NotFirstID: integer = 0);
+    function  ResumeIndex: Integer;
+    function  AdvanceIndex: Boolean;
+    procedure StopAtTheEnd;
+    function  SkipUnplayable(const AFilePath: string): Boolean;
     procedure SetNotifyHandle(Value: THandle);
     procedure SetStopAfterCurrent(AValue: Boolean);
     procedure ChangeRevision;
@@ -238,6 +254,15 @@ type
     // in the queue at its old place and plays on (a tag edit took it out of an
     // auto-playlist); without it the playback stops (the user removed it)
     procedure SyncQueue(NewQueueItems: TList; AKeepCurrent: Boolean = False);
+    // The item the queue stands at: the current one, or - stopped - the one
+    // whose place it keeps (nil = none)
+    function  PlaceItem: PQueueItem;
+    // A file that is in the queue more than once: which of its copies that
+    // item is (0 = the first in the playlist's order)
+    function  CurrentCopy: Integer;
+    // That item gets the number of its entry in a list built again; called
+    // before SyncQueue, which then finds it whatever its copies are
+    procedure RenumberCurrent(const AFilePath: string; ATrackId: Integer);
     // A playlist was renamed: queue items from it get the new name
     procedure RenameQueueSource(const AOldSourceID, ANewSourceID: string);
     // For the tests: the queue as if the track at AIndex were playing and
@@ -248,6 +273,12 @@ type
     procedure PlayPrev;
     procedure Pause;
     procedure Resume;
+    // Play / Pause while a track is being opened: it starts paused, or plays
+    // after all. False: nothing is on its way, or nothing played before it
+    // (Play pressed once more: the caller goes by the selection).
+    function  PlayPauseOpening: Boolean;
+    // Playing, or about to: a track is being opened that will play on
+    function  WillPlay: Boolean;
     procedure Stop;
     procedure Seek(Percent: Double);
 
@@ -333,6 +364,8 @@ type
     property StopAfterCurrent: Boolean read FStopAfterCurrent write SetStopAfterCurrent;
     property OnStopAfterChange: TNotifyEvent read FOnStopAfterChange write FOnStopAfterChange;
     property OnStoppedAfter: TStoppedAfterEvent read FOnStoppedAfter write FOnStoppedAfter;
+    // A track that cannot be played was passed over (ACount in a row)
+    property OnTrackSkipped: TTrackSkippedEvent read FOnTrackSkipped write FOnTrackSkipped;
     property RepeatMode: TRepeatMode read FRepeatMode;
     property ShuffleMode: TShuffleMode read FShuffleMode;
     property NotifyHandle: THandle read FNotifyHandle write SetNotifyHandle;
@@ -363,6 +396,13 @@ function DsdBufferFor(const AConfig: TManagerConfig): Integer; overload;
 // to PCM whatever AConfig.UseDoP says
 function DsdBufferFor(const AConfig: TManagerConfig; const AFilePath: string): Integer; overload;
 
+type
+  TPlaybackTell = procedure(const AMessage: string) of object;
+
+var
+  // Takes the place of the message window of a playback error (the tests)
+  PlaybackErrorTell: TPlaybackTell = nil;
+
 implementation
 
 uses AuLog, Math, uAppStrings, uOSUtils, ALPcmToDsdSource;
@@ -381,6 +421,14 @@ begin
     Result := AConfig.DSDBufferMs
   else
     Result := AConfig.PCMBufferMs;
+end;
+
+procedure TellPlaybackError(const AMessage: string);
+begin
+  if Assigned(PlaybackErrorTell) then
+    PlaybackErrorTell(AMessage)
+  else
+    ALMessageDlg(TITLE_PLAYBACK_ERROR, AMessage, [mbOK], mbOK, mkError);
 end;
 
 constructor TPlaybackManager.Create;
@@ -540,6 +588,8 @@ begin
   FCurrentIndex       := -1;
   FQueuedNextFilePath := '';
   FQueuedNextTrackId  := 0;
+  FResumeId           := 0;
+  FResumeAfter        := False;
   ChangeRevision;
 end;
 
@@ -556,7 +606,9 @@ begin
   FOriginalQueue.Add(NewItem);
 end;
 
-procedure TPlaybackManager.RebuildPlayQueue(const ActiveID: integer);
+// ActiveID: the track that is to come first in a shuffled order (it plays);
+// NotFirstID: the one that is not to (it has just played)
+procedure TPlaybackManager.RebuildPlayQueue(const ActiveID: integer; const NotFirstID: integer);
 var
   I, J, SwapIdx, ActiveBlockIdx: Integer;
   TempItem: Pointer;
@@ -587,6 +639,10 @@ begin
       FPlayQueue[I]       := FPlayQueue[SwapIdx];
       FPlayQueue[SwapIdx] := TempItem;
     end;
+
+    if (NotFirstID > 0) and (FPlayQueue.Count > 1) and
+       (PQueueItem(FPlayQueue[0])^.TrackId = NotFirstID) then
+      FPlayQueue.Exchange(0, 1 + Random(FPlayQueue.Count - 1));
 
     // Pin the currently active track to Index 0 so the whole queue plays after it!
     if ActiveID > 0 then
@@ -630,6 +686,17 @@ begin
         TempItem             := AlbumBlocks[I];
         AlbumBlocks[I]       := AlbumBlocks[SwapIdx];
         AlbumBlocks[SwapIdx] := TempItem;
+      end;
+
+      if (NotFirstID > 0) and (AlbumBlocks.Count > 1) then
+      begin
+        CurrentBlock := TList(AlbumBlocks[0]);
+        for J := 0 to CurrentBlock.Count - 1 do
+          if PQueueItem(CurrentBlock[J])^.TrackId = NotFirstID then
+          begin
+            AlbumBlocks.Exchange(0, 1 + Random(AlbumBlocks.Count - 1));
+            Break;
+          end;
       end;
 
       // Pin the album block containing ActiveID to Block 0!
@@ -720,6 +787,7 @@ begin
 
   ActiveID := PQueueItem(FOriginalQueue[StartIndex])^.TrackId;
   RebuildPlayQueue(ActiveID);
+  FMaySkip := False;
 
   AttemptPlayCurrent;
 end;
@@ -747,9 +815,44 @@ begin
   FState        := psPaused;
 end;
 
+function TPlaybackManager.PlaceItem: PQueueItem;
+var
+  At: Integer;
+begin
+  Result := GetCurrentItem;
+  if Result <> nil then Exit;
+  At := ResumeIndex;
+  if At >= 0 then Result := PQueueItem(FPlayQueue[At]);
+end;
+
+function TPlaybackManager.CurrentCopy: Integer;
+var
+  I: Integer;
+  Cur: PQueueItem;
+begin
+  Result := 0;
+  Cur := PlaceItem;
+  if Cur = nil then Exit;
+  for I := 0 to FOriginalQueue.Count - 1 do
+  begin
+    if FOriginalQueue[I] = Pointer(Cur) then Exit;
+    if SameText(PQueueItem(FOriginalQueue[I])^.FilePath, Cur^.FilePath) then Inc(Result);
+  end;
+end;
+
+procedure TPlaybackManager.RenumberCurrent(const AFilePath: string; ATrackId: Integer);
+var
+  Cur: PQueueItem;
+begin
+  Cur := PlaceItem;
+  if (Cur = nil) or not SameText(Cur^.FilePath, AFilePath) then Exit;
+  if (FResumeId <> 0) and (Cur^.TrackId = FResumeId) then FResumeId := ATrackId;
+  Cur^.TrackId := ATrackId;
+end;
+
 procedure TPlaybackManager.SyncQueue(NewQueueItems: TList; AKeepCurrent: Boolean = False);
 var
-  I, TargetID, OldPlace, OldCur: Integer;
+  I, TargetID, OldPlace, OldCur, ResumeId: Integer;
   Found: Boolean;
   Kept: PQueueItem;
   TargetFilePath: string;
@@ -818,7 +921,7 @@ var
   var
     Keys: TStringList;
     Used: array of Boolean;
-    K, J, Cur, Lo: Integer;
+    K, J, Cur, CurNew, Lo: Integer;
 
     function Take(const APath: string; AId: Integer): Integer;
     var
@@ -855,9 +958,13 @@ var
       SetLength(Used, FOriginalQueue.Count);
       FPlayQueue.Clear;
       Cur := -1;
+      { the current item first, or a copy of its file takes its place }
+      CurNew := -1;
+      if (OldCur >= 0) and (OldCur <= High(OldPaths)) then CurNew := Take(OldPaths[OldCur], OldIds[OldCur]);
+      if CurNew >= 0 then Used[CurNew] := True;
       for K := 0 to High(OldPaths) do
       begin
-        J := Take(OldPaths[K], OldIds[K]);
+        if K = OldCur then J := CurNew else J := Take(OldPaths[K], OldIds[K]);
         if J < 0 then Continue;
         Used[J] := True;
         if K = OldCur then Cur := FPlayQueue.Count;
@@ -884,6 +991,23 @@ var
     else FCurrentIndex := -1;
   end;
 
+  { the first track from place AFrom of the old order on that is in the new
+    list too (its number, 0 = none) }
+  function StillThereFrom(AFrom: Integer): Integer;
+  var
+    K: Integer;
+  begin
+    Result := 0;
+    if AFrom > High(OldIds) then Exit;
+    { the numbers of the new items, to be looked up as the items were }
+    SetLength(NewSorted, FOriginalQueue.Count);
+    for K := 0 to FOriginalQueue.Count - 1 do
+      NewSorted[K] := Pointer(PtrUInt(PQueueItem(FOriginalQueue[K])^.TrackId));
+    SortNew(0, High(NewSorted));
+    for K := Max(0, AFrom) to High(OldIds) do
+      if InNewItems(Pointer(PtrUInt(OldIds[K]))) then Exit(OldIds[K]);
+  end;
+
 begin
   // Process any pending track swap against the current queue
   // BEFORE rebuilding the queue!
@@ -903,7 +1027,7 @@ begin
 
   // The playing track is not in the new list and is to play
   // on: a copy of its item goes into the new list where the track was
-  if AKeepCurrent and (FState <> psStopped) and Assigned(NewQueueItems) and
+  if AKeepCurrent and ((FState <> psStopped) or FOpenPending) and Assigned(NewQueueItems) and
      (FCurrentIndex >= 0) and (FCurrentIndex < FPlayQueue.Count) then
   begin
     Found := False;
@@ -933,15 +1057,12 @@ begin
   OldIds := nil;
   OldPaths := nil;
   OldCur := FCurrentIndex;
+  SetLength(OldIds, FPlayQueue.Count);
+  for I := 0 to FPlayQueue.Count - 1 do OldIds[I] := PQueueItem(FPlayQueue[I])^.TrackId;
   if FShuffleMode <> smOff then
   begin
-    SetLength(OldIds, FPlayQueue.Count);
     SetLength(OldPaths, FPlayQueue.Count);
-    for I := 0 to FPlayQueue.Count - 1 do
-    begin
-      OldIds[I] := PQueueItem(FPlayQueue[I])^.TrackId;
-      OldPaths[I] := PQueueItem(FPlayQueue[I])^.FilePath;
-    end;
+    for I := 0 to FPlayQueue.Count - 1 do OldPaths[I] := PQueueItem(FPlayQueue[I])^.FilePath;
   end;
 
   { the new items in the order of their addresses: looking each old item up
@@ -987,7 +1108,8 @@ begin
   else
     RebuildPlayQueue(TargetID);
 
-  if OldState <> psStopped then
+  // (a track that is being opened is as good as playing)
+  if (OldState <> psStopped) or FOpenPending then
   begin
     TrackStillExists := False;
     if (FCurrentIndex >= 0) and (FCurrentIndex < FPlayQueue.Count) then
@@ -1010,19 +1132,35 @@ begin
 
     if not TrackStillExists then
     begin
-      // The track was genuinely deleted from the playlist
+      // The track was genuinely deleted from the playlist: Next goes on
+      // with the one that followed it
+      ResumeId := StillThereFrom(OldCur + 1);
       Stop;
+      FResumeId    := ResumeId;
+      FResumeAfter := False;
     end
     else
     begin
       // The track survived! Update gapless and beam the NEW ID back to the UI
       FState := OldState;
-      UpdateGapless;
+      if FState <> psStopped then
+        UpdateGapless;
     end;
   end
   else
   begin
     FCurrentIndex := -1;
+    // that track may be removed as well: then Next starts with the one after it
+    if FResumeId <> 0 then
+      for I := 0 to High(OldIds) do
+        if OldIds[I] = FResumeId then
+        begin
+          ResumeId := StillThereFrom(I);
+          if ResumeId <> FResumeId then
+            FResumeAfter := False;
+          FResumeId := ResumeId;
+          Break;
+        end;
   end;
 end;
 
@@ -1042,13 +1180,16 @@ begin
 
   TargetID := 0;
   if Assigned(GetCurrentItem) then
-    TargetID := GetCurrentItem^.TrackId;
+    TargetID := GetCurrentItem^.TrackId
+  else
+    TargetID := FResumeId;
 
   RebuildPlayQueue(TargetID);
-  if FState = psStopped then
-    FCurrentIndex := -1
-  else
-    UpdateGapless;
+  // (a track that is being opened keeps its place: it is about to play)
+  if FState <> psStopped then
+    UpdateGapless
+  else if not FOpenPending then
+    FCurrentIndex := -1;
 
   if Assigned(FOnModeChange) then
     FOnModeChange(FRepeatMode, FShuffleMode);
@@ -1063,13 +1204,25 @@ var
   Item: PQueueItem;
   WasEngineActive: Boolean;
 begin
+  FResumeId := 0;
+  FResumeAfter := False;
   Item := GetCurrentItem;
 
   // The same track is still being opened (an impatient second
   // double-click / Enter / Play): let that open finish instead of starting
   // over. ContinuePlayCurrent compares by path, so a rebuilt queue is fine.
   if FOpenPending and Assigned(Item) and SameText(Item^.FilePath, FOpenFilePath) then
+  begin
+    FOpenPaused := False;
     Exit;
+  end;
+
+  // What was going on before this track is what Play / Pause goes by while it
+  // is opened; with a track on its way already, what was going on before that
+  if not FOpenPending then
+    FOpenFrom := FState
+  else if FOpenPaused then
+    FOpenFrom := psPaused;
 
   CancelBackgroundIO;
 
@@ -1117,6 +1270,7 @@ end;
 procedure TPlaybackManager.ContinuePlayCurrent(const AFilePath: string; AFound: Boolean);
 var
   Item: PQueueItem;
+  MissingPath: string;
 begin
   FOpenPending := False;
 
@@ -1138,10 +1292,13 @@ begin
   // 2. PROACTIVE FILE CHECK (Graceful Exit if the drive is completely dead)
   if not AFound then
   begin
+    AddLog(SafeFormat(FMT_LOG_FILE_NOT_FOUND, [Item^.FilePath]), False, True);
+    if SkipUnplayable(Item^.FilePath) then
+      Exit;
+    MissingPath := Item^.FilePath;
     Stop;
     Screen.Cursor := crDefault;
-    AddLog(SafeFormat(FMT_LOG_FILE_NOT_FOUND, [Item^.FilePath]), False, True);
-    ALMessageDlg(TITLE_PLAYBACK_ERROR, SafeFormat(FMT_MSG_FILE_NOT_FOUND, [Item^.FilePath]), [mbOK], mbOK, mkError);
+    TellPlaybackError(SafeFormat(FMT_MSG_FILE_NOT_FOUND, [MissingPath]));
     Exit;
   end;
 
@@ -1298,18 +1455,110 @@ begin
 
   FStopAfterCurrent := False;
   Stop;
+  // Next starts with that track; at the end of the queue with the first one.
+  // (With a track that repeats it goes on after it, as Stop has left it.)
+  if FRepeatMode <> rmOne then
+  begin
+    FResumeId    := NextId;
+    FResumeAfter := False;
+  end;
   if Assigned(FOnStopAfterChange) then
     FOnStopAfterChange(Self);
   if Assigned(FOnStoppedAfter) then
     FOnStoppedAfter(NextId);
 end;
 
-procedure TPlaybackManager.PlayNext(ForceUserClick: Boolean = False);
+// The place in the play order of the track whose place the stopped queue keeps
+// (-1 = none)
+function TPlaybackManager.ResumeIndex: Integer;
 begin
+  Result := -1;
+  if (FState <> psStopped) or (FResumeId = 0) then Exit;
+  for Result := 0 to FPlayQueue.Count - 1 do
+    if PQueueItem(FPlayQueue[Result])^.TrackId = FResumeId then Exit;
+  Result := -1;
+end;
+
+// The place of the track that follows the one at FCurrentIndex. False: there
+// is none, the queue ends here.
+function TPlaybackManager.AdvanceIndex: Boolean;
+var
+  Item: PQueueItem;
+  LastId: Integer;
+begin
+  Result := True;
+  if FCurrentIndex + 1 < FPlayQueue.Count then
+    FCurrentIndex := FCurrentIndex + 1
+  else if (FRepeatMode = rmAll) and (FPlayQueue.Count > 0) then
+  begin
+    // a new shuffled order for the next round, which does not begin with what
+    // has just played
+    if FShuffleMode <> smOff then
+    begin
+      LastId := 0;
+      Item := GetCurrentItem;
+      if Item <> nil then
+        LastId := Item^.TrackId;
+      RebuildPlayQueue(0, LastId);
+    end;
+    FCurrentIndex := 0;
+  end
+  else
+    Result := False;
+end;
+
+// The queue has been played to its end: Next starts at the top again
+procedure TPlaybackManager.StopAtTheEnd;
+begin
+  Stop;
+  FResumeId    := 0;
+  FResumeAfter := False;
+end;
+
+// The track at FCurrentIndex cannot be played: the one after it is started,
+// when this one was reached by going on. False: it is the one that was asked
+// for, nothing follows it, its drive is not there, or too many in a row could
+// not be played (a folder that is gone) - the caller stops and says so.
+function TPlaybackManager.SkipUnplayable(const AFilePath: string): Boolean;
+const
+  SKIP_LIMIT = 20;
+begin
+  Result := False;
+  if (not FMaySkip) or (FSkipped >= Min(SKIP_LIMIT, FPlayQueue.Count - 1)) or
+     (not IsDrivePresent(AFilePath)) then
+    Exit;
+  if not AdvanceIndex then
+    Exit;
+  Inc(FSkipped);
+  AddLog(SafeFormat(FMT_LOG_TRACK_SKIPPED, [ExtractFileName(AFilePath)]));
+  if Assigned(FOnTrackSkipped) then
+    FOnTrackSkipped(AFilePath, FSkipped);
+  AttemptPlayCurrent;
+  Result := True;
+end;
+
+procedure TPlaybackManager.PlayNext(ForceUserClick: Boolean = False);
+var
+  At: Integer;
+begin
+  FSkipped := 0;
+  FMaySkip := ForceUserClick or (FRepeatMode <> rmOne);
+
   if FPlayQueue.Count = 0 then
   begin
     Stop;
     Exit;
+  end;
+
+  At := ResumeIndex;
+  if At >= 0 then
+  begin
+    FCurrentIndex := At;
+    if not FResumeAfter then
+    begin
+      AttemptPlayCurrent;
+      Exit;
+    end;
   end;
 
   if (FRepeatMode = rmOne) and (not ForceUserClick) then
@@ -1318,22 +1567,10 @@ begin
     Exit;
   end;
 
-  if FCurrentIndex + 1 < FPlayQueue.Count then
-  begin
-    FCurrentIndex := FCurrentIndex + 1;
-    AttemptPlayCurrent;
-  end
-  else if FRepeatMode = rmAll then
-  begin
-    // INFINITE SHUFFLE: Re-roll the random queue for the next loop
-    if FShuffleMode <> smOff then
-      RebuildPlayQueue(0);
-
-    FCurrentIndex := 0;
-    AttemptPlayCurrent;
-  end
+  if AdvanceIndex then
+    AttemptPlayCurrent
   else
-    Stop;
+    StopAtTheEnd;
 end;
 
 procedure TPlaybackManager.PlayPrev;
@@ -1343,6 +1580,10 @@ begin
     Stop;
     Exit;
   end;
+
+  FMaySkip := False;
+  // (stopped: the track in front of the place it keeps)
+  if ResumeIndex >= 0 then FCurrentIndex := ResumeIndex;
 
   if (GetProgress * GetDuration) > 3.0 then
     AttemptPlayCurrent
@@ -2033,8 +2274,38 @@ begin
   end;
 end;
 
-procedure TPlaybackManager.Stop;
+function TPlaybackManager.PlayPauseOpening: Boolean;
 begin
+  Result := FOpenPending and (FOpenPaused or (FOpenFrom <> psStopped));
+  if not Result then
+    Exit;
+  if FOpenPaused then
+  begin
+    FOpenPaused := False;
+    FOpenFrom   := psPlaying;
+  end
+  else if FOpenFrom = psPlaying then
+    FOpenPaused := True;
+end;
+
+function TPlaybackManager.WillPlay: Boolean;
+begin
+  Result := (FState = psPlaying) or
+    (FOpenPending and (FOpenFrom <> psStopped) and not FOpenPaused);
+end;
+
+procedure TPlaybackManager.Stop;
+var
+  Item: PQueueItem;
+begin
+  // The queue keeps its place: Next goes on after this track
+  Item := GetCurrentItem;
+  if Item <> nil then
+  begin
+    FResumeId    := Item^.TrackId;
+    FResumeAfter := True;
+  end;
+
   // Drop a track that is still being opened / probed
   CancelBackgroundIO;
 
@@ -2184,7 +2455,21 @@ var
   LocalErrDetail: string;
   LocalFailRate: Integer;
   LocalFailIsDSD: Boolean;
+  Logged: Boolean;
+
+  procedure LogFatal;
+  begin
+    if Logged then
+      Exit;
+    Logged := True;
+    AddLog(LOG_PREFIX_ENGINE_FATAL + LocalErrMsg, False, True);
+    // Exception class, message and place (unexpected errors only)
+    if LocalErrDetail <> '' then
+      AddLog(SafeFormat(FMT_LOG_ENGINE_ERROR_DETAIL, [LocalErrDetail]), False, True);
+  end;
+
 begin
+  Logged := False;
   // Finish background requests first (also while stopped,
   // because a track that is being opened is still in psStopped)
   ProcessIOResults;
@@ -2207,6 +2492,15 @@ begin
     // What kind of track failed, also taken before the stop
     FailedItem     := GetCurrentItem;
     LocalFailIsDSD := Assigned(FailedItem) and IsDSDFile(FailedItem^.FilePath);
+
+    // The file cannot be opened (the device is not to blame): the next one
+    if Assigned(FailedItem) and FAudioEngine.ErrorIsTheFile and
+       (LocalErrType <> aeSampleRateUnsupported) then
+    begin
+      LogFatal;
+      if SkipUnplayable(FailedItem^.FilePath) then
+        Exit;
+    end;
 
     Stop;
     Screen.Cursor := crDefault;
@@ -2232,10 +2526,7 @@ begin
     end
     else
     begin
-      AddLog(LOG_PREFIX_ENGINE_FATAL + LocalErrMsg, False, True);
-      // Exception class, message and place (unexpected errors only)
-      if LocalErrDetail <> '' then
-        AddLog(SafeFormat(FMT_LOG_ENGINE_ERROR_DETAIL, [LocalErrDetail]), False, True);
+      LogFatal;
       FPendingErrMsg := LocalErrMsg;
       Application.QueueAsyncCall(@ShowEngineErrorAsync, Ord(eedMessage));
     end;
@@ -2272,7 +2563,7 @@ begin
       if Assigned(FOnSampleRateError) then
         FOnSampleRateError(FPendingFailRate, FPendingFailIsDSD);
     eedMessage:
-      ALMessageDlg(TITLE_PLAYBACK_ERROR, FPendingErrMsg, [mbOK], mbOK, mkError);
+      TellPlaybackError(FPendingErrMsg);
     eedRetryRaised:
       AttemptPlayCurrent;
   end;

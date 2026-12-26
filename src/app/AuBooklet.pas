@@ -391,6 +391,10 @@ begin
   FBtnFit := Btn(icFit, 'Fit to window (0)', @FitClick);
   FBtnZoomIn := Btn(icPlus, 'Zoom in (+)', @ZoomInClick);
   FBtnExternal := Btn(icFolder, 'Open with the PDF program of Windows', @ExternalClick);
+  FBtnPrev.EveryClick := True;
+  FBtnNext.EveryClick := True;
+  FBtnZoomOut.EveryClick := True;
+  FBtnZoomIn.EveryClick := True;
 
   FView := TAuPdfView.Create(Self);
   FView.FForm := Self;

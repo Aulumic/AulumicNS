@@ -235,6 +235,7 @@ begin
   FBtnDir.Hint := 'Reverse the order';
   FBtnDir.ShowHint := True;
   FBtnDir.OnClick := @DirClick;
+  FBtnDir.EveryClick := True;
   { the Tab key goes through the line from left to right }
   FCrumb.TabOrder := 0;
   FBtnClear.TabOrder := 1;
