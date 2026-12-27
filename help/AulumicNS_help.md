@@ -788,7 +788,7 @@ Right-click one track in the library or the playlist and choose Tools > Spectrog
 - **The scale:** The bar at the right shows which colour stands for which level, in dB.
 - **Reading a point:** Point at the picture. The line below it shows the time, the frequency and the level.
 - **More detail:** Make the window larger.
-- **DSD files:** The picture goes up to 44.1 kHz, or 48 kHz for a DSD file based on 48 kHz. Every DSD file has noise above the music. It's the band that gets lighter towards the top.
+- **DSD files:** The picture goes up to 44.1 kHz, or 48 kHz for a DSD file based on 48 kHz. A DSD64 file has noise above the music: the band that gets lighter towards the top. At higher DSD rates it lies above the picture.
 - **Copying and saving:** Right-click the picture and choose Copy picture or Save picture, or press Ctrl+C or Ctrl+S. The picture is as large as in the window and is saved as a PNG file.
 - **The CD line:** The dashed line is at 22.05 kHz, the highest frequency a CD can hold. It's shown for files with a higher sample rate and for DSD files.
 - **Clipping:** The strip at the bottom has a mark wherever the sound clips, and the text below it says in how many places. Point at a mark to see its time. Clipping here means three or more samples in a row at full scale in one channel. DSD files are not checked.

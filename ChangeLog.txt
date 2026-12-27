@@ -6,6 +6,15 @@ Coming in the next version
 -------------------------------------------------------------------------------
 
 
+Version 1.1.0.40 (27 December 2026)
+-------------------------------------------------------------------------------
+
+General
+  - Windows Security wrongly reported version 1.1.0.39 as a Trojan. This
+    version was checked with it and gives no warning.
+  - Corrected: a sentence in the help about the noise in DSD files.
+
+
 Version 1.1.0.39 (26 December 2026)
 -------------------------------------------------------------------------------
 
